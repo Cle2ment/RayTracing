@@ -19,14 +19,14 @@
 
 ## Présentation
 
-Un path tracer interactif temps réel construit en C++23 sur le framework d'application [Peanut](https://github.com/Cle2ment/Peanut). **Accéléré par GPU via NVIDIA CUDA** et **accéléré par CPU via Intel ISPC** — l'ensemble du pipeline de path tracing s'exécute sur le GPU lorsque CUDA est disponible, avec un repli CPU SIMD via ISPC (AVX2/AVX-512).
+Un path tracer interactif temps réel construit en C++23 sur le framework d'application [Peanut](https://github.com/Cle2ment/Peanut). **Accéléré par GPU via NVIDIA CUDA** et **accéléré par CPU via Intel ISPC** — l'ensemble du pipeline de path tracing s'exécute sur le GPU lorsque CUDA est disponible, avec un repli CPU SIMD via ISPC (AVX2).
 
 ### Backends de rendu
 
 | Backend | Accélération | Utilisé quand |
 |---------|-------------|---------------|
-| **CUDA GPU** | GPU NVIDIA (SM 7.5+) | `CUDA_PATH` détecté |
-| **ISPC CPU** | SIMD AVX2 + AVX-512 | `vendor/ispc/bin/ispc.exe` détecté |
+| **CUDA GPU** | GPU NVIDIA (SM 7.5+) | Toolkit CUDA détecté |
+| **ISPC CPU** | SIMD AVX2 | `vendor/ispc/bin/ispc.exe` détecté |
 | **C++ CPU** | Multi-thread `std::execution::par` | Repli |
 
 ### Architecture
@@ -44,89 +44,43 @@ Un path tracer interactif temps réel construit en C++23 sur le framework d'appl
 
 ## Démarrage rapide
 
-```bash
-# Cloner avec les sous-modules (RECOMMANDÉ)
+Sous Windows x64, installez [Xmake](https://xmake.io/) 3.1.3 ou plus récent, les outils MSVC compatibles C++23 et le SDK Windows. Le rendu interactif nécessite aussi le [SDK Vulkan](https://vulkan.lunarg.com/) (`VULKAN_SDK`). Ni l’IDE Visual Studio ni .NET ne sont requis.
+
+```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
 cd RayTracing
-
-# Si vous avez cloné sans --recursive, initialisez les sous-modules manuellement :
-git submodule update --init --recursive
-
-# Configuration, build et génération de solution VS en un clic
-scripts\Setup.bat
-
-# Exécuter le path tracer
+xmake f -m release -y
+xmake build RayTracing
 xmake run RayTracing
 ```
 
 ## Build & Exécution
 
-### Prérequis
+Exécutez ces commandes depuis la racine du dépôt dans un terminal. Autre possibilité : `scripts\Setup.bat` initialise les sous-modules manquants et compile en mode Release. Fermez l’application avant de recompiler.
 
-| Dépendance | Requis | Notes |
-|-----------|--------|-------|
-| [Visual Studio 2026](https://visualstudio.microsoft.com/) (ou 2022) | ✅ | Charge de travail C++ desktop, MSVC v143+ |
-| [Vulkan SDK 1.4+](https://vulkan.lunarg.com/) | ✅ | Définir la variable d'environnement `VULKAN_SDK` |
-| [CUDA Toolkit 12.0+](https://developer.nvidia.com/cuda-downloads) | Optionnel | Définir `CUDA_PATH` ; détection automatique par xmake |
-| [ISPC](https://ispc.github.io/) | Optionnel | Téléchargé automatiquement par `Setup.bat` → `vendor/ispc/` |
-| [.NET SDK](https://dotnet.microsoft.com/) | Optionnel | Requis uniquement pour la migration `.sln` → `.slnx` |
-| [xmake](https://xmake.io/) | Automatique | `Setup.bat` utilise xmake ; installer globalement pour utilisation en ligne de commande |
-
-### Méthode 1 : Un clic (Setup.bat)
-
-```bash
-scripts\Setup.bat
-```
-
-Cette commande unique gère tout :
-
-1. Vérifie le sous-module Peanut — initialisation automatique si manquant
-2. Configure xmake (`xmake f -m release`)
-3. Construit toutes les cibles (`xmake build`) — Peanut.lib + RayTracing.exe
-4. Génère la solution Visual Studio (`xmake project -k vsxmake`)
-5. Convertit `.sln` → `.slnx` via `dotnet sln migrate`
-
-**Sortie** :
-
-- `build/windows/x64/release/RayTracing.exe`
-- `vsxmake2026/RayTracing.slnx` — ouvrez ce fichier dans Visual Studio
-
-### Méthode 2 : Build en ligne de commande
-
-```bash
-# Configuration et build (Release)
-xmake f -m release
-xmake build
-
-# Exécution
+```powershell
+xmake f -m debug -y
+xmake build RayTracing
 xmake run RayTracing
-
-# Build Debug
-xmake f -m debug
-xmake build
 ```
 
-### Méthode 3 : Visual Studio
+### Accélération et éditeurs
 
-```bash
-# Générer la solution VS (après le build initial)
-xmake project -k vsxmake -y -m release
+Xmake mémorise les options. Par défaut, `--rt_cuda=detect` recherche le SDK configuré, `CUDA_PATH` ou `nvcc.exe` dans le PATH. `--rt_cuda=on` impose CUDA ; `--cuda="C:\path\to\toolkit"` sélectionne le répertoire du SDK. NVCC compile le code GPU en C++20. Le toolkit doit prendre en charge les architectures ciblées, dont `sm_120`.
 
-# Convertir en .slnx
-dotnet sln vsxmake2026\RayTracing.sln migrate
+```powershell
+# CPU uniquement
+xmake f -m release --rt_cuda=off -y
+xmake build RayTracing
+
+# Rétablir la détection automatique
+xmake f -m release --rt_cuda=detect -y
+xmake build RayTracing
 ```
 
-Ouvrez `vsxmake2026\RayTracing.slnx` dans Visual Studio, définissez RayTracing comme projet de démarrage, et appuyez sur F5.
+OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou installation par défaut sous ProgramData). Pour AVX2, extrayez ISPC avant la configuration afin que `vendor/ispc/bin/ispc.exe` existe. Sans ISPC, le CPU utilise le C++ parallèle. Les en-têtes et objets générés restent sous `build/`.
 
-> **Remarque** : Après avoir modifié `xmake.lua`, relancez `xmake project -k vsxmake -y -m release && dotnet sln vsxmake2026\RayTracing.sln migrate` pour actualiser les fichiers de projet VS.
-
-### Matrice de build
-
-| Commande | CUDA | ISPC | Sortie |
-|---------|------|------|--------|
-| `xmake f -m release && xmake build` | Détection automatique | Détection automatique | `build/windows/x64/release/RayTracing.exe` |
-| `xmake f -m debug && xmake build` | Détection automatique | Détection automatique | `build/windows/x64/debug/RayTracing.exe` |
-| `xmake run RayTracing` | — | — | Exécute l'exécutable construit |
+Compilez `RayTracing` avant d’ouvrir le dépôt dans Winc ou un autre client clangd. Xmake actualise `compile_commands.json` à la racine lors du build si les entrées ont changé. Versionnez `.clangd`, pas la base générée. Après un changement de SDK, lancez `xmake f -c -m release -y` puis recompilez. Export Visual Studio facultatif : `xmake project -k vsxmake -y -m release`.
 
 ## Structure des fichiers
 
@@ -147,7 +101,7 @@ RayTracing/
 │   └── OptiXDenoiser.h/cpp     # Intégration du débruitage AI OptiX
 ├── xmake.lua                   # Configuration de build (détection CUDA + ISPC + OptiX)
 ├── scripts/
-│   ├── Setup.bat               # Build et génération de solution en un clic
+│   ├── Setup.bat               # Compilation Release
 │   └── golden/                  # Test d'image de référence Python (géré par uv)
 │       ├── pyproject.toml
 │       ├── test_golden.py        # Test de régression SSIM/MSE
@@ -160,7 +114,7 @@ RayTracing/
 │   ├── vendor/GLFW/            # Gestion des fenêtres GLFW
 │   ├── vendor/imgui/           # Bibliothèque d'interface ImGui
 │   └── vendor/glm/             # Bibliothèque mathématique GLM
-├── Directory.Build.props       # Configuration IntelliSense VS (découverte automatique par MSBuild)
+├── .clangd                    # clangd + compile_commands.json
 └── .github/workflows/          # CI/CD (build, test, image de référence, release)
 ```
 
@@ -203,13 +157,9 @@ Le CI exécute le test d'image de référence en mode cohérence interne : rendu
 | Symptôme | Cause | Solution |
 |---------|-------|----------|
 | `Peanut\Peanut\src\...` introuvable | Sous-module non initialisé | `git submodule update --init --recursive` |
-| `.vcxproj` introuvable dans VS | `vsxmake2026\RayTracing.slnx` obsolète | Relancez `scripts\Setup.bat` ou `xmake project -k vsxmake` puis `dotnet sln vsxmake2026\RayTracing.sln migrate` |
 | Le viewport est noir | Incompatibilité d'architecture CUDA | Vérifiez que le GPU supporte `sm_XX` dans `xmake.lua` |
 | `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez `add_cugencodes("compute_XX", "sm_XX")` correspondant dans `xmake.lua` |
-| `CUDA_PATH` non défini / `.cu` non compilé | Variable d'environnement manquante | Définissez `CUDA_PATH` dans les variables d'environnement système, redémarrez le terminal |
 | `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` non exécuté | Voir la première ligne ci-dessus |
-| ISPC introuvable (pas de SIMD) | ISPC absent de `vendor/ispc/` | `Setup.bat` le télécharge automatiquement ; relancez si nécessaire |
-| `dotnet sln migrate` échoue | .NET SDK non installé | Installez le [.NET SDK](https://dotnet.microsoft.com/) ou ouvrez `vsxmake2026\RayTracing.sln` directement |
 
 ## Licence
 

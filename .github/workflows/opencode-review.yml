@@ -6,29 +6,15 @@ on:
 
 jobs:
   review:
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     permissions:
-      id-token: write
       contents: read
       pull-requests: write
-      issues: write
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Install opencode
-        run: curl -fsSL https://opencode.ai/install | bash
-
-      - name: Run opencode review
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MODEL: deepseek/deepseek-v4-pro
-          USE_GITHUB_TOKEN: true
-          PROMPT: |
-            Review this pull request:
-            - Check for code quality issues
-            - Look for potential bugs
-            - Suggest improvements
-        run: opencode github run
+    uses: ./.github/workflows/opencode-respond.yml
+    with:
+      model: deepseek/deepseek-v4-pro
+      prompt: |
+        Review the pull request diff for correctness, regressions and code quality.
+        Give actionable suggestions with file and line references, or explicitly say if you found no issues.
+    secrets:
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}

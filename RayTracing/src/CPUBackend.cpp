@@ -10,7 +10,7 @@
 #include <numeric>
 
 #ifdef PN_ISPC
-#include "PathTracer_ispc.h"
+#include <ispc/PathTracer_ispc.h>
 #endif
 
 // ──────────────────────────────────────────────
