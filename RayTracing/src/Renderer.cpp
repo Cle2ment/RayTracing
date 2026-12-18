@@ -2,6 +2,7 @@
 
 #ifdef PN_CUDA
 #include "CUDABackend.h"
+#include <cstdio>
 #include "Peanut/Application.h"
 #endif
 
@@ -72,6 +73,18 @@ void Renderer::Render(const Scene& scene, const Camera& camera)
 		return;
 
 	m_Backend->Render(scene, camera, m_ImageData.data(), m_FrameIndex, m_Settings.MaxBounces);
+
+#ifdef PN_CUDA
+	// Discard the failed GPU frame. CPU accumulation must start with its own first sample.
+	if (auto* gpu = dynamic_cast<CUDABackend*>(m_Backend.get()); gpu && !gpu->IsValid())
+	{
+		std::fprintf(stderr, "[Renderer] CUDA failed; switching to CPU rendering\n");
+		m_Backend = std::make_unique<CPUBackend>();
+		m_Backend->OnResize(m_FinalImage->GetWidth(), m_FinalImage->GetHeight());
+		ResetFrameIndex();
+		m_Backend->Render(scene, camera, m_ImageData.data(), m_FrameIndex, m_Settings.MaxBounces);
+	}
+#endif
 
 	// Output delivery: if the backend didn't handle it (e.g. zero-copy interop),
 	// copy the RGBA buffer to the final image.

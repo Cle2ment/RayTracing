@@ -34,7 +34,7 @@ public:
 	bool EnableInterop = true;
 
 	CUDABackend();
-	~CUDABackend() noexcept override = default;
+	~CUDABackend() noexcept override;
 
 	[[nodiscard]] bool IsValid() const noexcept { return m_CUDAState != nullptr && CUDARenderer_IsReady(m_CUDAState.get()); }
 
@@ -53,7 +53,7 @@ public:
 		int maxBounces
 	) override;
 
-	[[nodiscard]] bool OutputDelivered() const override { return m_InteropEnabled; }
+	[[nodiscard]] bool OutputDelivered() const override { return m_InteropEnabled && IsValid(); }
 
 	void InvalidateRayDirs() override { m_RayDirsDirty = true; }
 
