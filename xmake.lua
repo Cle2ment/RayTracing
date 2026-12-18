@@ -1,26 +1,81 @@
 -- xmake.lua — RayTracing project
 set_project("RayTracing")
 set_version("2.0")
-set_xmakever("2.7.5")
+set_xmakever("3.1.3")
 
+set_defaultmode("release")
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
+includes("xmake/ispc.lua", "xmake/clangd.lua")
+add_rules("rt.clangd")
+
+option("rt_cuda")
+    set_default("detect")
+    set_values("detect", "on", "off")
+    set_showmenu(true)
+    set_description("CUDA renderer: detect the SDK, require it, or build CPU-only")
+option_end()
+
+-- Use one SDK for both the host includes and Xmake's NVCC toolchain.
+local function cuda_sdk()
+    local function installed(root)
+        return root and os.isfile(path.join(root, "bin", "nvcc.exe"))
+                    and os.isfile(path.join(root, "include", "cuda_runtime.h"))
+                    and os.isfile(path.join(root, "lib", "x64", "cudart.lib"))
+    end
+    local sdk = get_config("cuda") or os.getenv("CUDA_PATH")
+    if installed(sdk) then
+        return sdk
+    end
+    for _, dir in ipairs(path.splitenv(os.getenv("PATH") or "")) do
+        if os.isfile(path.join(dir, "nvcc.exe")) and installed(path.directory(dir)) then
+            return path.directory(dir)
+        end
+    end
+end
+
+local mode = get_config("rt_cuda") or "detect"
+local cuda = mode ~= "off" and cuda_sdk()
+if cuda then
+    set_config("cuda", cuda)
+end
+
+local function optix_headers()
+    local sdk = os.getenv("OptiX_ROOT") or os.getenv("OPTIX_PATH")
+    local roots = sdk and {sdk} or os.dirs(path.join(os.getenv("ProgramData") or "C:/ProgramData", "NVIDIA Corporation", "OptiX SDK*"))
+    for _, root in ipairs(roots) do
+        if os.isfile(path.join(root, "include", "optix.h")) then
+            return path.join(root, "include")
+        end
+    end
+end
+local optix = cuda and optix_headers()
+local ispc = os.isfile("vendor/ispc/bin/ispc.exe")
+
+local function add_ispc()
+    if ispc then
+        add_defines("PN_ISPC")
+        add_rules("rt.ispc")
+        add_files("RayTracing/src/PathTracer.ispc")
+    end
+end
 
 -- ── External packages ──
 add_requires("glm 1.0.3")
 add_requires("stb 2026.03.18")
 add_requires("glfw 3.4")
 
--- ── Vulkan SDK ──
-local vulkan_sdk = os.getenv("VULKAN_SDK")
-if not vulkan_sdk then
-    print("VULKAN_SDK not set — Vulkan-dependent targets will fail to build")
-    vulkan_sdk = ""
-end
+local vulkan_sdk = os.getenv("VULKAN_SDK") or ""
 
 -- ── Peanut (static library) ──
 target("Peanut")
     set_kind("static")
     set_languages("c++17")
+    before_build(function ()
+        local sdk = os.getenv("VULKAN_SDK")
+        assert(sdk and os.isfile(path.join(sdk, "Include", "vulkan", "vulkan.h"))
+                   and os.isfile(path.join(sdk, "Lib", "vulkan-1.lib")),
+               "Set VULKAN_SDK to the Vulkan SDK root to build the interactive renderer")
+    end)
     add_packages("glm")
     add_packages("stb")
 
@@ -46,12 +101,12 @@ target("Peanut")
         "Peanut/Peanut/src",
         "Peanut/vendor/imgui",
         "Peanut/vendor/imgui/backends",
-        vulkan_sdk .. "/Include"
+        path.join(vulkan_sdk, "Include")
     )
 
     -- Vulkan link
     add_links("vulkan-1")
-    add_linkdirs(vulkan_sdk .. "/Lib")
+    add_linkdirs(path.join(vulkan_sdk, "Lib"))
 
     -- Windows
     if is_plat("windows") then
@@ -60,17 +115,21 @@ target("Peanut")
     end
 
     -- Config defines
-    add_defines("PN_DEBUG", { debug = true })
-    add_defines("PN_RELEASE", { release = true })
+    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
 -- ── RayTracing (executable) ──
 target("RayTracing")
     set_kind("binary")
-    set_languages("c++23")
     set_default(true)
+    if mode == "on" and not cuda then
+        on_load(function ()
+            raise("CUDA required: set CUDA_PATH or pass --cuda=<Toolkit directory> with nvcc, headers and x64 libraries")
+        end)
+    end
 
     -- Source files
-    add_files("RayTracing/src/**.cpp")
+    add_files("RayTracing/src/**.cpp|CUDABackend.cpp|VkCUDAInterop.cpp|OptiXDenoiser.cpp",
+              {languages = "c++23"})
 
     -- Depend on Peanut
     add_deps("Peanut")
@@ -84,10 +143,10 @@ target("RayTracing")
         "Peanut/vendor/imgui",
         "Peanut/vendor/imgui/backends",
         "Peanut/Peanut/src",
-        vulkan_sdk .. "/Include"
+        path.join(vulkan_sdk, "Include")
     )
 
-    -- Warnings as errors for MSVC: /W4 = equivalent to -Wall -Wextra
+    -- Warnings for MSVC: /W4 = equivalent to -Wall -Wextra
     -- Suppress: C4100 (unused param, common in vendor callbacks), C4062 (unhandled enum, noise)
     if is_plat("windows") then
         add_cxflags("/utf-8", "/EHsc", "/W4", "/wd4100", "/wd4062")
@@ -96,97 +155,28 @@ target("RayTracing")
     end
 
     -- Config defines
-    add_defines("PN_DEBUG", { debug = true })
-    add_defines("PN_RELEASE", { release = true })
+    add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
--- ── CUDA Support ──
-local cuda_path = os.getenv("CUDA_PATH")
-local cuda_found = cuda_path and os.isdir(cuda_path)
-
-if cuda_found then
-    target("RayTracing")
+    add_ispc()
+    if cuda then
         add_defines("PN_CUDA")
-        add_files("RayTracing/src/CUDARenderer.cu")
-        add_includedirs(cuda_path .. "/include", "RayTracing/src")
-        add_linkdirs(cuda_path .. "/lib/x64")
+        add_files("RayTracing/src/CUDABackend.cpp", "RayTracing/src/VkCUDAInterop.cpp", {languages = "c++23"})
+        add_files("RayTracing/src/CUDARenderer.cu", {languages = "c++20"})
         add_links("cudart")
-
-        -- CUDA architecture targets
-        add_cugencodes("compute_75", "sm_75")
-        add_cugencodes("compute_86", "sm_86")
-        add_cugencodes("compute_89", "sm_89")
-        add_cugencodes("compute_120", "sm_120")
-
-        -- NVCC flags
+        for _, arch in ipairs({"75", "86", "89", "120"}) do
+            add_cugencodes("compute_" .. arch, "sm_" .. arch)
+        end
         add_cuflags("--use_fast_math")
         if is_mode("release") then
-            add_cuflags("-lineinfo")  -- Debug mode uses -G (device-debug) which implies lineinfo
+            add_cuflags("-lineinfo")
         end
-end
-
--- ── ISPC Support (CPU SIMD acceleration) ──
-local ispc_path = "vendor/ispc/bin/ispc.exe"
-local ispc_found = os.isfile(ispc_path)
-
-if ispc_found then
-    target("RayTracing")
-        add_defines("PN_ISPC")
-
-        before_build(function (target)
-            local ispc = path.absolute("vendor/ispc/bin/ispc.exe")
-            local src  = path.absolute("RayTracing/src/PathTracer.ispc")
-            local outdir = path.absolute("RayTracing/src")
-            os.runv(ispc, {
-                "--target=avx2",
-                "--arch=x86-64", "--opt=disable-assertions",
-                src,
-                "-o", path.join(outdir, "PathTracer.ispc.obj"),
-                "-h", path.join(outdir, "PathTracer_ispc.h")
-            })
-        end)
-
-        add_includedirs("RayTracing/src")
-        add_ldflags(path.absolute("RayTracing/src/PathTracer.ispc.obj"), {force = true})
-end
-
--- ── OptiX Denoiser Support ──
-local optix_found = false
-local optix_include = nil
-
--- Check OptiX_ROOT / OPTIX_PATH environment variables
-local optix_env = os.getenv("OptiX_ROOT") or os.getenv("OPTIX_PATH")
-if optix_env then
-    local inc = path.join(optix_env, "include")
-    if os.isdir(inc) then
-        optix_include = inc
-        optix_found = true
-    end
-end
-
--- Fallback: scan ProgramData for OptiX SDK installations
-if not optix_found then
-    local base = "C:/ProgramData/NVIDIA Corporation"
-    if os.isdir(base) then
-        for _, p in ipairs(os.dirs(base .. "/*")) do
-            if p:find("OptiX SDK") then
-                local inc = path.join(p, "include")
-                if os.isdir(inc) then
-                    optix_include = inc
-                    optix_found = true
-                    break
-                end
-            end
+        if optix then
+            add_defines("PN_OPTIX")
+            add_files("RayTracing/src/OptiXDenoiser.cpp", {languages = "c++23"})
+            add_includedirs(optix)
+            add_links("cuda", "Advapi32")
         end
     end
-end
-
-if optix_found and cuda_found then
-    target("RayTracing")
-        add_defines("PN_OPTIX", "NOMINMAX")
-        add_files("RayTracing/src/OptiXDenoiser.cpp")
-        add_includedirs(optix_include)
-        add_links("cuda", "Advapi32")
-end
 
 -- ── Unit Tests (Catch2 v3, amalgamated vendored) ──
 target("RayTracing_test")
@@ -218,20 +208,4 @@ target("GoldenRenderer")
         add_defines("NOMINMAX")
     end
 
-    -- ISPC support (optional, for SIMD-accelerated rendering)
-    if os.isfile("vendor/ispc/bin/ispc.exe") then
-        add_defines("PN_ISPC")
-        before_build(function (target)
-            local ispc = path.absolute("vendor/ispc/bin/ispc.exe")
-            local src  = path.absolute("RayTracing/src/PathTracer.ispc")
-            local outdir = path.absolute("RayTracing/src")
-            os.runv(ispc, {
-                "--target=avx2",
-                "--arch=x86-64", "--opt=disable-assertions",
-                src,
-                "-o", path.join(outdir, "PathTracer.ispc.obj"),
-                "-h", path.join(outdir, "PathTracer_ispc.h")
-            })
-        end)
-        add_ldflags(path.absolute("RayTracing/src/PathTracer.ispc.obj"), {force = true})
-    end
+    add_ispc()
