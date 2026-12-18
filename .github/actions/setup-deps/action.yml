@@ -1,6 +1,6 @@
 name: Setup Build Dependencies
 description: >
-  Cache + install CUDA 13.3, Vulkan SDK 1.4.309.0, OptiX SDK 9.1.
+  Cache + install CUDA 13.5.0, Vulkan SDK 1.4.309.0, OptiX SDK 9.1.
   Sets CUDA_PATH, VULKAN_SDK, OptiX_ROOT environment variables.
   OptiX download is best-effort — build continues without denoiser if unavailable.
 
@@ -14,31 +14,15 @@ runs:
   using: composite
   steps:
     # ── CUDA Toolkit ──
-    - name: Cache CUDA Toolkit
-      id: cache-cuda
+    - name: Cache CUDA compiler and runtime archives
       uses: actions/cache@v4
       with:
-        path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3
-        key: cuda-13.3.0-windows-2025-vs2026-v1
+        path: ${{ runner.temp }}\cuda-redist
+        key: cuda-redist-win64-${{ hashFiles('.github/actions/setup-deps/install-cuda.ps1') }}
 
-    - name: Install CUDA Toolkit
-      if: steps.cache-cuda.outputs.cache-hit != 'true'
-      uses: mjun0812/setup-cuda@v1
-      with:
-        version: '13.3'
-        method: 'auto'
-
-    - name: Set CUDA Environment
+    - name: Install and verify CUDA toolchain
       shell: pwsh
-      run: |
-        $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3"
-        echo "CUDA_PATH=$cudaPath" >> $env:GITHUB_ENV
-        echo "$cudaPath\bin" >> $env:GITHUB_PATH
-
-    - name: Verify CUDA Installation
-      shell: pwsh
-      run: |
-        nvcc --version 2>&1 || Write-Warning "nvcc not found — building CPU-only"
+      run: '& "$env:GITHUB_ACTION_PATH\install-cuda.ps1"'
 
     # ── Vulkan SDK ──
     - name: Cache Vulkan SDK

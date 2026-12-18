@@ -36,7 +36,7 @@ public:
 	CUDABackend();
 	~CUDABackend() noexcept override = default;
 
-	[[nodiscard]] bool IsValid() const noexcept { return m_CUDAState != nullptr; }
+	[[nodiscard]] bool IsValid() const noexcept { return m_CUDAState != nullptr && CUDARenderer_IsReady(m_CUDAState.get()); }
 
 	CUDABackend(const CUDABackend&) = delete;
 	CUDABackend& operator=(const CUDABackend&) = delete;
@@ -64,6 +64,10 @@ public:
 private:
 	// ── Scene upload (host → GPU packing + cudaMemcpy) ──
 	void UploadSceneToGPU(const Scene& scene);
+	void UploadSceneAndBVHIfChanged(const Scene& scene);
+
+	// ── Vulkan interop output ──
+	void CopyInteropToVulkan();
 
 	// ── CUDA state ──
 	std::unique_ptr<CUDARenderState, CUDARenderStateDeleter> m_CUDAState;

@@ -1,34 +1,28 @@
 @echo off
-pushd %~dp0..
-echo [Setup] Working: %CD%
+setlocal
+pushd "%~dp0.." || exit /b 1
+echo [Setup] Working: "%CD%"
 
-:: Check submodule
-if not exist Peanut\Peanut\src\Peanut\Application.cpp (
-    echo [Setup] Peanut submodule not found, running git submodule update --init...
-    git submodule update --init --recursive
-    if errorlevel 1 (pause & exit /b 1)
-)
+if exist "Peanut\Peanut\src\Peanut\Application.cpp" if exist "Peanut\vendor\imgui\imgui.cpp" goto :build
 
-if exist vendor\ispc\bin\ispc.exe (echo [Setup] ISPC found) else (echo [Setup] ISPC not found)
+echo [Setup] Initializing missing submodules...
+call git submodule update --init --recursive
+if not "%errorlevel%"=="0" goto :failed
+
+:build
+if exist "vendor\ispc\bin\ispc.exe" (echo [Setup] ISPC found) else (echo [Setup] ISPC not found)
 echo [Setup] Starting xmake build...
-xmake f -m release
-if errorlevel 1 (pause & exit /b 1)
-xmake build
-if errorlevel 1 (pause & exit /b 1)
-echo [Setup] Generating Visual Studio solution...
-xmake project -k vsxmake -y -m release
-if errorlevel 1 (pause & exit /b 1)
-echo [Setup] Converting .sln to .slnx...
-dotnet sln vsxmake2026\RayTracing.sln migrate
-if not errorlevel 1 (
-    del /Q vsxmake2026\RayTracing.sln >nul 2>&1
-    echo [Setup] .slnx created in vsxmake2026\
-) else (
-    echo [Setup] dotnet sln migrate failed, keeping .sln.
-)
-echo ============================================
+call xmake f -m release -y
+if not "%errorlevel%"=="0" goto :failed
+call xmake build RayTracing
+if not "%errorlevel%"=="0" goto :failed
+
 echo [Setup] Build successful.
-echo [Setup] VS Solution: vsxmake2026\RayTracing.slnx
-echo ============================================
 popd
-pause
+exit /b 0
+
+:failed
+set "status=%errorlevel%"
+echo [Setup] Failed with exit code %status%. 1>&2
+popd
+exit /b %status%
