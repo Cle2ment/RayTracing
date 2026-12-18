@@ -23,6 +23,18 @@ CUDABackend::CUDABackend()
 		m_CUDAState.reset();
 }
 
+CUDABackend::~CUDABackend() noexcept
+{
+	// A failed event can leave uploads running independently of the compute stream.
+	// Drain outstanding work before member destruction releases host and interop buffers.
+	if (m_CUDAState && !IsValid())
+	{
+		const auto err = cudaDeviceSynchronize();
+		if (err != cudaSuccess)
+			std::fprintf(stderr, "[CUDA] Failed to drain pending work: %s\n", cudaGetErrorString(err));
+	}
+}
+
 // ──────────────────────────────────────────────
 // OnResize — allocate device buffers + interop
 // ──────────────────────────────────────────────
@@ -152,6 +164,8 @@ void CUDABackend::Render(
 
 	if (scene.Version != m_LastSceneVersion)
 		UploadSceneAndBVHIfChanged(scene);
+	if (!IsValid())
+		return;
 
 	// Upload camera position
 	const glm::vec3& camPos = camera.GetPosition();
@@ -186,6 +200,8 @@ void CUDABackend::Render(
 
 	// Launch CUDA render kernel
 	CUDARenderer_Render(m_CUDAState.get(), frameIndex);
+	if (!IsValid())
+		return;
 
 #ifdef PN_OPTIX
 	// Denoise pass: run OptiX on the averaged HDR buffer, then re-convert to RGBA
@@ -200,6 +216,8 @@ void CUDABackend::Render(
 		{
 			m_Denoiser.Denoise(d_denoiseBuf, d_denoiseBuf, width, height, stream);
 			CUDARenderer_ConvertDenoisedToRGBA(m_CUDAState.get(), stream);
+			if (!IsValid())
+				return;
 		}
 	}
 #endif
@@ -207,8 +225,9 @@ void CUDABackend::Render(
 	// Download output image from GPU (skip D2H when interop writes directly to Vulkan)
 	if (m_InteropEnabled && m_Interop)
 	{
-		m_Interop->SyncCUDAComplete(reinterpret_cast<cudaStream_t>(CUDARenderer_GetComputeStream(m_CUDAState.get())));
-		CopyInteropToVulkan();
+		CUDARenderer_Sync(m_CUDAState.get());
+		if (IsValid())
+			CopyInteropToVulkan();
 	}
 	else
 	{
@@ -223,6 +242,8 @@ void CUDABackend::Render(
 void CUDABackend::UploadSceneAndBVHIfChanged(const Scene& scene)
 {
 	UploadSceneToGPU(scene);
+	if (!IsValid())
+		return;
 	m_LastSceneVersion = scene.Version;
 
 	// Rebuild BVH and upload to GPU

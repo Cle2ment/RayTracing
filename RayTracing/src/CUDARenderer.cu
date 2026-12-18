@@ -14,8 +14,8 @@
     do {                                                                       \
         cudaError_t _e = (call);                                               \
         if (_e != cudaSuccess) {                                               \
-            std::fprintf(stderr, "[CUDA] Error at %s:%d — %s (code %d)\n",     \
-                         __FILE__, __LINE__, cudaGetErrorString(_e), static_cast<int>(_e)); \
+            std::fprintf(stderr, "[CUDA] %s at %s:%d — %s (code %d)\n",     \
+                         #call, __FILE__, __LINE__, cudaGetErrorString(_e), static_cast<int>(_e)); \
             std::abort();                                                      \
         }                                                                      \
     } while (0)
@@ -24,8 +24,8 @@
     do {                                                                       \
         cudaError_t _e = (call);                                               \
         if (_e != cudaSuccess) {                                               \
-            std::fprintf(stderr, "[CUDA] Error at %s:%d — %s (code %d)\n",     \
-                         __FILE__, __LINE__, cudaGetErrorString(_e), static_cast<int>(_e)); \
+            std::fprintf(stderr, "[CUDA] %s at %s:%d — %s (code %d)\n",     \
+                         #call, __FILE__, __LINE__, cudaGetErrorString(_e), static_cast<int>(_e)); \
             state->cudaError = true;                                           \
             return;                                                            \
         }                                                                      \
@@ -208,6 +208,13 @@ void CUDARenderer_OnResize(CUDARenderState* state, uint32_t width, uint32_t heig
     if (state->d_OutputImage)        cudaFree(state->d_OutputImage);
     if (state->d_RayDirections)      cudaFree(state->d_RayDirections);
 
+    // A failed allocation can immediately destroy this state during CPU fallback.
+    state->d_SampleBuffer = nullptr;
+    state->d_DenoiseBuffer = nullptr;
+    state->d_AccumulationBuffer = nullptr;
+    state->d_OutputImage = nullptr;
+    state->d_RayDirections = nullptr;
+
     // Allocate new buffers
     CUDA_CHECK(cudaMalloc(&state->d_SampleBuffer,       state->pixelCount * sizeof(float4)));
     CUDA_CHECK(cudaMalloc(&state->d_DenoiseBuffer,      state->pixelCount * sizeof(float4)));
@@ -366,15 +373,11 @@ void CUDARenderer_Render(
     CUDARenderState* state,
     uint32_t frameIndex)
 {
-    if (!state || !state->initialized) return;
-    if (state->pixelCount == 0) return;
+    if (!CUDARenderer_IsReady(state) || state->pixelCount == 0) return;
 
     // Signal compute stream to wait for pending uploads (non-blocking)
-    cudaError_t evtErr = cudaEventRecord(state->uploadCompleteEvent, state->uploadStream);
-    if (evtErr == cudaSuccess)
-        cudaStreamWaitEvent(state->computeStream, state->uploadCompleteEvent, 0);
-    else
-        std::fprintf(stderr, "[CUDA] cudaEventRecord failed: %s\n", cudaGetErrorString(evtErr));
+    CUDA_CHECK(cudaEventRecord(state->uploadCompleteEvent, state->uploadStream));
+    CUDA_CHECK(cudaStreamWaitEvent(state->computeStream, state->uploadCompleteEvent, 0));
 
     // Clear accumulation buffer on first frame
     if (frameIndex == 1)
