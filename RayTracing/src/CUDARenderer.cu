@@ -66,10 +66,9 @@ struct CUDARenderState
     uint32_t allocatedBVHNodeCount;   // Track BVH node allocation size
     uint32_t allocatedSphereIndexCount; // Track sphere index allocation size
 
-    cudaStream_t uploadStream;          // Async stream for H2D transfers
-    cudaStream_t computeStream;         // Async stream for kernel launches
-    cudaEvent_t  uploadCompleteEvent;   // Signals when pending uploads finish
-    bool streamsCreated;
+    cudaStream_t uploadStream{};          // Async stream for H2D transfers
+    cudaStream_t computeStream{};         // Async stream for kernel launches
+    cudaEvent_t  uploadCompleteEvent{};   // Signals when pending uploads finish
     bool cudaError;                    // Set on CUDA error (Release: skip GPU ops; Debug: abort)
 
     bool initialized;
@@ -118,12 +117,10 @@ void CUDARenderer_Destroy(CUDARenderState* state)
     if (state->d_BVHNodes)           cudaFree(state->d_BVHNodes);
     if (state->d_SphereIndices)      cudaFree(state->d_SphereIndices);
 
-    if (state->streamsCreated)
-    {
-        cudaEventDestroy(state->uploadCompleteEvent);
-        cudaStreamDestroy(state->uploadStream);
-        cudaStreamDestroy(state->computeStream);
-    }
+    // Initialization can fail after creating just one of these handles.
+    if (state->uploadCompleteEvent) cudaEventDestroy(state->uploadCompleteEvent);
+    if (state->computeStream)       cudaStreamDestroy(state->computeStream);
+    if (state->uploadStream)        cudaStreamDestroy(state->uploadStream);
 
     delete state;
 }
@@ -157,11 +154,6 @@ int CUDARenderer_Init(CUDARenderState* state)
 			cudaGetErrorString(err));
         return 0;
     }
-	std::printf("[CUDA] Using device: %s (Compute %d.%d, %zu MB)\n",
-	   prop.name, prop.major, prop.minor,
-	   prop.totalGlobalMem / (static_cast<size_t>(kBytesPerMB)));
-
-    state->initialized = true;
     err = cudaStreamCreate(&state->uploadStream);
     if (err != cudaSuccess)
     {
@@ -176,7 +168,6 @@ int CUDARenderer_Init(CUDARenderState* state)
 			cudaGetErrorString(err));
         return 0;
     }
-    state->streamsCreated = true;
     err = cudaEventCreate(&state->uploadCompleteEvent);
     if (err != cudaSuccess)
     {
@@ -184,6 +175,10 @@ int CUDARenderer_Init(CUDARenderState* state)
                      cudaGetErrorString(err));
         return 0;
     }
+    state->initialized = true;
+	std::printf("[CUDA] Using device: %s (Compute %d.%d, %zu MB)\n",
+	   prop.name, prop.major, prop.minor,
+	   prop.totalGlobalMem / (static_cast<size_t>(kBytesPerMB)));
     return 1;
 }
 
