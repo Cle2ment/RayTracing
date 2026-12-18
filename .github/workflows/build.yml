@@ -4,6 +4,8 @@ on:
   push:
     branches: [ master, nv-render ]
     paths-ignore:
+      - '.gitignore'
+      - '.clangd'
       - 'README.md'
       - 'AGENTS.md'
       - 'docs/**'
@@ -11,6 +13,8 @@ on:
   pull_request:
     branches: [ master ]
     paths-ignore:
+      - '.gitignore'
+      - '.clangd'
       - 'README.md'
       - 'AGENTS.md'
       - 'docs/**'
@@ -58,14 +62,14 @@ jobs:
         if: matrix.configuration == 'Debug'
         shell: pwsh
         run: |
-          xmake f -m debug -y
+          xmake f -m debug --rt_cuda=on -y
           xmake build
 
       - name: Build (Release)
         if: matrix.configuration == 'Release'
         shell: pwsh
         run: |
-          xmake f -m release -y
+          xmake f -m release --rt_cuda=on -y
           xmake build
 
       # ── Locate actual xmake output directory (Release) ──
@@ -202,7 +206,7 @@ jobs:
       - name: Build and Run Tests
         shell: pwsh
         run: |
-          xmake f -m ${{ matrix.configuration }} -y
+          xmake f -m ${{ matrix.configuration }} --rt_cuda=off -y
           xmake build RayTracing_test
           xmake run RayTracing_test
 
@@ -235,7 +239,7 @@ jobs:
       - name: Build GoldenRenderer
         shell: pwsh
         run: |
-          xmake f -m release -y
+          xmake f -m release --rt_cuda=off -y
           xmake build GoldenRenderer
 
       - name: Run Golden Image Test
@@ -245,7 +249,7 @@ jobs:
   # ── CD: trigger release workflow after successful build on master ──
   release:
     name: Trigger CD Release
-    needs: [build, test]
+    needs: [build, test, golden-test]
     if: github.ref == 'refs/heads/master' && github.event_name == 'push'
     uses: ./.github/workflows/release.yml
     permissions:
