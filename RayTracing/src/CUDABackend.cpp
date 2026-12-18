@@ -17,7 +17,10 @@
 
 CUDABackend::CUDABackend()
 {
+	// CreateBackend checks IsValid() before the first viewport resize.
 	m_CUDAState.reset(CUDARenderer_Create());
+	if (m_CUDAState && !CUDARenderer_Init(m_CUDAState.get()))
+		m_CUDAState.reset();
 }
 
 // ──────────────────────────────────────────────
@@ -26,37 +29,30 @@ CUDABackend::CUDABackend()
 
 void CUDABackend::OnResize(uint32_t width, uint32_t height)
 {
+	// The application calls OnResize on every accumulated frame.
+	if (width == m_ImageWidth && height == m_ImageHeight)
+		return;
+
 	m_ImageWidth = width;
 	m_ImageHeight = height;
+	if (!IsValid() || width == 0 || height == 0)
+		return;
 
-	// Initialize CUDA on first resize
-	static bool cudaInitialized = false;
-	if (!cudaInitialized && m_CUDAState)
+	CUDARenderer_OnResize(m_CUDAState.get(), width, height);
+	if (!IsValid())
+		return;
+
+	// Render will create a new mapping on demand for the new size.
+	if (m_InteropEnabled)
 	{
-		if (CUDARenderer_Init(m_CUDAState.get()))
-		{
-			cudaInitialized = true;
-			CUDARenderer_SetSettings(m_CUDAState.get(), 5);
-		}
-	}
-
-	if (cudaInitialized)
-	{
-		CUDARenderer_OnResize(m_CUDAState.get(), width, height);
-
-		// Recreate interop buffer on resize when enabled
-		if (m_InteropEnabled)
-		{
-			try { m_Interop = std::make_unique<VkCUDAInterop>(width, height); }
-			catch (...) { std::fprintf(stderr, "[Interop] Failed to create VkCUDAInterop on resize\n"); m_Interop.reset(); m_InteropEnabled = false; }
-			if (m_Interop)
-				CUDARenderer_SetOutputBuffer(m_CUDAState.get(), m_Interop->GetCUDADevicePtr());
-		}
+		CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
+		m_Interop.reset();
+		m_InteropEnabled = false;
 	}
 
 	// Resize OptiX denoiser to match new viewport (releases old GPU scratch buffers)
 #ifdef PN_OPTIX
-	if (cudaInitialized && EnableDenoising)
+	if (EnableDenoising)
 	{
 		cudaStream_t stream = reinterpret_cast<cudaStream_t>(CUDARenderer_GetComputeStream(m_CUDAState.get()));
 		if (stream)
@@ -121,7 +117,7 @@ void CUDABackend::Render(
 	uint32_t frameIndex,
 	int maxBounces)
 {
-	if (!m_CUDAState)
+	if (!IsValid())
 		return;
 
 	const uint32_t width = m_ImageWidth;
