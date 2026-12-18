@@ -5,11 +5,12 @@ on:
     types: [opened]
 
 jobs:
-  triage:
+  eligibility:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
-      issues: write   # Allow commenting guidance on issues
+      issues: read
+    outputs:
+      eligible: ${{ steps.check.outputs.result }}
     steps:
       - name: Check account age
         id: check
@@ -24,27 +25,17 @@ jobs:
             return days >= 30;
           result-encoding: string
 
-      - uses: actions/checkout@v6
-        if: steps.check.outputs.result == 'true'
-        with:
-          persist-credentials: false
-
-      - name: Install opencode
-        if: steps.check.outputs.result == 'true'
-        run: curl -fsSL https://opencode.ai/install | bash
-
-      - name: Run opencode triage
-        if: steps.check.outputs.result == 'true'
-        env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MODEL: deepseek/deepseek-v4-flash
-          USE_GITHUB_TOKEN: true
-          PROMPT: |
-            Review this issue and provide guidance ONLY.
-            - Do NOT create pull requests or push code
-            - If the issue describes a bug, suggest a fix approach
-            - Provide documentation links or error handling guidance
-            - Be helpful but read-only
-          AGENT: plan
-        run: opencode github run
+  triage:
+    needs: eligibility
+    if: needs.eligibility.outputs.eligible == 'true'
+    permissions:
+      contents: read
+      issues: write
+    uses: ./.github/workflows/opencode-respond.yml
+    with:
+      model: deepseek/deepseek-v4-flash
+      prompt: |
+        Review this issue and provide guidance only. For bugs, suggest a fix approach.
+        Include relevant documentation links or error handling advice. Do not create PRs or push code.
+    secrets:
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
