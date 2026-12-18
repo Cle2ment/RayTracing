@@ -14,47 +14,15 @@ runs:
   using: composite
   steps:
     # ── CUDA Toolkit ──
-    - name: Cache CUDA Toolkit
-      id: cache-cuda
+    - name: Cache CUDA compiler and runtime archives
       uses: actions/cache@v4
       with:
-        path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5
-        key: cuda-13.5.0-windows-2025-vs2026-v1
+        path: ${{ runner.temp }}\cuda-redist
+        key: cuda-redist-win64-${{ hashFiles('.github/actions/setup-deps/install-cuda.ps1') }}
 
-    - name: Install CUDA Toolkit
-      if: steps.cache-cuda.outputs.cache-hit != 'true'
-      uses: mjun0812/setup-cuda@v1
-      with:
-        version: '13.5.0'
-        method: 'auto'
-
-    - name: Set CUDA Environment
+    - name: Install and verify CUDA toolchain
       shell: pwsh
-      run: |
-        $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5"
-        echo "CUDA_PATH=$cudaPath" >> $env:GITHUB_ENV
-        echo "$cudaPath\bin" >> $env:GITHUB_PATH
-        echo "$cudaPath\bin\x64" >> $env:GITHUB_PATH
-
-    - name: Verify CUDA Installation
-      shell: pwsh
-      run: |
-        $nvcc = Join-Path $env:CUDA_PATH "bin\nvcc.exe"
-        $versionFile = Join-Path $env:CUDA_PATH "version.json"
-        if (-not (Test-Path -LiteralPath $nvcc -PathType Leaf) -or
-            -not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
-          throw "Incomplete CUDA Toolkit installation at $env:CUDA_PATH"
-        }
-        $version = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
-        if ($version.cuda.version -ne "13.5.0") {
-          throw "Expected CUDA Toolkit 13.5.0, found '$($version.cuda.version)'"
-        }
-        $nvccVersion = & $nvcc --version
-        if ($LASTEXITCODE -ne 0 -or -not ($nvccVersion -match '\bV13\.5\.37\b')) {
-          throw "Expected nvcc V13.5.37 from CUDA Toolkit 13.5.0: $nvccVersion"
-        }
-        $nvccVersion
-        echo "CUDA_TOOLKIT_VERSION=$($version.cuda.version)" >> $env:GITHUB_ENV
+      run: '& "$env:GITHUB_ACTION_PATH\install-cuda.ps1"'
 
     # ── Vulkan SDK ──
     - name: Cache Vulkan SDK
