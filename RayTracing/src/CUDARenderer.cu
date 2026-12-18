@@ -159,7 +159,7 @@ int CUDARenderer_Init(CUDARenderState* state)
     }
 	std::printf("[CUDA] Using device: %s (Compute %d.%d, %zu MB)\n",
 	   prop.name, prop.major, prop.minor,
-	   prop.totalGlobalMem / (1024 * 1024));
+	   prop.totalGlobalMem / (static_cast<size_t>(kBytesPerMB)));
 
     state->initialized = true;
     err = cudaStreamCreate(&state->uploadStream);
@@ -177,15 +177,22 @@ int CUDARenderer_Init(CUDARenderState* state)
         return 0;
     }
     state->streamsCreated = true;
-    cudaEventCreate(&state->uploadCompleteEvent);
+    err = cudaEventCreate(&state->uploadCompleteEvent);
+    if (err != cudaSuccess)
+    {
+        std::fprintf(stderr, "[CUDA] Failed to create event: %s\n",
+                     cudaGetErrorString(err));
+        return 0;
+    }
     return 1;
 }
 
-int CUDARenderer_IsValid(CUDARenderState* state)
+int CUDARenderer_IsReady(const CUDARenderState* state)
 {
     if (!state) return 0;
-    return state->initialized && !state->cudaError ? 1 : 0;
+    return state->initialized && !state->cudaError;
 }
+
 
 void CUDARenderer_OnResize(CUDARenderState* state, uint32_t width, uint32_t height)
 {
@@ -219,7 +226,7 @@ void CUDARenderer_OnResize(CUDARenderState* state, uint32_t width, uint32_t heig
 
 	std::printf("[CUDA] Resized to %ux%u (%.2f MB device memory)\n",
 	   width, height,
-	   static_cast<float>(state->pixelCount * (2 * sizeof(float4) + sizeof(uint32_t) + sizeof(float3))) / (1024.0f * 1024.0f));
+	   static_cast<float>(state->pixelCount * (2 * sizeof(float4) + sizeof(uint32_t) + sizeof(float3))) / static_cast<float>(kBytesPerMB));
 }
 
 void CUDARenderer_UploadScene(
@@ -368,8 +375,11 @@ void CUDARenderer_Render(
     if (state->pixelCount == 0) return;
 
     // Signal compute stream to wait for pending uploads (non-blocking)
-    cudaEventRecord(state->uploadCompleteEvent, state->uploadStream);
-    cudaStreamWaitEvent(state->computeStream, state->uploadCompleteEvent, 0);
+    cudaError_t evtErr = cudaEventRecord(state->uploadCompleteEvent, state->uploadStream);
+    if (evtErr == cudaSuccess)
+        cudaStreamWaitEvent(state->computeStream, state->uploadCompleteEvent, 0);
+    else
+        std::fprintf(stderr, "[CUDA] cudaEventRecord failed: %s\n", cudaGetErrorString(evtErr));
 
     // Clear accumulation buffer on first frame
     if (frameIndex == 1)
@@ -450,6 +460,13 @@ void CUDARenderer_ConvertDenoisedToRGBA(CUDARenderState* state, cudaStream_t str
         state->d_InteropBuffer ? reinterpret_cast<uint32_t*>(state->d_InteropBuffer) : state->d_OutputImage,
         state->pixelCount
     );
+
+    cudaError_t convErr = cudaGetLastError();
+    if (convErr != cudaSuccess)
+    {
+        std::fprintf(stderr, "[CUDA] ConvertToRGBA kernel launch error: %s\n", cudaGetErrorString(convErr));
+        state->cudaError = true;
+    }
 }
 
 void* CUDARenderer_GetComputeStream(CUDARenderState* state)

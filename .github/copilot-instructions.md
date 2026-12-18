@@ -3,7 +3,7 @@
 ## General Guidelines
 - Full project docs: `AGENTS.md` — read it first
 - PascalCase classes/structs, camelCase methods, `m_` prefix for members
-- Compile with MSVC + NVCC via xmake
+- Compile with MSVC via Xmake; NVCC is optional
 
 ## CRITICAL Rules
 1. **NEVER modify Peanut library files** — extend via `ExampleLayer` subclass only
@@ -15,7 +15,7 @@
 
 ## Build
 ```bash
-scripts\Setup.bat                      # Generate VS2026 solution + initial build
+scripts\Setup.bat                      # Initialize missing submodules and build Release
 xmake f -m release && xmake build      # Build (Release)
 xmake run RayTracing                   # Run
 ```

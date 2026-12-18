@@ -11,7 +11,7 @@ vendor/catch2/*
 # ─── Build System (xmake + Visual Studio) ───
 build/
 .xmake/
-vsxmake2026/
+/vsxmake[0-9]*/
 bin/
 bin-int/
 *.vcxproj
@@ -43,6 +43,8 @@ RayTracing/src/PathTracer_ispc.h
 RayTracing/src/PathTracer_ispc_*.h
 
 # ─── IDE & Editor ───
+.cache/
+compile_commands.json
 .idea/
 .vs/
 .vscode/
@@ -53,8 +55,18 @@ RayTracing/src/PathTracer_ispc_*.h
 # ─── Agent Workspace ───
 .codegraph/
 .omo/
-superpowers/
+.opencode/
 .worktrees/
+
+# ─── Python & Golden Image Tests ───
+.venv/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+/test/golden/*_ci_run[12].png
+/test/golden/*_current.png
+/test/golden/*_temp.png
 
 # ─── OS Files ───
 .DS_Store
@@ -66,4 +78,10 @@ $null
 
 # ─── Project-specific ───
 copilot*.md
+!/.github/copilot-instructions.md
 docs/language-refactoring-analysis.md
+
+# Keep local working notes private, except for the published analysis.
+**/superpowers/**
+!/docs/superpowers/analysis/
+!/docs/superpowers/analysis/2026-06-07-bottleneck-analysis.md
