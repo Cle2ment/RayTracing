@@ -1,6 +1,6 @@
 name: Setup Build Dependencies
 description: >
-  Cache + install CUDA 13.3, Vulkan SDK 1.4.309.0, OptiX SDK 9.1.
+  Cache + install CUDA 13.5.0, Vulkan SDK 1.4.309.0, OptiX SDK 9.1.
   Sets CUDA_PATH, VULKAN_SDK, OptiX_ROOT environment variables.
   OptiX download is best-effort — build continues without denoiser if unavailable.
 
@@ -18,27 +18,43 @@ runs:
       id: cache-cuda
       uses: actions/cache@v4
       with:
-        path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3
-        key: cuda-13.3.0-windows-2025-vs2026-v1
+        path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5
+        key: cuda-13.5.0-windows-2025-vs2026-v1
 
     - name: Install CUDA Toolkit
       if: steps.cache-cuda.outputs.cache-hit != 'true'
       uses: mjun0812/setup-cuda@v1
       with:
-        version: '13.3'
+        version: '13.5.0'
         method: 'auto'
 
     - name: Set CUDA Environment
       shell: pwsh
       run: |
-        $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3"
+        $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5"
         echo "CUDA_PATH=$cudaPath" >> $env:GITHUB_ENV
         echo "$cudaPath\bin" >> $env:GITHUB_PATH
+        echo "$cudaPath\bin\x64" >> $env:GITHUB_PATH
 
     - name: Verify CUDA Installation
       shell: pwsh
       run: |
-        nvcc --version 2>&1 || Write-Warning "nvcc not found — building CPU-only"
+        $nvcc = Join-Path $env:CUDA_PATH "bin\nvcc.exe"
+        $versionFile = Join-Path $env:CUDA_PATH "version.json"
+        if (-not (Test-Path -LiteralPath $nvcc -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $versionFile -PathType Leaf)) {
+          throw "Incomplete CUDA Toolkit installation at $env:CUDA_PATH"
+        }
+        $version = Get-Content -LiteralPath $versionFile -Raw | ConvertFrom-Json
+        if ($version.cuda.version -ne "13.5.0") {
+          throw "Expected CUDA Toolkit 13.5.0, found '$($version.cuda.version)'"
+        }
+        $nvccVersion = & $nvcc --version
+        if ($LASTEXITCODE -ne 0 -or -not ($nvccVersion -match '\bV13\.5\.37\b')) {
+          throw "Expected nvcc V13.5.37 from CUDA Toolkit 13.5.0: $nvccVersion"
+        }
+        $nvccVersion
+        echo "CUDA_TOOLKIT_VERSION=$($version.cuda.version)" >> $env:GITHUB_ENV
 
     # ── Vulkan SDK ──
     - name: Cache Vulkan SDK

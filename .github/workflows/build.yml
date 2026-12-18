@@ -42,7 +42,7 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      # ── Build Dependencies: CUDA 13.3 + Vulkan 1.4 + OptiX (best-effort) ──
+      # ── Build Dependencies: CUDA 13.5.0 + Vulkan 1.4 + OptiX (best-effort) ──
       - name: Setup Build Dependencies
         uses: ./.github/actions/setup-deps
 
@@ -115,14 +115,13 @@ jobs:
             Write-Warning "vulkan-1.dll not found — user will need Vulkan runtime installed"
           }
 
-          # CUDA runtime (only if WL_CUDA was enabled)
-          $cudaBin = "$env:CUDA_PATH\bin"
-          if (Test-Path $cudaBin) {
-            Get-ChildItem "$cudaBin\cudart64_*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
-              Copy-Item $_.FullName $buildDir\
-              Write-Host "Bundled: $($_.Name)"
-            }
+          # CUDA 13.5 places the x64 runtime under bin\x64.
+          $cudaRuntime = Join-Path $env:CUDA_PATH "bin\x64\cudart64_13.dll"
+          if (-not (Test-Path -LiteralPath $cudaRuntime -PathType Leaf)) {
+            throw "CUDA runtime DLL not found at $cudaRuntime"
           }
+          Copy-Item -LiteralPath $cudaRuntime -Destination $buildDir -ErrorAction Stop
+          Write-Host "Bundled: cudart64_13.dll"
 
           # MSVC runtime (vcruntime + msvcp)
           try {
@@ -152,6 +151,7 @@ jobs:
           @" 
           build_date=$buildDate
           wl_cuda=$wlCuda
+          cuda_toolkit_version=$env:CUDA_TOOLKIT_VERSION
           wl_optix=$wlOptix
           wl_ispc=$wlIspc
           commit_sha=$commitSha
