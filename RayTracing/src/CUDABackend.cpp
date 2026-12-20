@@ -7,9 +7,9 @@
 #include "Constants.h"
 #include "BVH.h"
 
-#include "Peanut/Application.h"
-
 #include <cstdio>
+#include <exception>
+#include <stdexcept>
 
 // ──────────────────────────────────────────────
 // Constructor / Destructor
@@ -33,6 +33,7 @@ CUDABackend::~CUDABackend() noexcept
 		if (err != cudaSuccess)
 			std::fprintf(stderr, "[CUDA] Failed to drain pending work: %s\n", cudaGetErrorString(err));
 	}
+	ResetInterop();
 }
 
 // ──────────────────────────────────────────────
@@ -47,30 +48,25 @@ void CUDABackend::OnResize(uint32_t width, uint32_t height)
 
 	m_ImageWidth = width;
 	m_ImageHeight = height;
-	if (!IsValid() || width == 0 || height == 0)
+	// The CUDA renderer uses a 32-bit pixel count and a 32-bit D2H byte count.
+	const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
+	m_ViewportSizeValid = pixelCount <= UINT32_MAX / sizeof(uint32_t)
+		&& pixelCount <= SIZE_MAX / sizeof(float4);
+	if (!m_ViewportSizeValid)
+	{
+		std::fprintf(stderr, "[CUDA] Viewport %ux%u exceeds supported buffer sizes\n", width, height);
 		return;
-
-	CUDARenderer_OnResize(m_CUDAState.get(), width, height);
+	}
 	if (!IsValid())
 		return;
 
 	// Render will create a new mapping on demand for the new size.
-	if (m_InteropEnabled)
-	{
-		CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
-		m_Interop.reset();
-		m_InteropEnabled = false;
-	}
-
-	// Resize OptiX denoiser to match new viewport (releases old GPU scratch buffers)
-#ifdef PN_OPTIX
-	if (EnableDenoising)
-	{
-		cudaStream_t stream = reinterpret_cast<cudaStream_t>(CUDARenderer_GetComputeStream(m_CUDAState.get()));
-		if (stream)
-			m_Denoiser.Resize(width, height, stream);
-	}
-#endif
+	ResetInterop();
+	if (!IsValid() || width == 0 || height == 0)
+		return;
+	CUDARenderer_OnResize(m_CUDAState.get(), width, height);
+	if (!IsValid())
+		return;
 
 	m_RayDirsDirty = true;  // Force re-upload on resize
 }
@@ -129,6 +125,7 @@ void CUDABackend::Render(
 	uint32_t frameIndex,
 	int maxBounces)
 {
+	m_InteropOutputSubmitted = false;
 	if (!IsValid())
 		return;
 
@@ -137,30 +134,29 @@ void CUDABackend::Render(
 	if (width == 0 || height == 0) return;
 
 	// Sync interop toggle from settings (requires re-creation on enable)
-	if (EnableInterop != m_InteropEnabled)
+	if (!EnableInterop)
+		ResetInterop();
+	else if (!m_Interop)
 	{
-		m_InteropEnabled = EnableInterop;
-		if (m_InteropEnabled)
+		try
 		{
-			try
-			{
-				m_Interop = std::make_unique<VkCUDAInterop>(width, height);
-				CUDARenderer_SetOutputBuffer(m_CUDAState.get(), m_Interop->GetCUDADevicePtr());
-			}
-			catch (...)
-			{
-				std::fprintf(stderr, "[Interop] Failed to create VkCUDAInterop on toggle\n");
-				m_Interop.reset();
-				m_InteropEnabled = false;
-				EnableInterop = false;
-			}
+			m_Interop = std::make_unique<VkCUDAInterop>(width, height);
+			CUDARenderer_SetOutputBuffer(m_CUDAState.get(), m_Interop->GetCUDADevicePtr());
 		}
-		else
+		catch (const VkCUDAInterop::UnrecoverableCUDAError& error)
 		{
-			m_Interop.reset();
-			CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
+			EnableInterop = false;
+			FailInterop(error.what());
+			return;
+		}
+		catch (const std::exception& error)
+		{
+			std::fprintf(stderr, "[Interop] Falling back to CUDA readback: %s\n", error.what());
+			EnableInterop = false;
 		}
 	}
+	if (!IsValid())
+		return;
 
 	if (scene.Version != m_LastSceneVersion)
 		UploadSceneAndBVHIfChanged(scene);
@@ -198,6 +194,25 @@ void CUDABackend::Render(
 		maxBounces
 	);
 
+	if (!IsValid())
+		return;
+
+	const auto stream = reinterpret_cast<cudaStream_t>(CUDARenderer_GetComputeStream(m_CUDAState.get()));
+	if (m_Interop)
+	{
+		try
+		{
+			if (!stream)
+				throw std::runtime_error("Missing CUDA compute stream");
+			m_Interop->WaitBeforeCUDAWrite(stream);
+		}
+		catch (const std::exception& error)
+		{
+			FailInterop(error.what());
+			return;
+		}
+	}
+
 	// Launch CUDA render kernel
 	CUDARenderer_Render(m_CUDAState.get(), frameIndex);
 	if (!IsValid())
@@ -207,9 +222,7 @@ void CUDABackend::Render(
 	// Denoise pass: run OptiX on the averaged HDR buffer, then re-convert to RGBA
 	if (EnableDenoising)
 	{
-		cudaStream_t stream = reinterpret_cast<cudaStream_t>(CUDARenderer_GetComputeStream(m_CUDAState.get()));
-		if (!m_Denoiser.IsValid())
-			m_Denoiser.Initialize(width, height, stream);
+		m_Denoiser.Resize(width, height, stream);
 
 		float4* d_denoiseBuf = reinterpret_cast<float4*>(CUDARenderer_GetDenoiseBuffer(m_CUDAState.get()));
 		if (d_denoiseBuf && m_Denoiser.IsValid())
@@ -223,18 +236,23 @@ void CUDABackend::Render(
 #endif
 
 	// Download output image from GPU (skip D2H when interop writes directly to Vulkan)
-	if (m_InteropEnabled && m_Interop)
+	if (m_Interop)
 	{
-		CUDARenderer_Sync(m_CUDAState.get());
-		if (IsValid())
-			CopyInteropToVulkan();
+		try
+		{
+			SubmitInteropFrame(stream);
+		}
+		catch (const std::exception& error)
+		{
+			FailInterop(error.what());
+		}
 	}
 	else
 	{
 		CUDARenderer_GetOutput(
 			m_CUDAState.get(),
 			outputBuffer,
-			width * height * sizeof(uint32_t)
+			static_cast<uint32_t>(static_cast<uint64_t>(width) * height * sizeof(uint32_t))
 		);
 	}
 }
@@ -275,55 +293,49 @@ void CUDABackend::UploadSceneAndBVHIfChanged(const Scene& scene)
 	);
 }
 
-void CUDABackend::CopyInteropToVulkan()
+void CUDABackend::ResetInterop() noexcept
 {
-	VkCommandBuffer cmd = Peanut::Application::GetCommandBuffer(true);
-	const VkImage dstImage = m_DestinationImage;
+	if (m_Interop)
+	{
+		// Successful frames already drained CUDA. The destructor drains all CUDA
+		// streams before getting here on a failed frame.
+		if (IsValid())
+		{
+			const auto result = m_Interop->WaitForSubmission();
+			if (result != VK_SUCCESS)
+			{
+				std::fprintf(stderr, "[Interop] vkWaitForFences during reset failed: VkResult %d\n",
+					static_cast<int>(result));
+				m_InteropFailed = true;
+			}
+		}
+		CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
+		m_Interop.reset();
+	}
+	m_InteropOutputSubmitted = false;
+}
 
-	VkBufferMemoryBarrier bufBarrier = {};
-	bufBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-	bufBarrier.srcAccessMask = 0;
-	bufBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-	bufBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	bufBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	bufBarrier.buffer = m_Interop->GetVulkanBuffer();
-	bufBarrier.size = VK_WHOLE_SIZE;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &bufBarrier, 0, nullptr);
+void CUDABackend::FailInterop(const char* reason) noexcept
+{
+	std::fprintf(stderr, "[Interop] Runtime failure; discarding CUDA frame: %s\n", reason);
+	m_InteropFailed = true;
+}
 
-	VkImageMemoryBarrier preBarrier = {};
-	preBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	preBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	preBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	preBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	preBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	preBarrier.image = dstImage;
-	preBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	preBarrier.srcAccessMask = 0;
-	preBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &preBarrier);
+void CUDABackend::SubmitInteropFrame(cudaStream_t stream)
+{
+	// All RGBA writes, including the optional post-denoise conversion, precede ready.
+	m_Interop->SignalCUDAReady(stream);
+	CUDARenderer_Sync(m_CUDAState.get());
+	if (!IsValid())
+		return; // Never submit a Vulkan wait for a signal that may not have completed.
 
-	VkBufferImageCopy region = {};
-	region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-	region.imageExtent = { m_Interop->GetWidth(), m_Interop->GetHeight(), 1 };
-	vkCmdCopyBufferToImage(cmd, m_Interop->GetVulkanBuffer(), dstImage,
-		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-	VkImageMemoryBarrier postBarrier = {};
-	postBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	postBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	postBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	postBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	postBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	postBarrier.image = dstImage;
-	postBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	postBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	postBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &postBarrier);
-
-	Peanut::Application::FlushCommandBuffer(cmd);
+	m_Interop->SubmitUpload(m_DestinationImage);
+	m_InteropOutputSubmitted = true;
+	if (!m_InteropLogged)
+	{
+		std::fprintf(stderr, "[Interop] Enabled CUDA/Vulkan external-semaphore image upload\n");
+		m_InteropLogged = true;
+	}
 }
 
 #endif // PN_CUDA

@@ -97,11 +97,17 @@ public:
 			m_NeedsRender = true;
 
 		if (ImGui::Checkbox("Accumulate", &m_Renderer.GetSettings().Accumulate))
+		{
+			m_Renderer.ResetFrameIndex();
 			m_NeedsRender = true;
+		}
 		if (ImGui::Checkbox("Slow Random", &m_Renderer.GetSettings().SlowRandom))
 			m_NeedsRender = true;
 		if (ImGui::SliderInt("Max Bounces", &m_Renderer.GetSettings().MaxBounces, 1, 20))
+		{
+			m_Renderer.ResetFrameIndex();
 			m_NeedsRender = true;
+		}
 #ifdef PN_OPTIX
 		if (ImGui::Checkbox("Denoise", &m_Renderer.GetSettings().EnableDenoising))
 			m_NeedsRender = true;
@@ -204,12 +210,17 @@ public:
 
 		ImGui::Begin("Viewport");
 
-		uint32_t newWidth = static_cast<uint32_t>(ImGui::GetContentRegionAvail().x);
-		uint32_t newHeight = static_cast<uint32_t>(ImGui::GetContentRegionAvail().y);
+		const ImVec2 available = ImGui::GetContentRegionAvail();
+		const uint32_t newWidth = available.x >= 1.0f ? static_cast<uint32_t>(available.x) : 0;
+		const uint32_t newHeight = available.y >= 1.0f ? static_cast<uint32_t>(available.y) : 0;
 		if (newWidth != m_ViewportWidth || newHeight != m_ViewportHeight)
 			m_NeedsRender = true;
 		m_ViewportWidth = newWidth;
 		m_ViewportHeight = newHeight;
+
+		// Resize before recording the draw so it references this frame's image.
+		if (m_NeedsRender && newWidth && newHeight)
+			Render();
 
 		if (const auto image = m_Renderer.GetFinalImage())
 			ImGui::Image(
@@ -224,9 +235,6 @@ public:
 		ImGui::End();
 
 		ImGui::PopStyleVar();
-
-		if (m_NeedsRender)
-			Render();
 	}
 
 	void Render()

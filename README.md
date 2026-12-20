@@ -38,13 +38,13 @@ A real-time interactive path tracer built with C++23 on the [Peanut](https://git
 | Path Tracing (5 bounces) | GGX Microfacet BRDF | GGX Microfacet BRDF |
 | Random Number Generation | PCG Hash | PCG Hash (`__device__`) |
 | Russian Roulette | After 3 bounces | After 3 bounces |
-| Display | Peanut::Image (Vulkan) | Peanut::Image (Vulkan) via D2H copy |
+| Display | Peanut::Image (Vulkan) | Vulkan–CUDA external memory and semaphores, with D2H fallback |
 
 **GPU Kernel Layout**: 16×16 thread blocks, one CUDA thread per pixel.
 
 ## Quick Start
 
-Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools with C++23 support and the Windows SDK. The interactive renderer also needs the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`). Neither Visual Studio IDE nor .NET is required.
+Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools with C++23 support and the Windows SDK. The interactive renderer also needs the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) and a Vulkan 1.3 driver with dynamic rendering and synchronization2. The CI SDK is 1.4.370.0; a 1.4 driver is not required. Neither Visual Studio IDE nor .NET is required.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
