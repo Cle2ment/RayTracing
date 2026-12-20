@@ -8,6 +8,7 @@
 #include "BVH.h"
 
 #include "Peanut/Application.h"
+#include "Peanut/Image.h"
 
 #include <cstdio>
 #include <exception>
@@ -283,53 +284,8 @@ void CUDABackend::ResetInterop() noexcept
 void CUDABackend::CopyInteropToVulkan()
 {
 	VkCommandBuffer cmd = Peanut::Application::GetCommandBuffer(true);
-	const VkImage dstImage = m_DestinationImage;
-
-	VkBufferMemoryBarrier bufBarrier = {};
-	bufBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-	bufBarrier.srcAccessMask = 0;
-	bufBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-	bufBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	bufBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	bufBarrier.buffer = m_Interop->GetVulkanBuffer();
-	bufBarrier.size = VK_WHOLE_SIZE;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &bufBarrier, 0, nullptr);
-
-	VkImageMemoryBarrier preBarrier = {};
-	preBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	// The copy overwrites the full image, including on its first use after resize.
-	preBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	preBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	preBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	preBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	preBarrier.image = dstImage;
-	preBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	preBarrier.srcAccessMask = 0;
-	preBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	// Discarding the old contents still requires previous ImGui sampling to finish.
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &preBarrier);
-
-	VkBufferImageCopy region = {};
-	region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-	region.imageExtent = { m_Interop->GetWidth(), m_Interop->GetHeight(), 1 };
-	vkCmdCopyBufferToImage(cmd, m_Interop->GetVulkanBuffer(), dstImage,
-		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-	VkImageMemoryBarrier postBarrier = {};
-	postBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	postBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	postBarrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-	postBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	postBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-	postBarrier.image = dstImage;
-	postBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	postBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	postBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &postBarrier);
-
+	Peanut::Image::RecordUpload(cmd, m_Interop->GetVulkanBuffer(), m_DestinationImage,
+		m_Interop->GetWidth(), m_Interop->GetHeight());
 	Peanut::Application::FlushCommandBuffer(cmd);
 }
 
