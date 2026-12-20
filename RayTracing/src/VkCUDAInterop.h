@@ -1,30 +1,49 @@
 #pragma once
 
-#define VK_USE_PLATFORM_WIN32_KHR
 #include <vulkan/vulkan.h>
 #include <cuda_runtime.h>
 #include <cstdint>
+#include <stdexcept>
 
 class VkCUDAInterop
 {
 public:
+    struct UnrecoverableCUDAError : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
+
     VkCUDAInterop(uint32_t width, uint32_t height);
     ~VkCUDAInterop() noexcept;
 
     VkCUDAInterop(const VkCUDAInterop&) = delete;
     VkCUDAInterop& operator=(const VkCUDAInterop&) = delete;
 
-    void*  GetCUDADevicePtr() const noexcept { return m_CUDADevPtr; }
-    VkBuffer GetVulkanBuffer() const noexcept { return m_Buffer; }
-    uint32_t GetWidth()  const noexcept { return m_Width; }
-    uint32_t GetHeight() const noexcept { return m_Height; }
+    void* GetCUDADevicePtr() const noexcept { return m_CUDADevPtr; }
 
-    void SyncCUDAComplete(cudaStream_t stream) noexcept;
+    // After signaling ready, the caller must synchronize CUDA successfully
+    // before submitting the corresponding Vulkan wait.
+    void WaitBeforeCUDAWrite(cudaStream_t stream);
+    void SignalCUDAReady(cudaStream_t stream);
+    void SubmitUpload(VkImage destination);
+    [[nodiscard]] VkResult WaitForSubmission() noexcept;
 
 private:
+    struct SharedSemaphore
+    {
+        VkSemaphore vulkan = VK_NULL_HANDLE;
+        cudaExternalSemaphore_t cuda = nullptr;
+    };
+
     VkDeviceSize CreateVulkanBuffer();
     void ExportToCUDA(VkDeviceSize allocationSize);
-    void Release() noexcept;
+    void CreateSharedSemaphores();
+    void CreateSubmissionResources();
+    void BeginCommands();
+    void RecordOwnershipTransfer(bool acquire);
+    void SubmitCommands(VkSemaphore wait);
+    // CUDA work referencing this object must be drained by the caller.
+    bool Release() noexcept;
 
     uint32_t m_Width, m_Height;
     VkDeviceSize m_Size;
@@ -34,4 +53,11 @@ private:
 
     cudaExternalMemory_t m_CUDAExtMem = nullptr;
     void*                m_CUDADevPtr = nullptr;
+
+    SharedSemaphore m_Free;  // Vulkan signals; CUDA waits before writing.
+    SharedSemaphore m_Ready; // CUDA signals; Vulkan waits before copying.
+    VkCommandPool m_CommandPool = VK_NULL_HANDLE;
+    VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
+    VkFence m_Fence = VK_NULL_HANDLE;
+    bool m_SubmissionPending = false;
 };

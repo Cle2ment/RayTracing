@@ -1,5 +1,9 @@
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include "VkCUDAInterop.h"
 #include "Peanut/Application.h"
+#include "Peanut/Image.h"
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -9,6 +13,7 @@
 namespace
 {
 constexpr auto kHandleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr auto kSemaphoreHandleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
 constexpr auto kBufferUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
 void CheckVulkan(VkResult result, const char* operation)
@@ -22,6 +27,35 @@ void CheckCUDA(cudaError_t result, const char* operation)
 {
     if (result != cudaSuccess)
         throw std::runtime_error(std::string(operation) + " failed: " + cudaGetErrorString(result));
+}
+
+void CheckCUDAExternalImport(cudaError_t result, const char* operation)
+{
+    if (result == cudaSuccess)
+        return;
+
+    // These errors can be local to the import/mapping rather than a broken CUDA context.
+    const bool recoverable = result == cudaErrorInvalidValue
+        || result == cudaErrorInvalidResourceHandle || result == cudaErrorNotSupported;
+    auto threadError = cudaPeekAtLastError();
+    if (recoverable)
+    {
+        // Only consume the known import/mapping error, never an unrelated pending error.
+        if (threadError == result)
+            threadError = cudaGetLastError();
+        if (threadError == cudaSuccess || threadError == result)
+            CheckCUDA(result, operation); // Log the failure through the D2H fallback handler.
+    }
+
+    throw VkCUDAInterop::UnrecoverableCUDAError(std::string(operation) + " failed: "
+        + cudaGetErrorString(result) + "; CUDA thread status: " + cudaGetErrorString(threadError));
+}
+
+void CloseExportedHandle(HANDLE handle) noexcept
+{
+    // Neither opaque Win32 import transfers ownership of the handle to CUDA.
+    if (!CloseHandle(handle))
+        std::fprintf(stderr, "[Interop] CloseHandle failed: %lu\n", GetLastError());
 }
 
 VkDeviceSize GetBufferSize(uint32_t width, uint32_t height)
@@ -46,6 +80,16 @@ void CheckInteropSupport(VkPhysicalDevice physicalDevice)
     if (!(memoryProps.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT)
         || !(memoryProps.compatibleHandleTypes & kHandleType))
         throw std::runtime_error("Vulkan does not support exporting a TRANSFER_SRC buffer as OPAQUE_WIN32");
+
+    VkPhysicalDeviceExternalSemaphoreInfo semaphoreInfo = {};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO;
+    semaphoreInfo.handleType = kSemaphoreHandleType;
+    VkExternalSemaphoreProperties semaphoreProps = {};
+    semaphoreProps.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES;
+    vkGetPhysicalDeviceExternalSemaphoreProperties(physicalDevice, &semaphoreInfo, &semaphoreProps);
+    if (!(semaphoreProps.externalSemaphoreFeatures & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT)
+        || !(semaphoreProps.compatibleHandleTypes & kSemaphoreHandleType))
+        throw std::runtime_error("Vulkan does not support exporting binary OPAQUE_WIN32 semaphores");
 
     VkPhysicalDeviceIDProperties idProps = {};
     idProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
@@ -80,9 +124,25 @@ VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height)
     : m_Width(width), m_Height(height), m_Size(GetBufferSize(width, height))
 {
     CheckInteropSupport(Peanut::Application::GetPhysicalDevice());
-    try {
+    try
+    {
+        CreateSharedSemaphores();
         ExportToCUDA(CreateVulkanBuffer());
-    } catch (...) {
+        CreateSubmissionResources();
+
+        // Start with the buffer owned by EXTERNAL and exactly one free signal.
+        BeginCommands();
+        RecordOwnershipTransfer(false);
+        SubmitCommands(VK_NULL_HANDLE);
+    }
+    catch (const std::exception& error)
+    {
+        if (!Release())
+            throw UnrecoverableCUDAError(std::string(error.what()) + "; CUDA interop cleanup failed");
+        throw;
+    }
+    catch (...)
+    {
         Release();
         throw;
     }
@@ -93,34 +153,74 @@ VkCUDAInterop::~VkCUDAInterop() noexcept
     Release();
 }
 
-void VkCUDAInterop::Release() noexcept
+bool VkCUDAInterop::Release() noexcept
 {
+    bool cudaCleanupSucceeded = true;
+    const auto waitResult = WaitForSubmission();
+    if (waitResult != VK_SUCCESS)
+        std::fprintf(stderr, "[Interop] Waiting for Vulkan submission during cleanup failed: VkResult %d\n",
+            static_cast<int>(waitResult));
+
+    const cudaExternalSemaphore_t cudaSemaphores[] = {m_Ready.cuda, m_Free.cuda};
+    for (const auto semaphore : cudaSemaphores)
+    {
+        if (semaphore)
+        {
+            const auto err = cudaDestroyExternalSemaphore(semaphore);
+            if (err != cudaSuccess)
+            {
+                std::fprintf(stderr, "[Interop] cudaDestroyExternalSemaphore failed: %s\n", cudaGetErrorString(err));
+                cudaCleanupSucceeded = false;
+            }
+        }
+    }
     if (m_CUDADevPtr)
     {
         const auto err = cudaFree(m_CUDADevPtr);
         if (err != cudaSuccess)
+        {
             std::fprintf(stderr, "[Interop] cudaFree mapped buffer failed: %s\n", cudaGetErrorString(err));
-        m_CUDADevPtr = nullptr;
+            cudaCleanupSucceeded = false;
+        }
     }
     if (m_CUDAExtMem)
     {
         const auto err = cudaDestroyExternalMemory(m_CUDAExtMem);
         if (err != cudaSuccess)
+        {
             std::fprintf(stderr, "[Interop] cudaDestroyExternalMemory failed: %s\n", cudaGetErrorString(err));
-        m_CUDAExtMem = nullptr;
+            cudaCleanupSucceeded = false;
+        }
     }
 
-    const VkDevice device = Peanut::Application::GetDevice();
-    if (m_Buffer)
+    auto destroyVulkan = [device = Peanut::Application::GetDevice(), pool = m_CommandPool,
+        fence = m_Fence, ready = m_Ready.vulkan, free = m_Free.vulkan, buffer = m_Buffer,
+        memory = m_Memory]() noexcept
     {
-        vkDestroyBuffer(device, m_Buffer, nullptr);
-        m_Buffer = VK_NULL_HANDLE;
-    }
-    if (m_Memory)
+        if (pool) vkDestroyCommandPool(device, pool, nullptr);
+        if (fence) vkDestroyFence(device, fence, nullptr);
+        if (ready) vkDestroySemaphore(device, ready, nullptr);
+        if (free) vkDestroySemaphore(device, free, nullptr);
+        if (buffer) vkDestroyBuffer(device, buffer, nullptr);
+        if (memory) vkFreeMemory(device, memory, nullptr);
+    };
+    if (!m_SubmissionPending)
+        destroyVulkan();
+    else
     {
-        vkFreeMemory(device, m_Memory, nullptr);
-        m_Memory = VK_NULL_HANDLE;
+        // A failed fence wait (e.g. OOM) other than device loss does not retire the
+        // submission. Defer Vulkan destruction to Peanut's later same-queue frame
+        // fence (or device-idle shutdown) instead of freeing potentially pending handles.
+        try
+        {
+            Peanut::Application::SubmitResourceFree(destroyVulkan);
+        }
+        catch (...)
+        {
+            std::fprintf(stderr, "[Interop] Could not defer destruction; retaining pending Vulkan handles\n");
+        }
     }
+    return cudaCleanupSucceeded;
 }
 
 VkDeviceSize VkCUDAInterop::CreateVulkanBuffer()
@@ -193,24 +293,179 @@ void VkCUDAInterop::ExportToCUDA(VkDeviceSize allocationSize)
 
     cudaExternalMemory_t externalMemory = nullptr;
     const auto importResult = cudaImportExternalMemory(&externalMemory, &extMemDesc);
-    // CUDA does not take ownership of an opaque Win32 handle, even on success.
-    if (!CloseHandle(handle))
-        std::fprintf(stderr, "[Interop] CloseHandle failed: %lu\n", GetLastError());
-    CheckCUDA(importResult, "cudaImportExternalMemory");
+    CloseExportedHandle(handle);
+    CheckCUDAExternalImport(importResult, "cudaImportExternalMemory");
     m_CUDAExtMem = externalMemory;
 
     cudaExternalMemoryBufferDesc bufDesc = {};
     bufDesc.size = m_Size;
 
     void* mappedBuffer = nullptr;
-    CheckCUDA(cudaExternalMemoryGetMappedBuffer(&mappedBuffer, m_CUDAExtMem, &bufDesc),
+    CheckCUDAExternalImport(cudaExternalMemoryGetMappedBuffer(&mappedBuffer, m_CUDAExtMem, &bufDesc),
         "cudaExternalMemoryGetMappedBuffer");
     m_CUDADevPtr = mappedBuffer;
 }
 
-void VkCUDAInterop::SyncCUDAComplete(cudaStream_t stream) noexcept
+void VkCUDAInterop::CreateSharedSemaphores()
 {
-    cudaError_t err = cudaStreamSynchronize(stream);
-    if (err != cudaSuccess)
-        std::fprintf(stderr, "[Interop] cudaStreamSynchronize failed: %s\n", cudaGetErrorString(err));
+    const VkDevice device = Peanut::Application::GetDevice();
+    const auto getHandle = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(
+        vkGetDeviceProcAddr(device, "vkGetSemaphoreWin32HandleKHR"));
+    if (!getHandle)
+        throw std::runtime_error("VK_KHR_external_semaphore_win32 is not enabled");
+
+    const auto create = [device, getHandle](SharedSemaphore& semaphore)
+    {
+        VkExportSemaphoreCreateInfo exportInfo = {};
+        exportInfo.sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO;
+        exportInfo.handleTypes = kSemaphoreHandleType;
+
+        VkSemaphoreCreateInfo info = {};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        info.pNext = &exportInfo;
+        // Default semaphore type without VkSemaphoreTypeCreateInfo is binary.
+        VkSemaphore vkSemaphore = VK_NULL_HANDLE;
+        CheckVulkan(vkCreateSemaphore(device, &info, nullptr, &vkSemaphore), "vkCreateSemaphore");
+        semaphore.vulkan = vkSemaphore;
+
+        VkSemaphoreGetWin32HandleInfoKHR handleInfo = {};
+        handleInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR;
+        handleInfo.semaphore = semaphore.vulkan;
+        handleInfo.handleType = kSemaphoreHandleType;
+        HANDLE handle = nullptr;
+        CheckVulkan(getHandle(device, &handleInfo, &handle), "vkGetSemaphoreWin32HandleKHR");
+
+        cudaExternalSemaphoreHandleDesc desc = {};
+        desc.type = cudaExternalSemaphoreHandleTypeOpaqueWin32;
+        desc.handle.win32.handle = handle;
+        cudaExternalSemaphore_t cudaSemaphore = nullptr;
+        const auto importResult = cudaImportExternalSemaphore(&cudaSemaphore, &desc);
+        CloseExportedHandle(handle);
+        CheckCUDAExternalImport(importResult, "cudaImportExternalSemaphore");
+        semaphore.cuda = cudaSemaphore;
+    };
+    create(m_Free);
+    create(m_Ready);
+}
+
+void VkCUDAInterop::CreateSubmissionResources()
+{
+    const VkDevice device = Peanut::Application::GetDevice();
+    VkCommandPoolCreateInfo poolInfo = {};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    poolInfo.queueFamilyIndex = Peanut::Application::GetQueueFamily();
+    VkCommandPool pool = VK_NULL_HANDLE;
+    CheckVulkan(vkCreateCommandPool(device, &poolInfo, nullptr, &pool), "vkCreateCommandPool");
+    m_CommandPool = pool;
+
+    VkCommandBufferAllocateInfo allocInfo = {};
+    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    allocInfo.commandPool = m_CommandPool;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandBufferCount = 1;
+    CheckVulkan(vkAllocateCommandBuffers(device, &allocInfo, &m_CommandBuffer), "vkAllocateCommandBuffers");
+
+    VkFenceCreateInfo fenceInfo = {};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkFence fence = VK_NULL_HANDLE;
+    CheckVulkan(vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence");
+    m_Fence = fence;
+}
+
+VkResult VkCUDAInterop::WaitForSubmission() noexcept
+{
+    if (!m_SubmissionPending)
+        return VK_SUCCESS;
+
+    const auto result = vkWaitForFences(Peanut::Application::GetDevice(), 1, &m_Fence, VK_TRUE, UINT64_MAX);
+    if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
+        m_SubmissionPending = false;
+    return result;
+}
+
+void VkCUDAInterop::BeginCommands()
+{
+    CheckVulkan(vkResetCommandPool(Peanut::Application::GetDevice(), m_CommandPool, 0), "vkResetCommandPool");
+    VkCommandBufferBeginInfo begin = {};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    CheckVulkan(vkBeginCommandBuffer(m_CommandBuffer, &begin), "vkBeginCommandBuffer");
+}
+
+void VkCUDAInterop::RecordOwnershipTransfer(bool acquire)
+{
+    const uint32_t graphics = Peanut::Application::GetQueueFamily();
+    VkBufferMemoryBarrier2 barrier = {};
+    barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+    barrier.srcStageMask = acquire ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_COPY_BIT;
+    barrier.srcAccessMask = acquire ? VK_ACCESS_2_NONE : VK_ACCESS_2_TRANSFER_READ_BIT;
+    barrier.dstStageMask = acquire ? VK_PIPELINE_STAGE_2_COPY_BIT : VK_PIPELINE_STAGE_2_NONE;
+    barrier.dstAccessMask = acquire ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_NONE;
+    barrier.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : graphics;
+    barrier.dstQueueFamilyIndex = acquire ? graphics : VK_QUEUE_FAMILY_EXTERNAL;
+    barrier.buffer = m_Buffer;
+    barrier.size = VK_WHOLE_SIZE;
+
+    VkDependencyInfo dependency = {};
+    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dependency.bufferMemoryBarrierCount = 1;
+    dependency.pBufferMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(m_CommandBuffer, &dependency);
+}
+
+void VkCUDAInterop::SubmitCommands(VkSemaphore wait)
+{
+    CheckVulkan(vkEndCommandBuffer(m_CommandBuffer), "vkEndCommandBuffer");
+    CheckVulkan(vkResetFences(Peanut::Application::GetDevice(), 1, &m_Fence), "vkResetFences");
+
+    VkSemaphoreSubmitInfo waitInfo = {};
+    waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    waitInfo.semaphore = wait;
+    waitInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSemaphoreSubmitInfo signalInfo = {};
+    signalInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+    signalInfo.semaphore = m_Free.vulkan;
+    signalInfo.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkCommandBufferSubmitInfo commandInfo = {};
+    commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+    commandInfo.commandBuffer = m_CommandBuffer;
+    commandInfo.deviceMask = 1; // Peanut creates a single-device logical device.
+    VkSubmitInfo2 submit = {};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit.waitSemaphoreInfoCount = wait ? 1 : 0;
+    submit.pWaitSemaphoreInfos = wait ? &waitInfo : nullptr;
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &commandInfo;
+    submit.signalSemaphoreInfoCount = 1;
+    submit.pSignalSemaphoreInfos = &signalInfo;
+    CheckVulkan(vkQueueSubmit2(Peanut::Application::GetQueue(), 1, &submit, m_Fence), "vkQueueSubmit2");
+    m_SubmissionPending = true;
+}
+
+void VkCUDAInterop::WaitBeforeCUDAWrite(cudaStream_t stream)
+{
+    // Keep at most one submission in flight. Do not enqueue a CUDA wait unless
+    // Vulkan has successfully released the buffer and signaled free.
+    CheckVulkan(WaitForSubmission(), "vkWaitForFences");
+    cudaExternalSemaphoreWaitParams params = {};
+    CheckCUDA(cudaWaitExternalSemaphoresAsync(&m_Free.cuda, &params, 1, stream),
+        "cudaWaitExternalSemaphoresAsync");
+}
+
+void VkCUDAInterop::SignalCUDAReady(cudaStream_t stream)
+{
+    cudaExternalSemaphoreSignalParams params = {};
+    CheckCUDA(cudaSignalExternalSemaphoresAsync(&m_Ready.cuda, &params, 1, stream),
+        "cudaSignalExternalSemaphoresAsync");
+}
+
+void VkCUDAInterop::SubmitUpload(VkImage destination)
+{
+    if (!destination)
+        throw std::runtime_error("Missing Vulkan destination image");
+    BeginCommands();
+    RecordOwnershipTransfer(true);
+    Peanut::Image::RecordUpload(m_CommandBuffer, m_Buffer, destination, m_Width, m_Height);
+    RecordOwnershipTransfer(false);
+    SubmitCommands(m_Ready.vulkan);
 }
