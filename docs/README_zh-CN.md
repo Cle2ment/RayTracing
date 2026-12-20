@@ -78,4 +78,93 @@ xmake f -m release --rt_cuda=detect -y
 xmake build RayTracing
 ```
 
-OptiX 为可选项（`OptiX_ROOT`、`OPTIX_PATH` 或默认的 ProgramData 安装位置）。要使用 AVX2 SIMD，请在配置之前解压 ISPC，使 `vendor/ispc/bin/ispc.exe` 存在
+OptiX 为可选（`OptiX_ROOT`、`OPTIX_PATH` 或默认的 ProgramData 安装位置）。若要使用 AVX2 SIMD，请在配置前解压 ISPC，使 `vendor/ispc/bin/ispc.exe` 存在。如果没有 ISPC，CPU 后端会使用并行 C++。生成的标头与目标文件位于 `build/` 下。
+
+在 Winc 或其他 clangd 客户端中打开该文件夹之前，请先构建一次 `RayTracing`。当输入发生变化时，Xmake 会在构建时刷新根目录的 `compile_commands.json`。请将 `.clangd` 保留在 Git 中，而不是生成的数据库中。更改 SDK 后，运行 `xmake f -c -m release -y` 并重新构建。
+
+## 文件结构
+
+```
+RayTracing/
+├── RayTracing/src/             # Application source
+│   ├── PeanutApp.cpp           # Entry point, ImGui UI, scene setup
+│   ├── Renderer.h/cpp          # Renderer (CPU/GPU/ISPC dispatch)
+│   ├── Camera.h/cpp            # FPS camera, ray direction pre-computation
+│   ├── Ray.h                   # Ray struct
+│   ├── Scene.h                 # Material, Sphere, Scene data
+│   ├── PathTracer.ispc         # ISPC SIMD path tracing kernel
+│   ├── CUDATypes.cuh           # GPU data structures
+│   ├── CUDARenderer.cuh        # GPU kernels + device functions
+│   ├── CUDARenderer.cu         # CUDA host wrappers (C linkage)
+│   ├── CUDARenderer.h          # Host C++ interface + packing helpers
+│   ├── VkCUDAInterop.h/cpp     # Vulkan-CUDA zero-copy memory sharing
+│   └── OptiXDenoiser.h/cpp     # OptiX AI denoiser integration
+├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
+├── scripts/
+│   ├── Setup.bat               # Release build
+│   └── golden/                  # Python Golden Image Test (uv managed)
+│       ├── pyproject.toml
+│       ├── test_golden.py        # SSIM/MSE regression test
+│       └── uv.lock
+├── test/golden/                 # CPU reference images
+├── RayTracing/tools/            # Headless renderer
+│   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
+├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
+│   ├── Peanut/src/             # Peanut framework
+│   ├── vendor/GLFW/            # GLFW windowing
+│   ├── vendor/imgui/           # ImGui UI library
+│   └── vendor/glm/             # GLM math library
+├── .clangd                    # clangd + compile_commands.json
+└── .github/workflows/          # CI/CD (build, test, golden image, release)
+```
+
+## 按键绑定
+
+| 按键 | 操作 |
+|-----|--------|
+| 鼠标右键 + 拖动 | 旋转相机 |
+| W/A/S/D | 移动相机 |
+| Q/E | 下降/上升 |
+| Render 按钮 | 触发重新渲染 |
+| Accumulate | 切换渐进式渲染 |
+| Reset | 清空累积缓冲区 |
+
+## 测试
+
+### 单元测试
+```bash
+xmake build RayTracing_test && xmake run RayTracing_test
+# 28 Catch2 tests: GGX BRDF, TraceRay, PCGHash, ConvertToRGBA, etc.
+```
+
+### 黄金图像回归
+```bash
+xmake build GoldenRenderer
+cd scripts/golden
+uv sync                    # Install deps (numpy, scikit-image, Pillow)
+uv run python test_golden.py    # Compare against golden images
+uv run python test_golden.py --generate  # Generate new golden images
+```
+CI 以自一致性模式运行 golden-test：在同一次运行内渲染两次并对比 SSIM。
+
+## 演示
+
+![随机采样](/screenshots/example-random.png)
+![累积渲染](/screenshots/example-accumulate.png)
+
+## 故障排查
+
+| 现象 | 原因 | 解决方案 |
+|---------|-------|----------|
+| 找不到 `Peanut\Peanut\src\...` | 子模块未初始化 | `git submodule update --init --recursive` |
+| 视口全黑 | CUDA 架构不匹配 | 检查 GPU 是否支持 `xmake.lua` 中的 `sm_XX` |
+| `no kernel image is available` | nvcc 未针对你的 GPU 生成代码 | 在 `xmake.lua` 中添加匹配的 `add_cugencodes("compute_XX", "sm_XX")` |
+| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | 未运行 `git submodule update --init` | 参见本表第一行 |
+
+## 许可证
+
+MIT 许可证。详情请参阅 [LICENSE](LICENSE)。
+
+## 版权
+
+Copyright (c) 2026 Cle2ment

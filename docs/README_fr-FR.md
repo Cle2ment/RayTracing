@@ -78,4 +78,93 @@ xmake f -m release --rt_cuda=detect -y
 xmake build RayTracing
 ```
 
-OptiX est facultatif
+OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou l'installation par défaut dans ProgramData). Pour le SIMD AVX2, décompressez ISPC afin que `vendor/ispc/bin/ispc.exe` existe avant la configuration. Sans ISPC, le backend CPU utilise le C++ parallèle. Les en-têtes et objets générés se trouvent sous `build/`.
+
+Compilez `RayTracing` une fois avant d'ouvrir le dossier dans Winc ou un autre client clangd. Xmake met à jour le fichier `compile_commands.json` à la racine lors de la compilation quand les entrées changent. Conservez `.clangd` dans Git, pas la base de données générée. Après un changement de SDK, exécutez `xmake f -c -m release -y` puis recompilez.
+
+## Structure des fichiers
+
+```
+RayTracing/
+├── RayTracing/src/             # Application source
+│   ├── PeanutApp.cpp           # Entry point, ImGui UI, scene setup
+│   ├── Renderer.h/cpp          # Renderer (CPU/GPU/ISPC dispatch)
+│   ├── Camera.h/cpp            # FPS camera, ray direction pre-computation
+│   ├── Ray.h                   # Ray struct
+│   ├── Scene.h                 # Material, Sphere, Scene data
+│   ├── PathTracer.ispc         # ISPC SIMD path tracing kernel
+│   ├── CUDATypes.cuh           # GPU data structures
+│   ├── CUDARenderer.cuh        # GPU kernels + device functions
+│   ├── CUDARenderer.cu         # CUDA host wrappers (C linkage)
+│   ├── CUDARenderer.h          # Host C++ interface + packing helpers
+│   ├── VkCUDAInterop.h/cpp     # Vulkan-CUDA zero-copy memory sharing
+│   └── OptiXDenoiser.h/cpp     # OptiX AI denoiser integration
+├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
+├── scripts/
+│   ├── Setup.bat               # Release build
+│   └── golden/                  # Python Golden Image Test (uv managed)
+│       ├── pyproject.toml
+│       ├── test_golden.py        # SSIM/MSE regression test
+│       └── uv.lock
+├── test/golden/                 # CPU reference images
+├── RayTracing/tools/            # Headless renderer
+│   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
+├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
+│   ├── Peanut/src/             # Peanut framework
+│   ├── vendor/GLFW/            # GLFW windowing
+│   ├── vendor/imgui/           # ImGui UI library
+│   └── vendor/glm/             # GLM math library
+├── .clangd                    # clangd + compile_commands.json
+└── .github/workflows/          # CI/CD (build, test, golden image, release)
+```
+
+## Raccourcis clavier
+
+| Touche | Action |
+|-----|--------|
+| Clic droit + glisser | Faire pivoter la caméra |
+| W/A/S/D | Déplacer la caméra |
+| Q/E | Descendre/monter |
+| Bouton Render | Déclencher un nouveau rendu |
+| Accumulate | Activer/désactiver le rendu progressif |
+| Reset | Vider le tampon d'accumulation |
+
+## Tests
+
+### Tests unitaires
+```bash
+xmake build RayTracing_test && xmake run RayTracing_test
+# 28 Catch2 tests: GGX BRDF, TraceRay, PCGHash, ConvertToRGBA, etc.
+```
+
+### Régression par images de référence
+```bash
+xmake build GoldenRenderer
+cd scripts/golden
+uv sync                    # Install deps (numpy, scikit-image, Pillow)
+uv run python test_golden.py    # Compare against golden images
+uv run python test_golden.py --generate  # Generate new golden images
+```
+La CI exécute golden-test en mode auto-cohérence : elle effectue deux rendus dans la même exécution et compare les SSIM.
+
+## Démonstration
+
+![Échantillonnage aléatoire](/screenshots/example-random.png)
+![Image accumulée](/screenshots/example-accumulate.png)
+
+## Dépannage
+
+| Symptôme | Cause | Solution |
+|---------|-------|----------|
+| `Peanut\Peanut\src\...` introuvable | Sous-module non initialisé | `git submodule update --init --recursive` |
+| Fenêtre de rendu noire | Incompatibilité d'architecture CUDA | Vérifiez que le GPU prend en charge `sm_XX` dans `xmake.lua` |
+| `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez `add_cugencodes("compute_XX", "sm_XX")` correspondant dans `xmake.lua` |
+| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` n'a pas été exécuté | Voir la première ligne ci-dessus |
+
+## Licence
+
+Licence MIT. Voir [LICENSE](LICENSE) pour plus de détails.
+
+## Droits d'auteur
+
+Copyright (c) 2026 Cle2ment
