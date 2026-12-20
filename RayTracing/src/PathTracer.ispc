@@ -162,6 +162,8 @@ static inline float TraceRayBVH(
 ) {
     varying float hitDist = 1e30f;
     closestSphere = -1;
+    if (bvhNodeCount == 0)
+        return -1.0f;
 
     // Precompute inverse ray direction for AABB slab test
     varying float invX = (rayDirX != 0.0f) ? 1.0f / rayDirX : 1e30f;

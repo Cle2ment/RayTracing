@@ -125,7 +125,7 @@ public:
 				const int count = node.Count;
 				for (int i = 0; i < count; i++)
 				{
-					const auto [hitDist, sphereIdx] = intersectSphere(ray, first + i);
+					const auto [hitDist, sphereIdx] = intersectSphere(ray, m_SphereIndices[first + i]);
 					if (hitDist > 0.0f && hitDist < resultDist)
 					{
 						resultDist = hitDist;
@@ -163,7 +163,7 @@ public:
 	[[nodiscard]] bool IsEmpty() const noexcept { return m_Nodes.empty(); }
 
 private:
-	int BuildRecursive(const Scene& scene, std::vector<int>& sphereIndices, int begin, int end);
+	int BuildRecursive(const Scene& scene, int begin, int end);
 
 	std::vector<BVHNode> m_Nodes;
 	std::vector<int>    m_SphereIndices;
