@@ -1,102 +1,46 @@
 #include "Camera.h"
 
-#ifndef GOLDEN_RENDERER
-#include "Peanut/Input/Input.h"
-#endif
-
+#include <atomic>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <glm/gtx/quaternion.hpp>
 
-#ifndef GOLDEN_RENDERER
-using namespace Peanut;
-#endif
+namespace
+{
+	constexpr glm::vec3 kUpDirection{ 0.0f, 1.0f, 0.0f };
+}
 
 Camera::Camera(const float verticalFOV, const float nearClip, const float farClip)
 	: m_VerticalFOV(verticalFOV), m_NearClip(nearClip), m_FarClip(farClip)
 {
 	m_ForwardDirection = glm::vec3(0, 0, -1);
 	m_Position = glm::vec3(0, 0, 6);
+	RecalculateView();
 }
 
-#ifndef GOLDEN_RENDERER
-bool Camera::OnUpdate(const float ts)
+bool Camera::ApplyMotion(glm::vec3 movement, glm::vec2 rotation)
 {
-	const glm::vec2 mousePos = Input::GetMousePosition();
-	const glm::vec2 delta = (mousePos - m_LastMousePosition) * kMouseSensitivity;
-	m_LastMousePosition = mousePos;
-
-	if (!Input::IsMouseButtonDown(MouseButton::Right))
-	{
-		Input::SetCursorMode(CursorMode::Normal);
+	const bool rotated = rotation != glm::vec2(0.0f);
+	if (!rotated && movement == glm::vec3(0.0f))
 		return false;
+
+	const glm::vec3 right = glm::cross(m_ForwardDirection, kUpDirection);
+	m_Position += m_ForwardDirection * movement.z;
+	m_Position += right * movement.x;
+	m_Position += kUpDirection * movement.y;
+
+	if (rotated)
+	{
+		const auto pitch = glm::angleAxis(-rotation.y, right);
+		const auto yaw = glm::angleAxis(-rotation.x, kUpDirection);
+		m_ForwardDirection = glm::normalize(pitch * yaw) * m_ForwardDirection;
 	}
 
-	Input::SetCursorMode(CursorMode::Locked);
-
-	bool moved = false;
-
-	const glm::vec3 rightDirection = glm::cross(m_ForwardDirection, kUpDirection);
-
-	// Movement
-	if (Input::IsKeyDown(KeyCode::W))
-	{
-		m_Position += m_ForwardDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-	else if (Input::IsKeyDown(KeyCode::S))
-	{
-		m_Position -= m_ForwardDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-	if (Input::IsKeyDown(KeyCode::A))
-	{
-		m_Position -= rightDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-	else if (Input::IsKeyDown(KeyCode::D))
-	{
-		m_Position += rightDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-	if (Input::IsKeyDown(KeyCode::Q))
-	{
-		m_Position -= kUpDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-	else if (Input::IsKeyDown(KeyCode::E))
-	{
-		m_Position += kUpDirection * kMoveSpeed * ts;
-		moved = true;
-	}
-
-	// Rotation
-	constexpr glm::vec3 kUpDir(0.0f, 1.0f, 0.0f);
-	if (delta.x != 0.0f || delta.y != 0.0f)
-	{
-		const float pitchDelta = delta.y * kRotationSpeed;
-		const float yawDelta = delta.x * kRotationSpeed;
-
-		const glm::quat q = glm::normalize(
-			glm::cross(
-				glm::angleAxis(-pitchDelta, rightDirection),
-				glm::angleAxis(-yawDelta, kUpDir)
-			)
-		);
-		m_ForwardDirection = glm::rotate(q, m_ForwardDirection);
-
-		moved = true;
-	}
-
-	if (moved)
-	{
-		RecalculateView();
+	RecalculateView();
+	// Directions have w = 0: translating the camera only changes the ray origin.
+	if (rotated)
 		RecalculateRayDirections();
-	}
-
-	return moved;
+	return true;
 }
-#endif  // GOLDEN_RENDERER
 
 void Camera::OnResize(const uint32_t width, const uint32_t height)
 {
@@ -109,8 +53,6 @@ void Camera::OnResize(const uint32_t width, const uint32_t height)
 	RecalculateProjection();
 	RecalculateRayDirections();
 }
-
-
 
 void Camera::RecalculateProjection()
 {
@@ -128,7 +70,7 @@ void Camera::RecalculateView()
 {
 	m_View = glm::lookAt(
 		m_Position, 
-		m_Position + m_ForwardDirection, 
+		m_Position + m_ForwardDirection,
 		kUpDirection
 	);
 
@@ -163,4 +105,8 @@ void Camera::RecalculateRayDirections()
 			m_RayDirections[x + y * m_ViewportWidth] = rayDirection;
 		}
 	}
+
+	// Versions must also distinguish different cameras rendered by the same backend.
+	static std::atomic<uint64_t> nextVersion{ 1 };
+	m_RayDirectionsVersion = nextVersion.fetch_add(1, std::memory_order_relaxed);
 }

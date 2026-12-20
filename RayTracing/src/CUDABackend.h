@@ -59,8 +59,6 @@ public:
 
 	[[nodiscard]] bool OutputDelivered() const override { return m_InteropOutputSubmitted && IsValid(); }
 
-	void InvalidateRayDirs() override { m_RayDirsDirty = true; }
-
 	/// Set destination VkImage for Vulkan-CUDA interop copy.
 	/// Must be called after OnResize before Render; image retirement is deferred by Peanut.
 	void SetDestinationImage(VkImage image) noexcept { m_DestinationImage = image; }
@@ -85,13 +83,12 @@ private:
 	// ── Host-side GPU packing buffers ──
 	std::vector<GPUPackedSphere>   m_GPUSpheres;
 	std::vector<GPUPackedMaterial> m_GPUMaterials;
-	std::vector<float3>            m_GPURayDirs;
 	std::vector<GPUPackedBVHNode>  m_GPUBVHNodes;    // Packed BVH nodes for cudaMemcpy
 	std::vector<int>               m_GPUSphereIndices; // Sorted sphere indices for leaf resolution
 
 	// ── Dirty tracking ──
 	uint32_t m_LastSceneVersion = UINT32_MAX;  // Force first upload
-	bool     m_RayDirsDirty     = true;
+	uint64_t m_LastRayDirectionsVersion = 0;
 
 	// ── BVH ──
 	BVH m_BVH;

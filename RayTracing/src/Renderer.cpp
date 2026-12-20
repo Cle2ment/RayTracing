@@ -3,9 +3,7 @@
 #ifdef PN_CUDA
 #include "CUDABackend.h"
 #include <cstdio>
-#include "Peanut/Application.h"
 #endif
-
 
 #include "CPUBackend.h"
 
@@ -43,12 +41,11 @@ Renderer::~Renderer() noexcept = default;
 
 void Renderer::OnResize(uint32_t width, uint32_t height)
 {
-	if (!m_FinalImage || m_FinalImage->GetWidth() != width || m_FinalImage->GetHeight() != height)
-	{
-		m_FinalImage = std::make_shared<Peanut::Image>(width, height, Peanut::ImageFormat::RGBA);
-		ResetFrameIndex();
-	}
+	if (m_FinalImage && m_FinalImage->GetWidth() == width && m_FinalImage->GetHeight() == height)
+		return;
 
+	m_FinalImage = std::make_shared<Peanut::Image>(width, height, Peanut::ImageFormat::RGBA);
+	ResetFrameIndex();
 	m_ImageData.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
 
 	m_Backend->OnResize(width, height);
@@ -67,9 +64,6 @@ void Renderer::OnResize(uint32_t width, uint32_t height)
 
 void Renderer::Render(const Scene& scene, const Camera& camera)
 {
-	m_ActiveScene = &scene;
-	m_ActiveCamera = &camera;
-
 	if (m_ImageData.empty())
 		return;
 
@@ -108,13 +102,4 @@ void Renderer::Render(const Scene& scene, const Camera& camera)
 		m_FrameIndex++;
 	else
 		m_FrameIndex = 1;
-}
-
-// ──────────────────────────────────────────────
-// MarkRayDirsDirty — delegated to backend
-// ──────────────────────────────────────────────
-
-void Renderer::MarkRayDirsDirty()
-{
-	m_Backend->InvalidateRayDirs();
 }

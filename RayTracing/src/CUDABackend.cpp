@@ -7,9 +7,11 @@
 #include "Constants.h"
 #include "BVH.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
+#include <type_traits>
 
 // ──────────────────────────────────────────────
 // Constructor / Destructor
@@ -68,7 +70,7 @@ void CUDABackend::OnResize(uint32_t width, uint32_t height)
 	if (!IsValid())
 		return;
 
-	m_RayDirsDirty = true;  // Force re-upload on resize
+	m_LastRayDirectionsVersion = 0;
 }
 
 // ──────────────────────────────────────────────
@@ -169,23 +171,22 @@ void CUDABackend::Render(
 		m_CUDAState.get(), camPos.x, camPos.y, camPos.z
 	);
 
-	// Upload ray directions — only when camera moved or viewport resized
-	if (m_RayDirsDirty)
+	// Upload the camera's packed XYZ bytes directly. Render synchronizes CUDA
+	// before returning to the caller on both the interop and readback paths.
+	if (camera.GetRayDirectionsVersion() != m_LastRayDirectionsVersion)
 	{
-		const auto& rayDirs = camera.GetRayDirections();
-		m_GPURayDirs.resize(rayDirs.size());
-		for (size_t i = 0; i < rayDirs.size(); i++)
-		{
-			m_GPURayDirs[i].x = rayDirs[i].x;
-			m_GPURayDirs[i].y = rayDirs[i].y;
-			m_GPURayDirs[i].z = rayDirs[i].z;
-		}
-		CUDARenderer_UploadRayDirections(
-			m_CUDAState.get(),
-			m_GPURayDirs.data(),
-			static_cast<uint32_t>(m_GPURayDirs.size())
-		);
-		m_RayDirsDirty = false;
+		static_assert(std::is_trivially_copyable_v<glm::vec3> && std::is_standard_layout_v<glm::vec3>);
+		static_assert(sizeof(glm::vec3) == sizeof(float3)
+			&& offsetof(glm::vec3, x) == offsetof(float3, x)
+			&& offsetof(glm::vec3, y) == offsetof(float3, y)
+			&& offsetof(glm::vec3, z) == offsetof(float3, z));
+
+		const auto& directions = camera.GetRayDirections();
+		CUDARenderer_UploadRayDirections(m_CUDAState.get(), directions.data(),
+			static_cast<uint32_t>(directions.size()));
+		if (!IsValid())
+			return;
+		m_LastRayDirectionsVersion = camera.GetRayDirectionsVersion();
 	}
 
 	// Update settings

@@ -2,16 +2,11 @@
 
 #include "Peanut/Image.h"
 
-#include "Camera.h"
-#include "Ray.h"
-#include "Scene.h"
 #include "IRenderBackend.h"
 
 #include <memory>
 #include <vector>
 #include <cstdint>
-
-#include <glm/glm.hpp>
 
 class Renderer
 {
@@ -42,7 +37,6 @@ public:
 	[[nodiscard]] std::shared_ptr<Peanut::Image> GetFinalImage() const { return m_FinalImage; }
 
 	void ResetFrameIndex() { m_FrameIndex = 1; }
-	void MarkRayDirsDirty();
 
 	Settings& GetSettings() { return m_Settings; }
 
@@ -52,9 +46,6 @@ private:
 	Settings m_Settings;
 
 	std::unique_ptr<IRenderBackend> m_Backend;
-
-	const Scene* m_ActiveScene = nullptr;
-	const Camera* m_ActiveCamera = nullptr;
 
 	std::vector<uint32_t>  m_ImageData;
 

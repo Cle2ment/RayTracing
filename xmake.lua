@@ -138,7 +138,6 @@ target("RayTracing")
     -- Inherit Peanut's include paths
     add_packages("glm")
     add_packages("stb")
-    add_defines("GLM_ENABLE_EXPERIMENTAL")
     add_includedirs(
         "Peanut/vendor/imgui",
         "Peanut/vendor/imgui/backends",
@@ -183,6 +182,7 @@ target("RayTracing_test")
     set_kind("binary")
     set_languages("c++23")
     add_packages("glm")
+    add_files("RayTracing/src/Camera.cpp")
     add_files("RayTracing/test/**.cpp", "vendor/catch2/catch_amalgamated.cpp")
     add_includedirs("RayTracing/src", "vendor/catch2")
 
@@ -201,7 +201,6 @@ target("GoldenRenderer")
 
     add_packages("glm", "stb")
     add_includedirs("RayTracing/src")
-    add_defines("GLM_ENABLE_EXPERIMENTAL", "GOLDEN_RENDERER")
 
     if is_plat("windows") then
         add_cxflags("/utf-8", "/EHsc", "/W4", "/wd4100", "/wd4062")

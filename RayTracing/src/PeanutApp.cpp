@@ -6,6 +6,7 @@
 
 #include "Renderer.h"
 #include "Camera.h"
+#include "CameraController.h"
 #include "DefaultScene.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -23,10 +24,9 @@ public:
 
 	virtual void OnUpdate(const float ts) override
 	{
-		if (m_Camera.OnUpdate(ts))
+		if (m_CameraController.OnUpdate(m_Camera, ts))
 		{
 			m_Renderer.ResetFrameIndex();
-			m_Renderer.MarkRayDirsDirty();
 			m_NeedsRender = true;
 		}
 	}
@@ -195,6 +195,7 @@ public:
 private:
 	Renderer m_Renderer;
 	Camera m_Camera;
+	CameraController m_CameraController;
 	Scene m_Scene;
 
 	uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;

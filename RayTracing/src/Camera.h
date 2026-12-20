@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -8,7 +9,8 @@ class Camera
 public:
 	Camera(float verticalFOV, float nearClip, float farClip);
 
-	bool OnUpdate(float ts);
+	// Translation along right, world up and forward; rotation in radians (yaw, pitch).
+	bool ApplyMotion(glm::vec3 movement, glm::vec2 rotation);
 	void OnResize(uint32_t width, uint32_t height);
 
 	[[nodiscard]] const glm::mat4& GetProjection() const noexcept
@@ -28,10 +30,8 @@ public:
 	[[nodiscard]] const std::vector<glm::vec3>& GetRayDirections() const noexcept
 	{ return m_RayDirections; }
 
-	static constexpr float kRotationSpeed   = 0.3f;
-	static constexpr float kMouseSensitivity = 0.002f;
-	static constexpr float kMoveSpeed        = 5.0f;
-	static constexpr glm::vec3 kUpDirection  = {0.0f, 1.0f, 0.0f};
+	[[nodiscard]] uint64_t GetRayDirectionsVersion() const noexcept
+	{ return m_RayDirectionsVersion; }
 
 private:
 	void RecalculateProjection();
@@ -53,8 +53,7 @@ private:
 
 	// Cached ray directions
 	std::vector<glm::vec3> m_RayDirections;
-
-	glm::vec2 m_LastMousePosition{ 0.0f, 0.0f };
+	uint64_t m_RayDirectionsVersion = 0;
 
 	uint32_t m_ViewportWidth = 0, m_ViewportHeight = 0;
 };
