@@ -3,10 +3,9 @@
 #include "PathTracerCore.h"
 #include "Constants.h"
 
-#include <cstring>
+#include <algorithm>
 #include <execution>
 #include <limits>
-#include <ranges>
 #include <numeric>
 
 #ifdef PN_ISPC
@@ -19,16 +18,22 @@
 
 void CPUBackend::OnResize(uint32_t width, uint32_t height)
 {
+	if (width == m_Width && height == m_Height)
+		return;
+
 	m_Width = width;
 	m_Height = height;
-
-	m_AccumulationData.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
-
-	m_ImageHorizontalIterator.resize(width);
-	m_ImageVerticalIterator.resize(height);
-
-	std::iota(m_ImageHorizontalIterator.begin(), m_ImageHorizontalIterator.end(), 0u);
-	std::iota(m_ImageVerticalIterator.begin(), m_ImageVerticalIterator.end(), 0u);
+	const size_t pixelCount = static_cast<size_t>(width) * height;
+	m_AccumulationData.resize(pixelCount);
+#ifdef PN_ISPC
+	m_ISPCOutputR.resize(pixelCount);
+	m_ISPCOutputG.resize(pixelCount);
+	m_ISPCOutputB.resize(pixelCount);
+	m_ISPCOutputA.resize(pixelCount);
+#else
+	m_Rows.resize(height);
+	std::ranges::iota(m_Rows, 0u);
+#endif
 }
 
 // ──────────────────────────────────────────────
@@ -50,121 +55,125 @@ void CPUBackend::Render(
 	if (scene.Version != m_LastBvhSceneVersion)
 	{
 		m_BVH.Build(scene);
+#ifdef PN_ISPC
+		PackISPCScene(scene);
+#endif
 		m_LastBvhSceneVersion = scene.Version;
 	}
 
-	if (frameIndex == 1)
-		memset(
-			m_AccumulationData.data(),
-			0,
-			static_cast<size_t>(m_Width) * static_cast<size_t>(m_Height) * sizeof(glm::vec4)
-		);
-
 #ifdef PN_ISPC
-	RenderISPC(camera, scene, outputBuffer, frameIndex);
+	if (m_LastRayDirectionsVersion != camera.GetRayDirectionsVersion())
+		PackISPCDirections(camera);
+	RenderISPC(camera, outputBuffer);
 #else
 	RenderCPUFallback(outputBuffer);
 #endif
 }
 
-#ifdef PN_ISPC
-void CPUBackend::RenderISPC(const Camera& camera, const Scene& scene, uint32_t* outputBuffer, uint32_t frameIndex)
+uint32_t CPUBackend::AccumulatePixel(size_t index, const glm::vec4& sample)
 {
-	const uint32_t width = m_Width;
-	const uint32_t height = m_Height;
-	const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+	auto& sum = m_AccumulationData[index];
+	if (m_AccumFrameIndex == 1)
+		sum = sample;
+	else
+		sum += sample;
 
-	const auto& rayDirs = camera.GetRayDirections();
-	const glm::vec3& camPos = camera.GetPosition();
+	const auto average = sum / static_cast<float>(m_AccumFrameIndex);
+	return PathTracerCore::ConvertToRGBA(glm::clamp(average, glm::vec4(0.0f), glm::vec4(1.0f)));
+}
 
-	// ── Pack ray directions into SoA flat arrays ──
-	m_ISPCRayDirX.resize(pixelCount);
-	m_ISPCRayDirY.resize(pixelCount);
-	m_ISPCRayDirZ.resize(pixelCount);
-	for (size_t i = 0; i < pixelCount; i++) {
-		m_ISPCRayDirX[i] = rayDirs[i].x;
-		m_ISPCRayDirY[i] = rayDirs[i].y;
-		m_ISPCRayDirZ[i] = rayDirs[i].z;
-	}
-
-	// ── Pack scene spheres (SoA layout) ──
-	const uint32_t sphereCount = static_cast<uint32_t>(scene.Spheres.size());
-	if (scene.Version != m_LastISPCSceneVersion)
+#ifdef PN_ISPC
+void CPUBackend::PackISPCDirections(const Camera& camera)
+{
+	const auto& directions = camera.GetRayDirections();
+	m_ISPCRayDirX.resize(directions.size());
+	m_ISPCRayDirY.resize(directions.size());
+	m_ISPCRayDirZ.resize(directions.size());
+	for (size_t i = 0; i < directions.size(); ++i)
 	{
-		m_ISCPSphPosX.resize(sphereCount);
-		m_ISCPSphPosY.resize(sphereCount);
-		m_ISCPSphPosZ.resize(sphereCount);
-		m_ISCPSphRadius.resize(sphereCount);
-		m_ISCPSphMatIdx.resize(sphereCount);
-		for (uint32_t i = 0; i < sphereCount; i++) {
-			const auto& s = scene.Spheres[i];
-			m_ISCPSphPosX[i]   = s.Position.x;
-			m_ISCPSphPosY[i]   = s.Position.y;
-			m_ISCPSphPosZ[i]   = s.Position.z;
-			m_ISCPSphRadius[i] = s.Radius;
-			m_ISCPSphMatIdx[i] = s.MaterialIndex;
-		}
+		m_ISPCRayDirX[i] = directions[i].x;
+		m_ISPCRayDirY[i] = directions[i].y;
+		m_ISPCRayDirZ[i] = directions[i].z;
+	}
+	m_LastRayDirectionsVersion = camera.GetRayDirectionsVersion();
+}
 
-		// ── Pack materials (SoA layout) ──
-		const uint32_t matCount = static_cast<uint32_t>(scene.Materials.size());
-		m_ISPCMatAlbedoR.resize(matCount);
-		m_ISPCMatAlbedoG.resize(matCount);
-		m_ISPCMatAlbedoB.resize(matCount);
-		m_ISPCMatRoughness.resize(matCount);
-		m_ISPCMatMetallic.resize(matCount);
-		m_ISPCMatEmissionR.resize(matCount);
-		m_ISPCMatEmissionG.resize(matCount);
-		m_ISPCMatEmissionB.resize(matCount);
-		m_ISPCMatEmissionPower.resize(matCount);
-		for (uint32_t i = 0; i < matCount; i++) {
-			const auto& m = scene.Materials[i];
-			m_ISPCMatAlbedoR[i]      = m.Albedo.x;
-			m_ISPCMatAlbedoG[i]      = m.Albedo.y;
-			m_ISPCMatAlbedoB[i]      = m.Albedo.z;
-			m_ISPCMatRoughness[i]    = m.Roughness;
-			m_ISPCMatMetallic[i]     = m.Metallic;
-			m_ISPCMatEmissionR[i]    = m.EmissionColor.x;
-			m_ISPCMatEmissionG[i]    = m.EmissionColor.y;
-			m_ISPCMatEmissionB[i]    = m.EmissionColor.z;
-			m_ISPCMatEmissionPower[i] = m.EmissionPower;
-		}
-		m_LastISPCSceneVersion = scene.Version;
-
-		// ── Pack BVH (SoA layout) ──
-		{
-			const auto& bvhNodes = m_BVH.Nodes();
-			const auto& bvhSpIndices = m_BVH.SphereIndices();
-			const size_t bvhCount = bvhNodes.size();
-
-			m_ISPCBvhMinX.resize(bvhCount);
-			m_ISPCBvhMinY.resize(bvhCount);
-			m_ISPCBvhMinZ.resize(bvhCount);
-			m_ISPCBvhMaxX.resize(bvhCount);
-			m_ISPCBvhMaxY.resize(bvhCount);
-			m_ISPCBvhMaxZ.resize(bvhCount);
-			m_ISPCBvhLeftFirst.resize(bvhCount);
-			m_ISPCBvhCount.resize(bvhCount);
-			for (size_t i = 0; i < bvhCount; i++) {
-				const auto& node = bvhNodes[i];
-				m_ISPCBvhMinX[i] = node.Bounds.Min.x;
-				m_ISPCBvhMinY[i] = node.Bounds.Min.y;
-				m_ISPCBvhMinZ[i] = node.Bounds.Min.z;
-				m_ISPCBvhMaxX[i] = node.Bounds.Max.x;
-				m_ISPCBvhMaxY[i] = node.Bounds.Max.y;
-				m_ISPCBvhMaxZ[i] = node.Bounds.Max.z;
-				m_ISPCBvhLeftFirst[i] = node.LeftFirst;
-				m_ISPCBvhCount[i] = node.Count;
-			}
-
-			m_ISPCBvhSphereIndices.assign(bvhSpIndices.begin(), bvhSpIndices.end());
-		}
+void CPUBackend::PackISPCScene(const Scene& scene)
+{
+	const uint32_t sphereCount = static_cast<uint32_t>(scene.Spheres.size());
+	m_ISCPSphPosX.resize(sphereCount);
+	m_ISCPSphPosY.resize(sphereCount);
+	m_ISCPSphPosZ.resize(sphereCount);
+	m_ISCPSphRadius.resize(sphereCount);
+	m_ISCPSphMatIdx.resize(sphereCount);
+	for (uint32_t i = 0; i < sphereCount; i++) {
+		const auto& s = scene.Spheres[i];
+		m_ISCPSphPosX[i]   = s.Position.x;
+		m_ISCPSphPosY[i]   = s.Position.y;
+		m_ISCPSphPosZ[i]   = s.Position.z;
+		m_ISCPSphRadius[i] = s.Radius;
+		m_ISCPSphMatIdx[i] = s.MaterialIndex;
 	}
 
-	// ── Output buffers ──
-	m_ISPCOutputR.resize(pixelCount);
-	m_ISPCOutputG.resize(pixelCount);
-	m_ISPCOutputB.resize(pixelCount);
-	m_ISPCOutputA.resize(pixelCount);
+	// ── Pack materials (SoA layout) ──
+	const uint32_t matCount = static_cast<uint32_t>(scene.Materials.size());
+	m_ISPCMatAlbedoR.resize(matCount);
+	m_ISPCMatAlbedoG.resize(matCount);
+	m_ISPCMatAlbedoB.resize(matCount);
+	m_ISPCMatRoughness.resize(matCount);
+	m_ISPCMatMetallic.resize(matCount);
+	m_ISPCMatEmissionR.resize(matCount);
+	m_ISPCMatEmissionG.resize(matCount);
+	m_ISPCMatEmissionB.resize(matCount);
+	m_ISPCMatEmissionPower.resize(matCount);
+	for (uint32_t i = 0; i < matCount; i++) {
+		const auto& m = scene.Materials[i];
+		m_ISPCMatAlbedoR[i]      = m.Albedo.x;
+		m_ISPCMatAlbedoG[i]      = m.Albedo.y;
+		m_ISPCMatAlbedoB[i]      = m.Albedo.z;
+		m_ISPCMatRoughness[i]    = m.Roughness;
+		m_ISPCMatMetallic[i]     = m.Metallic;
+		m_ISPCMatEmissionR[i]    = m.EmissionColor.x;
+		m_ISPCMatEmissionG[i]    = m.EmissionColor.y;
+		m_ISPCMatEmissionB[i]    = m.EmissionColor.z;
+		m_ISPCMatEmissionPower[i] = m.EmissionPower;
+	}
+
+	// ── Pack BVH (SoA layout) ──
+	{
+		const auto& bvhNodes = m_BVH.Nodes();
+		const auto& bvhSpIndices = m_BVH.SphereIndices();
+		const size_t bvhCount = bvhNodes.size();
+
+		m_ISPCBvhMinX.resize(bvhCount);
+		m_ISPCBvhMinY.resize(bvhCount);
+		m_ISPCBvhMinZ.resize(bvhCount);
+		m_ISPCBvhMaxX.resize(bvhCount);
+		m_ISPCBvhMaxY.resize(bvhCount);
+		m_ISPCBvhMaxZ.resize(bvhCount);
+		m_ISPCBvhLeftFirst.resize(bvhCount);
+		m_ISPCBvhCount.resize(bvhCount);
+		for (size_t i = 0; i < bvhCount; i++) {
+			const auto& node = bvhNodes[i];
+			m_ISPCBvhMinX[i] = node.Bounds.Min.x;
+			m_ISPCBvhMinY[i] = node.Bounds.Min.y;
+			m_ISPCBvhMinZ[i] = node.Bounds.Min.z;
+			m_ISPCBvhMaxX[i] = node.Bounds.Max.x;
+			m_ISPCBvhMaxY[i] = node.Bounds.Max.y;
+			m_ISPCBvhMaxZ[i] = node.Bounds.Max.z;
+			m_ISPCBvhLeftFirst[i] = node.LeftFirst;
+			m_ISPCBvhCount[i] = node.Count;
+		}
+
+		m_ISPCBvhSphereIndices.assign(bvhSpIndices.begin(), bvhSpIndices.end());
+	}
+}
+
+void CPUBackend::RenderISPC(const Camera& camera, uint32_t* outputBuffer)
+{
+	const auto& camPos = camera.GetPosition();
+	const size_t pixelCount = m_AccumulationData.size();
+	const size_t sphereCount = m_ISCPSphRadius.size();
 
 	// ── Call ISPC kernel ──
 	ispc::ISPCRenderPixels(
@@ -184,63 +193,27 @@ void CPUBackend::RenderISPC(const Camera& camera, const Scene& scene, uint32_t* 
 		m_ISPCBvhLeftFirst.data(), m_ISPCBvhCount.data(),
 		m_ISPCBvhSphereIndices.data(),
 		static_cast<int32_t>(m_ISPCBvhLeftFirst.size()),
-		static_cast<int32_t>(frameIndex), m_MaxBounces
+		static_cast<int32_t>(m_AccumFrameIndex), m_MaxBounces
 	);
 
-	// ── Unpack: accumulate + tone map + RGBA convert ──
-	for (size_t i = 0; i < pixelCount; i++) {
-		glm::vec4 color(m_ISPCOutputR[i], m_ISPCOutputG[i], m_ISPCOutputB[i], m_ISPCOutputA[i]);
-		m_AccumulationData[i] += color;
-
-		glm::vec4 accumulated = m_AccumulationData[i];
-		accumulated /= static_cast<float>(frameIndex);
-		accumulated = glm::clamp(accumulated, glm::vec4(0.0f), glm::vec4(1.0f));
-		outputBuffer[i] = PathTracerCore::ConvertToRGBA(accumulated);
+	for (size_t i = 0; i < pixelCount; ++i)
+	{
+		const glm::vec4 sample(m_ISPCOutputR[i], m_ISPCOutputG[i], m_ISPCOutputB[i], m_ISPCOutputA[i]);
+		outputBuffer[i] = AccumulatePixel(i, sample);
 	}
 }
-#endif
-
+#else
 void CPUBackend::RenderCPUFallback(uint32_t* outputBuffer)
 {
-	static constexpr bool kMultithreaded = true;
-	if constexpr (kMultithreaded) {
-		std::for_each(
-			std::execution::par,
-			m_ImageVerticalIterator.begin(), m_ImageVerticalIterator.end(),
-			[this, outputBuffer](uint32_t y)
-			{
-				std::ranges::for_each(
-					m_ImageHorizontalIterator.begin(), m_ImageHorizontalIterator.end(),
-					[this, y, outputBuffer, width = m_Width](const uint32_t x)
-					{
-						const glm::vec4 color = PerPixel(x, y);
-						const size_t idx = static_cast<size_t>(x) + static_cast<size_t>(y) * static_cast<size_t>(width);
-
-						m_AccumulationData[idx] += color;
-
-						glm::vec4 accumulatedColor = m_AccumulationData[idx];
-						accumulatedColor /= static_cast<float>(m_AccumFrameIndex);
-
-						accumulatedColor = glm::clamp(accumulatedColor, glm::vec4(0.0f), glm::vec4(1.0f));
-						outputBuffer[idx] = PathTracerCore::ConvertToRGBA(accumulatedColor);
-					});
-			});
-	} else {
-		for (uint32_t y = 0; y < m_Height; y++)
+	std::for_each(std::execution::par, m_Rows.begin(), m_Rows.end(),
+		[this, outputBuffer](uint32_t y)
 		{
-			for (uint32_t x = 0; x < m_Width; x++)
-			{
-				const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_Width) + static_cast<size_t>(x);
-				glm::vec4 color = PerPixel(x, y);
-				m_AccumulationData[idx] += color;
-				glm::vec4 accumulatedColor = m_AccumulationData[idx];
-				accumulatedColor /= static_cast<float>(m_AccumFrameIndex);
-				accumulatedColor = glm::clamp(accumulatedColor, glm::vec4(0.0f), glm::vec4(1.0f));
-				outputBuffer[idx] = PathTracerCore::ConvertToRGBA(accumulatedColor);
-			}
-		}
-	}
+			const size_t row = static_cast<size_t>(y) * m_Width;
+			for (uint32_t x = 0; x < m_Width; ++x)
+				outputBuffer[row + x] = AccumulatePixel(row + x, PerPixel(x, y));
+		});
 }
+#endif
 
 // ──────────────────────────────────────────────
 // PerPixel / TraceRay / ClosestHit / Miss

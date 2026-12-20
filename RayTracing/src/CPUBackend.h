@@ -39,9 +39,12 @@ private:
 	) const noexcept;
 	static HitPayLoad Miss(const Ray& ray) noexcept;
 
+	[[nodiscard]] uint32_t AccumulatePixel(size_t index, const glm::vec4& sample);
 	void RenderCPUFallback(uint32_t* outputBuffer);
 #ifdef PN_ISPC
-	void RenderISPC(const Camera& camera, const Scene& scene, uint32_t* outputBuffer, uint32_t frameIndex);
+	void PackISPCScene(const Scene& scene);
+	void PackISPCDirections(const Camera& camera);
+	void RenderISPC(const Camera& camera, uint32_t* outputBuffer);
 #endif
 
 private:
@@ -54,14 +57,14 @@ private:
 	int m_MaxBounces = 5;
 	uint32_t m_AccumFrameIndex = 1;
 
-	std::vector<uint32_t> m_ImageHorizontalIterator, m_ImageVerticalIterator;
+	std::vector<uint32_t> m_Rows;
 	std::vector<glm::vec4> m_AccumulationData;
 
 	BVH m_BVH;
 	uint32_t m_LastBvhSceneVersion = UINT32_MAX;  // Rebuild BVH on scene change
 
 #ifdef PN_ISPC
-	uint32_t m_LastISPCSceneVersion = UINT32_MAX;  // Track scene changes to skip SoA repacking
+	uint64_t m_LastRayDirectionsVersion = 0;
 	// ISPC SoA packing buffers (reused across frames to avoid reallocation)
 	std::vector<float> m_ISPCRayDirX, m_ISPCRayDirY, m_ISPCRayDirZ;
 	std::vector<float> m_ISCPSphPosX, m_ISCPSphPosY, m_ISCPSphPosZ;
