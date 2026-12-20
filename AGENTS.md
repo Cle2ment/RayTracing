@@ -180,9 +180,6 @@ xmake run RayTracing
 # Xmake persists these settings; restore detect after CPU-only checks
 xmake f -m debug --rt_cuda=off -y && xmake build RayTracing
 xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
-
-# Optional IDE export only
-xmake project -k vsxmake -y -m release
 ```
 
 ## NOTES

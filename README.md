@@ -44,7 +44,7 @@ A real-time interactive path tracer built with C++23 on the [Peanut](https://git
 
 ## Quick Start
 
-Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools with C++23 support and the Windows SDK. The interactive renderer also needs the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) and a Vulkan 1.3 driver with dynamic rendering and synchronization2. The CI SDK is 1.4.370.0; a 1.4 driver is not required. Neither Visual Studio IDE nor .NET is required.
+Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools with C++23 support and the Windows SDK. The interactive renderer also needs the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) and a Vulkan 1.3 driver with dynamic rendering and synchronization2. The CI SDK is 1.4.370.0; a 1.4 driver is not required.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
@@ -80,7 +80,7 @@ xmake build RayTracing
 
 OptiX is optional (`OptiX_ROOT`, `OPTIX_PATH` or the default ProgramData installation). For AVX2 SIMD, unpack ISPC so `vendor/ispc/bin/ispc.exe` exists before configuration. Without ISPC the CPU backend uses parallel C++. The generated headers and objects live under `build/`.
 
-Build `RayTracing` once before opening the folder in Winc or another clangd client. Xmake refreshes the root `compile_commands.json` on build when inputs change. Keep `.clangd` in Git, not the generated database. After an SDK change, run `xmake f -c -m release -y` and rebuild. Optional Visual Studio export: `xmake project -k vsxmake -y -m release`.
+Build `RayTracing` once before opening the folder in Winc or another clangd client. Xmake refreshes the root `compile_commands.json` on build when inputs change. Keep `.clangd` in Git, not the generated database. After an SDK change, run `xmake f -c -m release -y` and rebuild.
 
 ## File Structure
 

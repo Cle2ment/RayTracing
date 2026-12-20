@@ -44,7 +44,7 @@
 
 ## 快速开始
 
-Windows x64：安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC 生成工具以及 Windows SDK。交互式渲染器还需要 [Vulkan SDK](https://vulkan.lunarg.com/)（`VULKAN_SDK`）以及支持动态渲染（dynamic rendering）和 synchronization2 的 Vulkan 1.3 驱动。CI 使用的 SDK 为 1.4.370.0，但不需要 1.4 驱动。不需要 Visual Studio IDE，也不需要 .NET。
+Windows x64：安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC 生成工具以及 Windows SDK。交互式渲染器还需要 [Vulkan SDK](https://vulkan.lunarg.com/)（`VULKAN_SDK`）以及支持动态渲染（dynamic rendering）和 synchronization2 的 Vulkan 1.3 驱动。CI 使用的 SDK 为 1.4.370.0，但不需要 1.4 驱动。
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git

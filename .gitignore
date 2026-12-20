@@ -8,17 +8,11 @@ vendor/catch2/*
 !vendor/catch2/catch_amalgamated.hpp
 !vendor/catch2/catch_amalgamated.cpp
 
-# ─── Build System (xmake + Visual Studio) ───
+# ─── Build System (xmake) ───
 build/
 .xmake/
-/vsxmake[0-9]*/
 bin/
 bin-int/
-*.vcxproj
-*.vcxproj.user
-*.vcxproj.filters
-*.sln
-*.slnx
 
 # ─── Compilation Artifacts ───
 *.obj
@@ -46,7 +40,6 @@ RayTracing/src/PathTracer_ispc_*.h
 .cache/
 compile_commands.json
 .idea/
-.vs/
 .vscode/
 *.swp
 *~
