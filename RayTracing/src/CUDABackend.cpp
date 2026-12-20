@@ -10,6 +10,7 @@
 #include "Peanut/Application.h"
 
 #include <cstdio>
+#include <exception>
 
 // ──────────────────────────────────────────────
 // Constructor / Destructor
@@ -33,6 +34,7 @@ CUDABackend::~CUDABackend() noexcept
 		if (err != cudaSuccess)
 			std::fprintf(stderr, "[CUDA] Failed to drain pending work: %s\n", cudaGetErrorString(err));
 	}
+	ResetInterop();
 }
 
 // ──────────────────────────────────────────────
@@ -47,20 +49,23 @@ void CUDABackend::OnResize(uint32_t width, uint32_t height)
 
 	m_ImageWidth = width;
 	m_ImageHeight = height;
+	// The CUDA renderer uses a 32-bit pixel count and a 32-bit D2H byte count.
+	const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
+	m_ViewportSizeValid = pixelCount <= UINT32_MAX / sizeof(uint32_t)
+		&& pixelCount <= SIZE_MAX / sizeof(float4);
+	if (!m_ViewportSizeValid)
+	{
+		std::fprintf(stderr, "[CUDA] Viewport %ux%u exceeds supported buffer sizes\n", width, height);
+		return;
+	}
 	if (!IsValid() || width == 0 || height == 0)
 		return;
 
+	// Render will create a new mapping on demand for the new size.
+	ResetInterop();
 	CUDARenderer_OnResize(m_CUDAState.get(), width, height);
 	if (!IsValid())
 		return;
-
-	// Render will create a new mapping on demand for the new size.
-	if (m_InteropEnabled)
-	{
-		CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
-		m_Interop.reset();
-		m_InteropEnabled = false;
-	}
 
 	// Resize OptiX denoiser to match new viewport (releases old GPU scratch buffers)
 #ifdef PN_OPTIX
@@ -137,28 +142,19 @@ void CUDABackend::Render(
 	if (width == 0 || height == 0) return;
 
 	// Sync interop toggle from settings (requires re-creation on enable)
-	if (EnableInterop != m_InteropEnabled)
+	if (!EnableInterop && m_Interop)
+		ResetInterop();
+	else if (EnableInterop && !m_Interop)
 	{
-		m_InteropEnabled = EnableInterop;
-		if (m_InteropEnabled)
+		try
 		{
-			try
-			{
-				m_Interop = std::make_unique<VkCUDAInterop>(width, height);
-				CUDARenderer_SetOutputBuffer(m_CUDAState.get(), m_Interop->GetCUDADevicePtr());
-			}
-			catch (...)
-			{
-				std::fprintf(stderr, "[Interop] Failed to create VkCUDAInterop on toggle\n");
-				m_Interop.reset();
-				m_InteropEnabled = false;
-				EnableInterop = false;
-			}
+			m_Interop = std::make_unique<VkCUDAInterop>(width, height);
+			CUDARenderer_SetOutputBuffer(m_CUDAState.get(), m_Interop->GetCUDADevicePtr());
 		}
-		else
+		catch (const std::exception& error)
 		{
-			m_Interop.reset();
-			CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
+			std::fprintf(stderr, "[Interop] Falling back to CUDA readback: %s\n", error.what());
+			EnableInterop = false;
 		}
 	}
 
@@ -223,7 +219,7 @@ void CUDABackend::Render(
 #endif
 
 	// Download output image from GPU (skip D2H when interop writes directly to Vulkan)
-	if (m_InteropEnabled && m_Interop)
+	if (m_Interop)
 	{
 		CUDARenderer_Sync(m_CUDAState.get());
 		if (IsValid())
@@ -234,7 +230,7 @@ void CUDABackend::Render(
 		CUDARenderer_GetOutput(
 			m_CUDAState.get(),
 			outputBuffer,
-			width * height * sizeof(uint32_t)
+			static_cast<uint32_t>(static_cast<uint64_t>(width) * height * sizeof(uint32_t))
 		);
 	}
 }
@@ -275,6 +271,15 @@ void CUDABackend::UploadSceneAndBVHIfChanged(const Scene& scene)
 	);
 }
 
+void CUDABackend::ResetInterop() noexcept
+{
+	if (m_Interop)
+	{
+		CUDARenderer_SetOutputBuffer(m_CUDAState.get(), nullptr);
+		m_Interop.reset();
+	}
+}
+
 void CUDABackend::CopyInteropToVulkan()
 {
 	VkCommandBuffer cmd = Peanut::Application::GetCommandBuffer(true);
@@ -293,7 +298,8 @@ void CUDABackend::CopyInteropToVulkan()
 
 	VkImageMemoryBarrier preBarrier = {};
 	preBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-	preBarrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	// The copy overwrites the full image, including on its first use after resize.
+	preBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	preBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 	preBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 	preBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -301,7 +307,8 @@ void CUDABackend::CopyInteropToVulkan()
 	preBarrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 	preBarrier.srcAccessMask = 0;
 	preBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+	// Discarding the old contents still requires previous ImGui sampling to finish.
+	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
 		VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &preBarrier);
 
 	VkBufferImageCopy region = {};

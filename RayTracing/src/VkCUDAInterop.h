@@ -11,6 +11,9 @@ public:
     VkCUDAInterop(uint32_t width, uint32_t height);
     ~VkCUDAInterop() noexcept;
 
+    VkCUDAInterop(const VkCUDAInterop&) = delete;
+    VkCUDAInterop& operator=(const VkCUDAInterop&) = delete;
+
     void*  GetCUDADevicePtr() const noexcept { return m_CUDADevPtr; }
     VkBuffer GetVulkanBuffer() const noexcept { return m_Buffer; }
     uint32_t GetWidth()  const noexcept { return m_Width; }
@@ -19,8 +22,9 @@ public:
     void SyncCUDAComplete(cudaStream_t stream) noexcept;
 
 private:
-    void CreateVulkanBuffer();
-    void ExportToCUDA();
+    VkDeviceSize CreateVulkanBuffer();
+    void ExportToCUDA(VkDeviceSize allocationSize);
+    void Release() noexcept;
 
     uint32_t m_Width, m_Height;
     VkDeviceSize m_Size;

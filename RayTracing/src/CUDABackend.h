@@ -36,7 +36,10 @@ public:
 	CUDABackend();
 	~CUDABackend() noexcept override;
 
-	[[nodiscard]] bool IsValid() const noexcept { return m_CUDAState != nullptr && CUDARenderer_IsReady(m_CUDAState.get()); }
+	[[nodiscard]] bool IsValid() const noexcept
+	{
+		return m_ViewportSizeValid && m_CUDAState != nullptr && CUDARenderer_IsReady(m_CUDAState.get());
+	}
 
 	CUDABackend(const CUDABackend&) = delete;
 	CUDABackend& operator=(const CUDABackend&) = delete;
@@ -53,7 +56,7 @@ public:
 		int maxBounces
 	) override;
 
-	[[nodiscard]] bool OutputDelivered() const override { return m_InteropEnabled && IsValid(); }
+	[[nodiscard]] bool OutputDelivered() const override { return m_Interop != nullptr && IsValid(); }
 
 	void InvalidateRayDirs() override { m_RayDirsDirty = true; }
 
@@ -68,11 +71,11 @@ private:
 
 	// ── Vulkan interop output ──
 	void CopyInteropToVulkan();
+	void ResetInterop() noexcept;
 
 	// ── CUDA state ──
 	std::unique_ptr<CUDARenderState, CUDARenderStateDeleter> m_CUDAState;
 	std::unique_ptr<VkCUDAInterop> m_Interop;
-	bool m_InteropEnabled = false;  // Actual interop state (may differ from EnableInterop on creation failure)
 
 	// ── Host-side GPU packing buffers ──
 	std::vector<GPUPackedSphere>   m_GPUSpheres;
@@ -91,6 +94,7 @@ private:
 	// ── Viewport ──
 	uint32_t m_ImageWidth  = 0;
 	uint32_t m_ImageHeight = 0;
+	bool m_ViewportSizeValid = true;
 
 	// ── Interop destination (VkImage from Peanut::Image) ──
 	VkImage m_DestinationImage = VK_NULL_HANDLE;
