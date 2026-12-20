@@ -6,55 +6,12 @@
 
 #include "CPUBackend.h"
 #include "Camera.h"
-#include "Scene.h"
+#include "DefaultScene.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-
-static Scene CreateDefaultScene()
-{
-	Scene scene;
-
-	// Material 0: Pink diffuse sphere
-	{
-		auto& mat = scene.Materials.emplace_back();
-		mat.Albedo = { 1.0f, 0.0f, 1.0f };
-		mat.Roughness = 0.2f;
-		mat.Metallic = 0.0f;
-	}
-
-	// Material 1: Blue metallic ground
-	{
-		auto& mat = scene.Materials.emplace_back();
-		mat.Albedo = { 0.2f, 0.3f, 1.0f };
-		mat.Roughness = 0.1f;
-		mat.Metallic = 0.0f;
-	}
-
-	// Material 2: Orange emissive sphere
-	{
-		auto& mat = scene.Materials.emplace_back();
-		mat.Albedo = { 0.8f, 0.5f, 0.2f };
-		mat.Roughness = 0.1f;
-		mat.Metallic = 0.0f;
-		mat.EmissionColor = mat.Albedo;
-		mat.EmissionPower = 2.0f;
-	}
-
-	// Sphere 0: Pink center
-	scene.Spheres.push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0 });
-
-	// Sphere 1: Orange emissive right
-	scene.Spheres.push_back({ { 2.0f, 0.0f, 0.0f }, 1.0f, 2 });
-
-	// Sphere 2: Blue ground plane
-	scene.Spheres.push_back({ { 0.0f, -101.0f, 0.0f }, 100.0f, 1 });
-
-	scene.Version = 1;
-	return scene;
-}
 
 static void PrintUsage(const char* prog)
 {

@@ -6,6 +6,7 @@
 
 #include "Renderer.h"
 #include "Camera.h"
+#include "DefaultScene.h"
 
 #include <glm/gtc/type_ptr.hpp>
 #include <limits>
@@ -16,66 +17,8 @@ class ExampleLayer final : public Peanut::Layer
 {
 public:
 	ExampleLayer()
-		: m_Camera(45.0f, 0.1f, 100.0f)
+		: m_Camera(45.0f, 0.1f, 100.0f), m_Scene(CreateDefaultScene())
 	{
-
-		auto& [
-			pinkAlbedo, 
-			pinkRoughness, 
-			pinkMetallic, 
-			pinkEmissionColor, 
-			pinkEmissionPower
-		] = m_Scene.Materials.emplace_back();
-		pinkAlbedo = { 1.0f, 0.0f, 1.0f };
-		pinkRoughness = 0.2f;
-
-		auto& [
-			blueAlbedo, 
-			blueRoughness, 
-			blueMetallic, 
-			blueEmissionColor, 
-			blueEmissionPower
-		] = m_Scene.Materials.emplace_back();
-		blueAlbedo = { 0.2f, 0.3f, 1.0f };
-		blueRoughness = 0.1f;
-
-		auto& [
-			orangeAlbedo, 
-			orangeRoughness, 
-			orangeMetallic, 
-			orangeEmissionColor, 
-			orangeEmissionPower
-		] = m_Scene.Materials.emplace_back();
-		orangeAlbedo = { 0.8f, 0.5f, 0.2f };
-		orangeRoughness = 0.1f;
-		orangeEmissionColor = orangeAlbedo;
-		orangeEmissionPower = 2.0f;
-
-		{
-			Sphere sphere;
-			sphere.Position = { 0.0f, 0.0f, 0.0f };
-			sphere.Radius = 1.0f;
-			sphere.MaterialIndex = 0;
-			m_Scene.Spheres.push_back(sphere);
-		}
-		
-		{
-			Sphere sphere;
-			sphere.Position = { 2.0f, 0.0f, 0.0f };
-			sphere.Radius = 1.0f;
-			sphere.MaterialIndex = 2;
-			m_Scene.Spheres.push_back(sphere);
-		}
-
-		{
-			Sphere sphere;
-			sphere.Position = { 0.0f, -101.0f, 0.0f };
-			sphere.Radius = 100.0f;
-			sphere.MaterialIndex = 1;
-			m_Scene.Spheres.push_back(sphere);
-		}
-
-		m_Scene.Version = 1;  // Ensure initial scene state triggers GPU upload
 	}
 
 	virtual void OnUpdate(const float ts) override
