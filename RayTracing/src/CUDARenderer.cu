@@ -2,10 +2,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-// NOTE: std::print / std::println (C++23 <print>) is not available here
-// because NVCC cannot forward --std=c++23 to the MSVC host compiler.
-// MSVC only supports /std:c++latest (not /std:c++23), so NVCC falls back.
-
 // ─── CUDA Error Checking Macro ───
 // Debug:  abort immediately for fast bug detection
 // Release: mark error flag in state, let host code gracefully fall back to CPU
@@ -378,16 +374,6 @@ void CUDARenderer_Render(
     // Signal compute stream to wait for pending uploads (non-blocking)
     CUDA_CHECK(cudaEventRecord(state->uploadCompleteEvent, state->uploadStream));
     CUDA_CHECK(cudaStreamWaitEvent(state->computeStream, state->uploadCompleteEvent, 0));
-
-    // Clear accumulation buffer on first frame
-    if (frameIndex == 1)
-    {
-        int threadsPerBlock = 256;
-        int blocks = (state->pixelCount + threadsPerBlock - 1) / threadsPerBlock;
-        ClearAccumulationKernel<<<blocks, threadsPerBlock, 0, state->computeStream>>>(
-            state->d_AccumulationBuffer, state->pixelCount);
-        // No sync needed: subsequent kernels on same computeStream execute in order
-    }
 
     // ── Pass 1: Path trace raw samples ──
     dim3 blockDim(16, 16);

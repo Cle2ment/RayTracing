@@ -455,6 +455,18 @@ __global__ void RenderKernel(
 }
 
 // ──────────────────────────────────────────────
+// Shared by raw and OptiX-denoised output.
+// ──────────────────────────────────────────────
+
+__device__ inline uint32_t PackRGBA8(float4 color)
+{
+    const auto r = static_cast<uint32_t>(fminf(fmaxf(color.x, 0.0f), 1.0f) * 255.0f);
+    const auto g = static_cast<uint32_t>(fminf(fmaxf(color.y, 0.0f), 1.0f) * 255.0f);
+    const auto b = static_cast<uint32_t>(fminf(fmaxf(color.z, 0.0f), 1.0f) * 255.0f);
+    return 0xff000000u | (b << 16) | (g << 8) | r;
+}
+
+// ──────────────────────────────────────────────
 // Post-process kernel: accumulate, average, clamp, RGBA convert
 // ──────────────────────────────────────────────
 
@@ -471,40 +483,26 @@ __global__ void PostProcessKernel(
     if (idx >= pixelCount)
         return;
 
-    float4 sample = sampleBuffer[idx];
-
-    // Accumulate
-    float4 accumulated = accumulationBuffer[idx];
-    accumulated.x += sample.x;
-    accumulated.y += sample.y;
-    accumulated.z += sample.z;
-    accumulated.w += 1.0f;
+    // The first frame overwrites every pixel, so no separate clear pass is needed.
+    float4 accumulated = sampleBuffer[idx];
+    if (frameIndex != 1)
+    {
+        const float4 previous = accumulationBuffer[idx];
+        accumulated.x = previous.x + accumulated.x;
+        accumulated.y = previous.y + accumulated.y;
+        accumulated.z = previous.z + accumulated.z;
+    }
     accumulationBuffer[idx] = accumulated;
 
-    // Average
-    float invFrames = 1.0f / static_cast<float>(frameIndex);
-    float4 averaged = make_float4(
+    const float invFrames = 1.0f / static_cast<float>(frameIndex);
+    const float4 averaged = make_float4(
         accumulated.x * invFrames,
         accumulated.y * invFrames,
         accumulated.z * invFrames,
-        accumulated.w * invFrames
+        0.0f
     );
-
-    // Write averaged HDR for denoising (before clamp/RGBA conversion)
-    denoiseBuffer[idx] = make_float4(averaged.x, averaged.y, averaged.z, 0.0f);
-
-    // Clamp to [0, 1]
-    averaged.x = fminf(fmaxf(averaged.x, 0.0f), 1.0f);
-    averaged.y = fminf(fmaxf(averaged.y, 0.0f), 1.0f);
-    averaged.z = fminf(fmaxf(averaged.z, 0.0f), 1.0f);
-
-    // Convert to RGBA8
-    uint8_t r = static_cast<uint8_t>(averaged.x * 255.0f);
-    uint8_t g = static_cast<uint8_t>(averaged.y * 255.0f);
-    uint8_t b = static_cast<uint8_t>(averaged.z * 255.0f);
-    uint8_t a = 255;
-
-    outputImage[idx] = (a << 24) | (b << 16) | (g << 8) | r;
+    denoiseBuffer[idx] = averaged;
+    outputImage[idx] = PackRGBA8(averaged);
 }
 
 // ──────────────────────────────────────────────
@@ -521,33 +519,7 @@ __global__ void ConvertToRGBAKernel(
     if (idx >= pixelCount)
         return;
 
-    float4 color = inputBuffer[idx];
-    color.x = fminf(fmaxf(color.x, 0.0f), 1.0f);
-    color.y = fminf(fmaxf(color.y, 0.0f), 1.0f);
-    color.z = fminf(fmaxf(color.z, 0.0f), 1.0f);
-
-    uint8_t r = static_cast<uint8_t>(color.x * 255.0f);
-    uint8_t g = static_cast<uint8_t>(color.y * 255.0f);
-    uint8_t b = static_cast<uint8_t>(color.z * 255.0f);
-    uint8_t a = 255;
-
-    outputImage[idx] = (a << 24) | (b << 16) | (g << 8) | r;
-}
-
-// ──────────────────────────────────────────────
-// Clear accumulation buffer to zero
-// ──────────────────────────────────────────────
-
-__launch_bounds__(256, 4)
-__global__ void ClearAccumulationKernel(
-    float4* __restrict__ accumulationBuffer,
-    uint32_t pixelCount)
-{
-    uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= pixelCount)
-        return;
-
-    accumulationBuffer[idx] = make_float4(0, 0, 0, 0);
+    outputImage[idx] = PackRGBA8(inputBuffer[idx]);
 }
 
 // ──────────────────────────────────────────────
