@@ -44,8 +44,6 @@ public:
 			m_Renderer.ResetFrameIndex();
 			m_NeedsRender = true;
 		}
-		if (ImGui::Checkbox("Slow Random", &m_Renderer.GetSettings().SlowRandom))
-			m_NeedsRender = true;
 		if (ImGui::SliderInt("Max Bounces", &m_Renderer.GetSettings().MaxBounces, 1, 20))
 		{
 			m_Renderer.ResetFrameIndex();
