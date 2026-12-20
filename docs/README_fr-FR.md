@@ -17,34 +17,34 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-## Aperçu
+## Vue d'ensemble
 
-Un traceur de chemins interactif en temps réel construit avec C++23 sur le framework applicatif [Peanut](https://github.com/Cle2ment/Peanut). **Accéléré sur GPU via NVIDIA CUDA** et **accéléré sur CPU via Intel ISPC** — l'ensemble du pipeline de tracé de chemins s'exécute sur le GPU lorsque CUDA est disponible, avec un repli sur le SIMD CPU via ISPC (AVX2).
+Un traceur de chemins interactif en temps réel construit avec C++23 sur le framework d'application [Peanut](https://github.com/Cle2ment/Peanut). **Accéléré par GPU via NVIDIA CUDA** et **accéléré par CPU via Intel ISPC** — l'ensemble du pipeline de path tracing s'exécute sur le GPU lorsque CUDA est disponible, avec un repli SIMD CPU via ISPC (AVX2).
 
 ### Backends de rendu
 
 | Backend | Accélération | Utilisé quand |
 |---------|-------------|-----------|
-| **CUDA GPU** | NVIDIA GPU (SM 7.5+) | CUDA Toolkit détecté |
+| **CUDA GPU** | GPU NVIDIA (SM 7.5+) | CUDA Toolkit détecté |
 | **ISPC CPU** | SIMD AVX2 | `vendor/ispc/bin/ispc.exe` détecté |
-| **C++ CPU** | `std::execution::par` multi-threadé | Repli |
+| **C++ CPU** | `std::execution::par` multi-thread | Repli |
 
 ### Architecture
 
 | Composant | CPU | GPU (CUDA) |
 |-----------|-----|------------|
-| Génération de rayons | ISPC `foreach` ou `std::execution::par` | Noyau CUDA — un thread par pixel |
-| Intersection rayon-sphère | Boucle exhaustive | Fonction `__device__` |
-| Tracé de chemins (5 rebonds) | BRDF microfacet GGX | BRDF microfacet GGX |
+| Génération de rayons | ISPC `foreach` ou `std::execution::par` | Kernel CUDA — un thread par pixel |
+| Intersection rayon-sphère | Boucle par force brute | Fonction `__device__` |
+| Path Tracing (5 rebonds) | BRDF microfacet GGX | BRDF microfacet GGX |
 | Génération de nombres aléatoires | PCG Hash | PCG Hash (`__device__`) |
 | Roulette russe | Après 3 rebonds | Après 3 rebonds |
 | Affichage | Peanut::Image (Vulkan) | Mémoire externe et sémaphores Vulkan–CUDA, avec repli D2H |
 
-**Disposition du noyau GPU** : blocs de threads 16×16, un thread CUDA par pixel.
+**Disposition du kernel GPU** : blocs de threads 16×16, un thread CUDA par pixel.
 
 ## Démarrage rapide
 
-Windows x64 : installez [Xmake](https://xmake.io/) 3.1.3 ou plus récent, les MSVC Build Tools avec prise en charge de C++23 et le Windows SDK. Le moteur de rendu interactif nécessite également le [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) ainsi qu'un pilote Vulkan 1.3 avec dynamic rendering et synchronization2. Le SDK utilisé en CI est 1.4.370.0 ; un pilote 1.4 n'est pas requis.
+Windows x64 : installez [Xmake](https://xmake.io/) 3.1.3 ou plus récent, MSVC Build Tools avec prise en charge de C++23 et le Windows SDK. Le moteur de rendu interactif nécessite également le [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) et un pilote Vulkan 1.3 avec dynamic rendering et synchronization2. Le SDK de la CI est 1.4.370.0 ; un pilote 1.4 n'est pas requis.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
@@ -56,7 +56,7 @@ xmake run RayTracing
 
 ## Compilation et exécution
 
-Exécutez les commandes ci-dessous depuis la racine du dépôt, dans n'importe quel terminal. Vous pouvez aussi utiliser `scripts\Setup.bat`, qui initialise les sous-modules manquants et compile en Release. Fermez l'application avant de recompiler.
+Exécutez les commandes ci-dessous depuis la racine du dépôt dans n'importe quel terminal. Vous pouvez aussi utiliser `scripts\Setup.bat`, qui initialise les sous-modules manquants et compile en Release. Fermez l'application avant de recompiler.
 
 ```powershell
 xmake f -m debug -y
@@ -66,7 +66,7 @@ xmake run RayTracing
 
 ### Accélération et prise en charge de l'éditeur
 
-Xmake mémorise les options. `--rt_cuda=detect` (par défaut) vérifie le SDK configuré, `CUDA_PATH` ou `nvcc.exe` dans le PATH. `--rt_cuda=on` impose CUDA ; utilisez `--cuda="C:\path\to\toolkit"` pour sélectionner une installation précise. NVCC compile le code device en C++20. Choisissez un toolkit prenant en charge les architectures configurées, y compris `sm_120`.
+Xmake mémorise les options. `--rt_cuda=detect` (par défaut) vérifie le SDK configuré, `CUDA_PATH` ou `nvcc.exe` dans le PATH. `--rt_cuda=on` exige CUDA ; utilisez `--cuda="C:\path\to\toolkit"` pour sélectionner une installation spécifique. NVCC compile le code device en C++20. Choisissez un toolkit prenant en charge les architectures configurées, y compris `sm_120`.
 
 ```powershell
 # CPU-only
@@ -78,9 +78,9 @@ xmake f -m release --rt_cuda=detect -y
 xmake build RayTracing
 ```
 
-OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou l'installation par défaut dans ProgramData). Pour le SIMD AVX2, décompressez ISPC afin que `vendor/ispc/bin/ispc.exe` existe avant la configuration. Sans ISPC, le backend CPU utilise le C++ parallèle. Les en-têtes et objets générés se trouvent sous `build/`.
+OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou l'installation par défaut dans ProgramData). Pour le SIMD AVX2, décompressez ISPC afin que `vendor/ispc/bin/ispc.exe` existe avant la configuration. Sans ISPC, le backend CPU utilise C++ parallèle. Les en-têtes et objets générés se trouvent sous `build/`.
 
-Compilez `RayTracing` une fois avant d'ouvrir le dossier dans Winc ou un autre client clangd. Xmake met à jour le fichier `compile_commands.json` à la racine lors de la compilation quand les entrées changent. Conservez `.clangd` dans Git, pas la base de données générée. Après un changement de SDK, exécutez `xmake f -c -m release -y` puis recompilez.
+Compilez `RayTracing` une fois avant d'ouvrir le dossier dans Winc ou un autre client clangd. Xmake actualise le `compile_commands.json` racine lors de la compilation lorsque les entrées changent. Conservez `.clangd` dans Git, pas la base de données générée. Après un changement de SDK, exécutez `xmake f -c -m release -y` et recompilez.
 
 ## Structure des fichiers
 
@@ -145,21 +145,21 @@ uv sync                    # Install deps (numpy, scikit-image, Pillow)
 uv run python test_golden.py    # Compare against golden images
 uv run python test_golden.py --generate  # Generate new golden images
 ```
-La CI exécute golden-test en mode auto-cohérence : elle effectue deux rendus dans la même exécution et compare les SSIM.
+La CI exécute golden-test en mode auto-cohérence : effectue deux rendus dans la même exécution et compare les SSIM.
 
 ## Démonstration
 
 ![Échantillonnage aléatoire](/screenshots/example-random.png)
-![Image accumulée](/screenshots/example-accumulate.png)
+![Accumulé](/screenshots/example-accumulate.png)
 
 ## Dépannage
 
 | Symptôme | Cause | Solution |
 |---------|-------|----------|
 | `Peanut\Peanut\src\...` introuvable | Sous-module non initialisé | `git submodule update --init --recursive` |
-| Fenêtre de rendu noire | Incompatibilité d'architecture CUDA | Vérifiez que le GPU prend en charge `sm_XX` dans `xmake.lua` |
-| `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez `add_cugencodes("compute_XX", "sm_XX")` correspondant dans `xmake.lua` |
-| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` n'a pas été exécuté | Voir la première ligne ci-dessus |
+| La fenêtre d'affichage est noire | Incompatibilité d'architecture CUDA | Vérifiez que le GPU prend en charge `sm_XX` dans `xmake.lua` |
+| `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez la ligne correspondante `add_cugencodes("compute_XX", "sm_XX")` dans `xmake.lua` |
+| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` non exécuté | Voir la première ligne ci-dessus |
 
 ## Licence
 
