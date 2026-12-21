@@ -27,7 +27,7 @@ Un traceur de chemins interactif en temps réel construit avec C++23 sur le fram
 |---------|-------------|-----------|
 | **CUDA GPU** | GPU NVIDIA (SM 7.5+) | CUDA Toolkit détecté |
 | **ISPC CPU** | SIMD AVX2 | `vendor/ispc/bin/ispc.exe` détecté |
-| **C++ CPU** | `std::execution::par` multi-thread | Repli |
+| **C++ CPU** | `std::execution::par` multithreadé | Repli |
 
 ### Architecture
 
@@ -44,25 +44,41 @@ Un traceur de chemins interactif en temps réel construit avec C++23 sur le fram
 
 ## Démarrage rapide
 
-Windows x64 : installez [Xmake](https://xmake.io/) 3.1.3 ou plus récent, MSVC Build Tools avec prise en charge de C++23 et le Windows SDK. Le moteur de rendu interactif nécessite également le [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) et un pilote Vulkan 1.3 avec dynamic rendering et synchronization2. Le SDK de la CI est 1.4.370.0 ; un pilote 1.4 n'est pas requis.
+Windows x64 : installez [Xmake](https://xmake.io/) 3.1.3 ou plus récent, les MSVC Build Tools avec prise en charge de C++23 et le Windows SDK. Le moteur de rendu interactif nécessite également le [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) et un pilote Vulkan 1.3 avec dynamic rendering et synchronization2. Le SDK de la CI est 1.4.370.0 ; un pilote 1.4 n'est pas requis.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
 cd RayTracing
-xmake f -m release -y
-xmake build RayTracing
+.\scripts\Setup.bat
 xmake run RayTracing
 ```
 
 ## Compilation et exécution
 
-Exécutez les commandes ci-dessous depuis la racine du dépôt dans n'importe quel terminal. Vous pouvez aussi utiliser `scripts\Setup.bat`, qui initialise les sous-modules manquants et compile en Release. Fermez l'application avant de recompiler.
+Exécutez les commandes ci-dessous depuis la racine du dépôt. `scripts\Setup.bat` initialise les sous-modules manquants, configure l'accélération ISPC facultative et compile en Release. Fermez l'application avant de recompiler.
+
+Xmake installe GLM 1.0.3, GLFW 3.4, stb 2026.03.18 et Catch2 3.11.0 depuis xrepo. Mettez à jour les versions des paquets partagés à la fois dans `xmake.lua` et `Peanut/xmake.lua` ; seule la cible de test lie Catch2.
 
 ```powershell
 xmake f -m debug -y
 xmake build RayTracing
 xmake run RayTracing
 ```
+
+### Synchronisation du fork Peanut
+
+Peanut suit `Cle2ment/Peanut` sur `master`. Les clones récursifs neufs et la CI utilisent le commit enregistré par RayTracing. Les compilations locales utilisent l'arbre de travail actuel de Peanut sans pull ni changement de branche.
+
+Pour mettre à jour un checkout propre, exécutez ces commandes depuis la racine de RayTracing. Si vous avez du travail local dans Peanut ou ImGui, terminez-le d'abord.
+
+```powershell
+git -C Peanut switch master
+git -C Peanut pull --ff-only origin master
+git -C Peanut submodule update --init --recursive
+.\scripts\Setup.bat
+```
+
+ImGui reste à la révision sélectionnée par Peanut. Après avoir vérifié la compilation, indexez la nouvelle révision avec `git add Peanut`. Si vous avez également modifié Peanut, publiez son commit avant de partager la mise à jour de RayTracing.
 
 ### Accélération et prise en charge de l'éditeur
 
@@ -78,7 +94,7 @@ xmake f -m release --rt_cuda=detect -y
 xmake build RayTracing
 ```
 
-OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou l'installation par défaut dans ProgramData). Pour le SIMD AVX2, décompressez ISPC afin que `vendor/ispc/bin/ispc.exe` existe avant la configuration. Sans ISPC, le backend CPU utilise C++ parallèle. Les en-têtes et objets générés se trouvent sous `build/`.
+OptiX est facultatif (`OptiX_ROOT`, `OPTIX_PATH` ou l'installation par défaut dans ProgramData). Setup et la CI utilisent `scripts/Install-ISPC.ps1` pour télécharger ISPC 1.30.0 et vérifier l'archive avec SHA-256. Setup préserve tout `vendor/ispc/bin/ispc.exe` existant. Les compilations Xmake directes ne téléchargent pas ISPC : sans lui, le backend CPU utilise le C++ parallèle. Les en-têtes et objets générés se trouvent sous `build/`.
 
 Compilez `RayTracing` une fois avant d'ouvrir le dossier dans Winc ou un autre client clangd. Xmake actualise le `compile_commands.json` racine lors de la compilation lorsque les entrées changent. Conservez `.clangd` dans Git, pas la base de données générée. Après un changement de SDK, exécutez `xmake f -c -m release -y` et recompilez.
 
@@ -102,6 +118,7 @@ RayTracing/
 ├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
 ├── scripts/
 │   ├── Setup.bat               # Release build
+│   ├── Install-ISPC.ps1        # Optional SIMD compiler setup (local + CI)
 │   └── golden/                  # Python Golden Image Test (uv managed)
 │       ├── pyproject.toml
 │       ├── test_golden.py        # SSIM/MSE regression test
@@ -111,9 +128,7 @@ RayTracing/
 │   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
 ├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
 │   ├── Peanut/src/             # Peanut framework
-│   ├── vendor/GLFW/            # GLFW windowing
-│   ├── vendor/imgui/           # ImGui UI library
-│   └── vendor/glm/             # GLM math library
+│   └── vendor/imgui/           # ImGui docking submodule
 ├── .clangd                    # clangd + compile_commands.json
 └── .github/workflows/          # CI/CD (build, test, golden image, release)
 ```
@@ -134,7 +149,6 @@ RayTracing/
 ### Tests unitaires
 ```bash
 xmake build RayTracing_test && xmake run RayTracing_test
-# 28 Catch2 tests: GGX BRDF, TraceRay, PCGHash, ConvertToRGBA, etc.
 ```
 
 ### Régression par images de référence
@@ -158,8 +172,7 @@ La CI exécute golden-test en mode auto-cohérence : effectue deux rendus dans l
 |---------|-------|----------|
 | `Peanut\Peanut\src\...` introuvable | Sous-module non initialisé | `git submodule update --init --recursive` |
 | La fenêtre d'affichage est noire | Incompatibilité d'architecture CUDA | Vérifiez que le GPU prend en charge `sm_XX` dans `xmake.lua` |
-| `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez la ligne correspondante `add_cugencodes("compute_XX", "sm_XX")` dans `xmake.lua` |
-| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` non exécuté | Voir la première ligne ci-dessus |
+| `no kernel image is available` | nvcc ne cible pas votre GPU | Ajoutez le `add_cugencodes("compute_XX", "sm_XX")` correspondant dans `xmake.lua` |
 
 ## Licence
 
