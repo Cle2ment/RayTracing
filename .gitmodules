@@ -1,3 +1,4 @@
 [submodule "Peanut"]
 	path = Peanut
 	url = https://github.com/Cle2ment/Peanut.git
+	branch = master

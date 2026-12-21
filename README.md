@@ -58,11 +58,28 @@ xmake run RayTracing
 
 Run the commands below from the repository root in any terminal. Alternatively, `scripts\Setup.bat` initializes missing submodules and builds Release. Close the app before rebuilding.
 
+Xmake installs GLM 1.0.3, GLFW 3.4, stb 2026.03.18 and Catch2 3.11.0 from xrepo. Update shared package versions in both `xmake.lua` and `Peanut/xmake.lua`; only the test target links Catch2.
+
 ```powershell
 xmake f -m debug -y
 xmake build RayTracing
 xmake run RayTracing
 ```
+
+### Syncing the Peanut fork
+
+Peanut follows `Cle2ment/Peanut` on `master`. Fresh recursive clones and CI use the commit recorded by RayTracing. Local builds use the current Peanut working tree without pulling or switching branches.
+
+To update a clean checkout, run these commands from the RayTracing root. If you have local work in Peanut or ImGui, finish it first.
+
+```powershell
+git -C Peanut switch master
+git -C Peanut pull --ff-only origin master
+git -C Peanut submodule update --init --recursive
+.\scripts\Setup.bat
+```
+
+ImGui stays at the revision selected by Peanut. After verifying the build, stage the new revision with `git add Peanut`. If you also changed Peanut, publish its commit before sharing the RayTracing update.
 
 ### Acceleration and editor support
 
@@ -111,9 +128,7 @@ RayTracing/
 │   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
 ├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
 │   ├── Peanut/src/             # Peanut framework
-│   ├── vendor/GLFW/            # GLFW windowing
-│   ├── vendor/imgui/           # ImGui UI library
-│   └── vendor/glm/             # GLM math library
+│   └── vendor/imgui/           # ImGui docking submodule
 ├── .clangd                    # clangd + compile_commands.json
 └── .github/workflows/          # CI/CD (build, test, golden image, release)
 ```
@@ -158,7 +173,6 @@ CI runs golden-test in self-consistency mode: renders twice within the same run 
 | `Peanut\Peanut\src\...` not found | Submodule not initialized | `git submodule update --init --recursive` |
 | Viewport is black | CUDA architecture mismatch | Check GPU supports `sm_XX` in `xmake.lua` |
 | `no kernel image is available` | nvcc not targeting your GPU | Add matching `add_cugencodes("compute_XX", "sm_XX")` in `xmake.lua` |
-| `cannot match add_files("Peanut\Peanut\src\**.cpp")` | `git submodule update --init` not run | See first row above |
 
 ## License
 

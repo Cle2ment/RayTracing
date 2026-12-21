@@ -66,36 +66,36 @@ add_requires("glfw 3.4")
 add_requires("catch2 3.11.0", {system = false})
 
 local vulkan_sdk = os.getenv("VULKAN_SDK") or ""
+local peanut_ready = os.isfile("Peanut/Peanut/src/Peanut/Application.cpp")
+                 and os.isfile("Peanut/vendor/imgui/imgui.cpp")
 
 -- ── Peanut (static library) ──
 target("Peanut")
     set_kind("static")
     set_languages("c++17")
     before_build(function ()
+        assert(peanut_ready, "Initialize Peanut and ImGui with git submodule update --init --recursive")
         local sdk = os.getenv("VULKAN_SDK")
         assert(sdk and os.isfile(path.join(sdk, "Include", "vulkan", "vulkan.h"))
                    and os.isfile(path.join(sdk, "Lib", "vulkan-1.lib")),
                "Set VULKAN_SDK to the Vulkan SDK root to build the interactive renderer")
     end)
-    add_packages("glm")
-    add_packages("stb")
+    add_packages("glm", "stb", "glfw")
 
-    add_packages("glfw")
-
-    -- Peanut framework source (headers auto-tracked, only .cpp needed)
-    add_files("Peanut/Peanut/src/**.cpp")
-
-    -- ImGui core + Vulkan/GLFW backends (only what Peanut uses)
-    add_files(
-        "Peanut/vendor/imgui/imgui.cpp",
-        "Peanut/vendor/imgui/imgui_draw.cpp",
-        "Peanut/vendor/imgui/imgui_tables.cpp",
-        "Peanut/vendor/imgui/imgui_widgets.cpp",
-        "Peanut/vendor/imgui/imgui_demo.cpp",
-        "Peanut/vendor/imgui/backends/imgui_impl_vulkan.cpp",
-        "Peanut/vendor/imgui/backends/imgui_impl_glfw.cpp",
-        {public = false}
-    )
+    -- Headless CI checks out only RayTracing, without GUI submodules.
+    if peanut_ready then
+        add_files("Peanut/Peanut/src/**.cpp")
+        add_files(
+            "Peanut/vendor/imgui/imgui.cpp",
+            "Peanut/vendor/imgui/imgui_draw.cpp",
+            "Peanut/vendor/imgui/imgui_tables.cpp",
+            "Peanut/vendor/imgui/imgui_widgets.cpp",
+            "Peanut/vendor/imgui/imgui_demo.cpp",
+            "Peanut/vendor/imgui/backends/imgui_impl_vulkan.cpp",
+            "Peanut/vendor/imgui/backends/imgui_impl_glfw.cpp",
+            {public = false}
+        )
+    end
 
     -- Include paths
     add_includedirs(
@@ -111,7 +111,7 @@ target("Peanut")
 
     -- Windows
     if is_plat("windows") then
-        add_defines("PN_PLATFORM_WINDOWS", "_GLFW_WIN32", "_CRT_SECURE_NO_WARNINGS")
+        add_defines("PN_PLATFORM_WINDOWS", "_CRT_SECURE_NO_WARNINGS")
         add_links("Dwmapi", "opengl32", "gdi32", "user32", "kernel32", "shell32")
     end
 
