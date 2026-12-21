@@ -49,14 +49,13 @@ Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
 cd RayTracing
-xmake f -m release -y
-xmake build RayTracing
+.\scripts\Setup.bat
 xmake run RayTracing
 ```
 
 ## Build & Run
 
-Run the commands below from the repository root in any terminal. Alternatively, `scripts\Setup.bat` initializes missing submodules and builds Release. Close the app before rebuilding.
+Run the commands below from the repository root. `scripts\Setup.bat` initializes missing submodules, sets up optional ISPC acceleration and builds Release. Close the app before rebuilding.
 
 Xmake installs GLM 1.0.3, GLFW 3.4, stb 2026.03.18 and Catch2 3.11.0 from xrepo. Update shared package versions in both `xmake.lua` and `Peanut/xmake.lua`; only the test target links Catch2.
 
@@ -95,7 +94,7 @@ xmake f -m release --rt_cuda=detect -y
 xmake build RayTracing
 ```
 
-OptiX is optional (`OptiX_ROOT`, `OPTIX_PATH` or the default ProgramData installation). For AVX2 SIMD, unpack ISPC so `vendor/ispc/bin/ispc.exe` exists before configuration. Without ISPC the CPU backend uses parallel C++. The generated headers and objects live under `build/`.
+OptiX is optional (`OptiX_ROOT`, `OPTIX_PATH` or the default ProgramData installation). Setup and CI use `scripts/Install-ISPC.ps1` to download ISPC 1.30.0 and verify the archive with SHA-256. Setup preserves any existing `vendor/ispc/bin/ispc.exe`. Direct Xmake builds do not download ISPC: without it, the CPU backend uses parallel C++. Generated headers and objects live under `build/`.
 
 Build `RayTracing` once before opening the folder in Winc or another clangd client. Xmake refreshes the root `compile_commands.json` on build when inputs change. Keep `.clangd` in Git, not the generated database. After an SDK change, run `xmake f -c -m release -y` and rebuild.
 
@@ -119,6 +118,7 @@ RayTracing/
 ├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
 ├── scripts/
 │   ├── Setup.bat               # Release build
+│   ├── Install-ISPC.ps1        # Optional SIMD compiler setup (local + CI)
 │   └── golden/                  # Python Golden Image Test (uv managed)
 │       ├── pyproject.toml
 │       ├── test_golden.py        # SSIM/MSE regression test
