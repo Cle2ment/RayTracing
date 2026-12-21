@@ -37,5 +37,5 @@ rule("rt.clangd")
         end, {dependfile = path.join(staging, "commands.d"),
               changed = not os.isfile(output),
               files = table.join(project.allfiles(), config.filepath()),
-              values = sources})
+              values = table.join(sources, {os.getenv("VULKAN_SDK") or ""})})
     end)
