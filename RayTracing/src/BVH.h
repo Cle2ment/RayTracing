@@ -6,9 +6,9 @@
 
 #include <glm/glm.hpp>
 
-#include <cstdint>
+#include <limits>
+#include <utility>
 #include <vector>
-#include <algorithm>
 
 /// Axis-aligned bounding box — two corners.
 struct AABB

@@ -4,7 +4,6 @@
 
 #include "Scene.h"
 #include "Camera.h"
-#include "Constants.h"
 #include "BVH.h"
 
 #include <cstddef>

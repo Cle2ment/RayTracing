@@ -1,5 +1,6 @@
 #include "BVH.h"
 
+#include <algorithm>
 #include <numeric>
 
 void BVH::Build(const Scene& scene)

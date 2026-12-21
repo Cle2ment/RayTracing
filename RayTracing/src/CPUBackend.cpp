@@ -3,13 +3,12 @@
 #include "PathTracerCore.h"
 #include "Constants.h"
 
-#include <algorithm>
-#include <execution>
-#include <limits>
-#include <numeric>
-
 #ifdef PN_ISPC
 #include <ispc/PathTracer_ispc.h>
+#else
+#include <algorithm>
+#include <execution>
+#include <numeric>
 #endif
 
 // ──────────────────────────────────────────────

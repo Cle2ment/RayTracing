@@ -1,7 +1,6 @@
 #include <catch_amalgamated.hpp>
 #include <glm/glm.hpp>
 #include "PathTracerCore.h"
-#include "Constants.h"
 
 using namespace PathTracerCore;
 

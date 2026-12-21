@@ -88,9 +88,6 @@ void CUDARenderer_UploadBVH(
 
 #ifdef __cplusplus
 
-#include <memory>
-#include <cstdint>
-
 // RAII deleter for CUDARenderState
 struct CUDARenderStateDeleter
 {
