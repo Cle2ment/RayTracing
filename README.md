@@ -134,7 +134,6 @@ RayTracing/
 ### Unit Tests
 ```bash
 xmake build RayTracing_test && xmake run RayTracing_test
-# 28 Catch2 tests: GGX BRDF, TraceRay, PCGHash, ConvertToRGBA, etc.
 ```
 
 ### Golden Image Regression

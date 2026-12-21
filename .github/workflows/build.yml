@@ -152,7 +152,7 @@ jobs:
           path: ${{ steps.build.outputs.build_dir }}/
           if-no-files-found: error
 
-  # ── Unit Tests (parallel with build, glm-only — no CUDA/OptiX/Vulkan needed) ──
+  # ── Unit Tests (GLM + Catch2, no CUDA/OptiX/Vulkan needed) ──
   test:
     name: Test (${{ matrix.configuration }})
     runs-on: windows-2025-vs2026

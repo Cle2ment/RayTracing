@@ -63,6 +63,7 @@ end
 add_requires("glm 1.0.3")
 add_requires("stb 2026.03.18")
 add_requires("glfw 3.4")
+add_requires("catch2 3.11.0", {system = false})
 
 local vulkan_sdk = os.getenv("VULKAN_SDK") or ""
 
@@ -177,15 +178,16 @@ target("RayTracing")
         end
     end
 
--- ── Unit Tests (Catch2 v3, amalgamated vendored) ──
+-- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
     set_kind("binary")
     set_languages("c++23")
     add_packages("glm")
     add_files("RayTracing/src/Camera.cpp", "RayTracing/src/BVH.cpp", "RayTracing/src/CPUBackend.cpp")
     add_ispc()
-    add_files("RayTracing/test/**.cpp", "vendor/catch2/catch_amalgamated.cpp")
-    add_includedirs("RayTracing/src", "vendor/catch2")
+    add_files("RayTracing/test/**.cpp")
+    add_includedirs("RayTracing/src")
+    add_packages("catch2", {components = {"main", "lib"}})
 
 -- ── GoldenRenderer (headless CPU renderer for CI golden image testing) ──
 target("GoldenRenderer")
