@@ -1,0 +1,10 @@
+name = "verification"
+version = "0.1.0"
+defaultTargets = ["Verification"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Verification"
+roots = ["PixelIndex", "Audit", "Main"]
