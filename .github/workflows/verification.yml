@@ -1,0 +1,29 @@
+name: Renderer and asset verification
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
+        with:
+          lake-package-directory: verification
+          auto-config: false
+          use-github-cache: false
+      - name: Check the proof, specification, axioms and production C++ arithmetic
+        run: python3 -B scripts/verify_pixel_index.py
+      - name: Check the CPU asset importer and compare indexing with Lean
+        working-directory: tools/peanut-assets
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
+          cargo +stable run --locked --example verify-indices
