@@ -4,10 +4,10 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import struct
 import sys
 import zlib
+from pathlib import Path
 
 
 def encode_json(value, **kwargs):

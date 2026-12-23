@@ -2,9 +2,9 @@
 
 import argparse
 import hashlib
-from pathlib import Path
 import subprocess
 import tempfile
+from pathlib import Path
 
 # 83bde3f, RTX 5070 Ti Laptop, CUDA 13.5.37, Release. Raw bottom-up RGBA8.
 EXPECTED = {
