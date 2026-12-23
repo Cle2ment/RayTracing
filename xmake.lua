@@ -192,10 +192,9 @@ if cuda then
     target("CUDAReadback")
         set_kind("binary")
         set_default(false)
-        set_languages("c++23")
         add_packages("glm")
         add_includedirs("RayTracing/src")
-        add_files("RayTracing/src/BVH.cpp", "RayTracing/src/Camera.cpp", "RayTracing/tools/CUDAReadback.cpp")
+        add_files("RayTracing/src/BVH.cpp", "RayTracing/src/Camera.cpp", "RayTracing/tools/CUDAReadback.cpp", {languages = "c++23"})
         if is_plat("windows") then
             add_cxflags("/utf-8", "/EHsc", "/W4")
             add_defines("NOMINMAX")
