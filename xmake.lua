@@ -184,6 +184,23 @@ target("RayTracing")
         end
     end
 
+-- Strict CUDA regression: no windowing, OptiX, or CPU fallback.
+if cuda then
+    target("CUDAReadback")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++23")
+        add_packages("glm")
+        add_includedirs("RayTracing/src")
+        add_files("RayTracing/src/BVH.cpp", "RayTracing/src/Camera.cpp", "RayTracing/tools/CUDAReadback.cpp")
+        if is_plat("windows") then
+            add_cxflags("/utf-8", "/EHsc", "/W4")
+            add_defines("NOMINMAX")
+        end
+        add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
+        add_cuda_session()
+end
+
 -- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
     set_kind("binary")
