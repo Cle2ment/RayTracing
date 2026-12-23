@@ -81,14 +81,21 @@ def render_scene(exe_path, scene_name, config, suffix=""):
     return output_path
 
 
+def load_ssim():
+    """Keep reference generation independent of the image comparison packages."""
+    from skimage.metrics import structural_similarity
+
+    return structural_similarity
+
+
 def compute_metrics(img_path, ref_path):
     """Compute SSIM and MSE between two images."""
     from typing import cast
 
     import numpy as np
     from skimage.io import imread
-    from skimage.metrics import structural_similarity as ssim
 
+    ssim = load_ssim()
     img = imread(str(img_path))
     ref = imread(str(ref_path))
 
@@ -222,9 +229,9 @@ def main():
     args = parser.parse_args()
 
     if not args.ci and not args.generate:
-        # Try installing deps early for better error messages
+        # Report missing dependencies before starting the renderer.
         try:
-            from skimage.metrics import structural_similarity  # noqa: F401
+            load_ssim()
         except ImportError:
             print("ERROR: scikit-image or numpy not installed.")
             print("Run: cd scripts/golden && uv sync")
