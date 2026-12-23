@@ -1,0 +1,255 @@
+#include "TraceSession.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <span>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace
+{
+template <typename T>
+T ReadNumber(std::istream& input, const char* field)
+{
+    std::string token;
+    T value{};
+    if (input >> std::setw(64) >> token && token.size() < 64)
+    {
+        const char* end = token.data() + token.size();
+        const auto [ptr, ec] = std::from_chars(token.data(), end, value);
+        if (ec == std::errc{} && ptr == end && std::isfinite(value))
+            return value;
+    }
+    throw std::runtime_error(std::string("invalid or missing ") + field);
+}
+
+unsigned ReadCount(std::istream& input, const char* field, unsigned limit)
+{
+    const auto count = ReadNumber<unsigned>(input, field);
+    if (count == 0 || count > limit)
+        throw std::runtime_error(std::string(field) + " must be in 1.." + std::to_string(limit));
+    return count;
+}
+
+void RequireEnd(std::istream& input, const char* message)
+{
+    input >> std::ws;
+    if (!input.eof() || input.bad())
+        throw std::runtime_error(message);
+}
+
+rt::Vec3 ReadVec3(std::istream& input, const char* field)
+{
+    return {ReadNumber<float>(input, field), ReadNumber<float>(input, field),
+            ReadNumber<float>(input, field)};
+}
+
+double LinearDeterminant(const float (&m)[12])
+{
+    const double a = m[0], b = m[1], c = m[2];
+    const double d = m[4], e = m[5], f = m[6];
+    const double g = m[8], h = m[9], i = m[10];
+    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
+struct ProbeInput
+{
+    rt::Mesh mesh;
+    std::vector<rt::Instance> instances;
+    std::vector<rt::ProbeRay> rays;
+};
+
+ProbeInput ReadProbe(std::istream& input)
+{
+    char header[256];
+    if (!input.getline(header, sizeof(header)) || input.eof())
+        throw std::runtime_error("expected a header with four counts");
+    std::istringstream counts(std::string(header, static_cast<std::size_t>(input.gcount()) - 1));
+    const auto vertices = ReadCount(counts, "vertex count", 1'000'000);
+    const auto triangles = ReadCount(counts, "triangle count", 1'000'000);
+    const auto instances = ReadCount(counts, "instance count", 65'536);
+    const auto rays = ReadCount(counts, "ray count", 65'536);
+    RequireEnd(counts, "expected exactly four counts on the first line");
+
+    ProbeInput probe;
+    probe.mesh.positions.resize(vertices);
+    probe.mesh.triangles.resize(triangles);
+    probe.instances.resize(instances);
+    probe.rays.resize(rays);
+    for (auto& vertex : probe.mesh.positions)
+        vertex = ReadVec3(input, "vertex coordinate");
+    for (auto& triangle : probe.mesh.triangles)
+    {
+        for (auto& index : triangle.indices)
+        {
+            index = ReadNumber<unsigned>(input, "vertex index");
+            if (index >= vertices)
+                throw std::runtime_error("triangle vertex index out of range");
+        }
+        triangle.materialSlot = ReadNumber<unsigned>(input, "material slot");
+    }
+    for (auto& instance : probe.instances)
+    {
+        instance.id = ReadNumber<unsigned>(input, "instance ID");
+        for (auto& entry : instance.transform)
+            entry = ReadNumber<float>(input, "transform entry");
+        if (LinearDeterminant(instance.transform) == 0.0)
+            throw std::runtime_error("singular transform for instance ID " + std::to_string(instance.id));
+    }
+    for (auto& ray : probe.rays)
+    {
+        ray.origin = ReadVec3(input, "ray origin");
+        ray.direction = ReadVec3(input, "ray direction");
+        if (ray.direction.x == 0 && ray.direction.y == 0 && ray.direction.z == 0)
+            throw std::runtime_error("ray direction must be nonzero");
+    }
+    RequireEnd(input, "unexpected trailing input or read error");
+    return probe;
+}
+
+std::filesystem::path ProbePtx()
+{
+    std::wstring path(32'768, L'\0');
+    const auto capacity = static_cast<DWORD>(path.size());
+    const auto length = GetModuleFileNameW(nullptr, path.data(), capacity);
+    if (length == 0)
+        throw std::runtime_error("GetModuleFileNameW failed (Windows error "
+                                 + std::to_string(GetLastError()) + ")");
+    if (length >= capacity)
+        throw std::runtime_error("RenderCLI executable path is too long");
+    path.resize(length);
+    const auto ptx = std::filesystem::path(path).parent_path() / L"Probe.ptx";
+    if (!std::filesystem::is_regular_file(ptx))
+        throw std::runtime_error("Probe.ptx was not found next to RenderCLI.exe");
+    return ptx;
+}
+
+bool Equal(rt::Vec3 a, rt::Vec3 b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+void RequireEquivalent(std::span<const rt::ProbeHit> reference, std::span<const rt::ProbeHit> result)
+{
+    if (result.size() != reference.size())
+        throw std::runtime_error("stress launch returned a different result count");
+    for (std::size_t i = 0; i < reference.size(); ++i)
+    {
+        const auto& a = reference[i];
+        const auto& b = result[i];
+        if (a.hit != b.hit || (a.hit && (a.instanceId != b.instanceId
+            || a.primitiveIndex != b.primitiveIndex || a.t != b.t
+            || !Equal(a.barycentrics, b.barycentrics) || !Equal(a.worldNormal, b.worldNormal))))
+            throw std::runtime_error("stress launch returned a different result for ray " + std::to_string(i));
+    }
+}
+
+std::vector<rt::ProbeHit> TraceProbe(const ProbeInput& probe, const std::filesystem::path& ptx, bool stress)
+{
+    const std::span<const rt::ProbeRay> rays(probe.rays);
+    const auto count = static_cast<unsigned>(rays.size());
+    std::vector<rt::ProbeRay> reversedRays;
+    if (stress)
+        reversedRays.assign(rays.rbegin(), rays.rend());
+    std::vector<rt::ProbeHit> reference, result;
+    for (unsigned run = 0; run < (stress ? 2u : 1u); ++run)
+    {
+        rt::TraceSession session(probe.mesh, probe.instances, ptx);
+        if (stress)
+        {
+            const auto first = session.Trace(rays.first(1), 1, 1);
+            // Change the input between equal-capacity launches to catch stale hits.
+            auto vertical = session.Trace(reversedRays, 1, count);
+            std::reverse(vertical.begin(), vertical.end());
+            if (run == 0)
+            {
+                if (vertical.size() != count)
+                    throw std::runtime_error("probe launch returned the wrong result count");
+                reference = std::move(vertical);
+            }
+            else
+                RequireEquivalent(reference, vertical);
+            RequireEquivalent(std::span(reference).first(1), first);
+        }
+        result = session.Trace(rays, count, 1);
+        if (stress)
+            RequireEquivalent(reference, result);
+        else if (result.size() != count)
+            throw std::runtime_error("probe launch returned the wrong result count");
+    }
+    return result;
+}
+
+bool Finite(rt::Vec3 v)
+{
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+void PrintVec3(rt::Vec3 v)
+{
+    std::cout << '[' << v.x << ',' << v.y << ',' << v.z << ']';
+}
+
+void PrintHits(const std::vector<rt::ProbeHit>& hits)
+{
+    for (const auto& hit : hits)
+        if (hit.hit > 1 || (hit.hit && (!std::isfinite(hit.t) || !Finite(hit.barycentrics) || !Finite(hit.worldNormal))))
+            throw std::runtime_error("probe returned invalid hit data");
+
+    std::cout.imbue(std::locale::classic());
+    std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
+    for (const auto& hit : hits)
+    {
+        std::cout << "{\"hit\":" << (hit.hit ? "true" : "false");
+        if (hit.hit)
+        {
+            std::cout << ",\"instanceId\":" << hit.instanceId
+                      << ",\"primitiveIndex\":" << hit.primitiveIndex
+                      << ",\"t\":" << hit.t << ",\"barycentrics\":";
+            PrintVec3(hit.barycentrics);
+            std::cout << ",\"worldNormal\":";
+            PrintVec3(hit.worldNormal);
+        }
+        std::cout << "}\n";
+    }
+    if (!std::cout.flush())
+        throw std::runtime_error("failed to write probe results");
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if ((argc != 2 && argc != 3) || std::string_view(argv[1]) != "--probe"
+        || (argc == 3 && std::string_view(argv[2]) != "--stress"))
+    {
+        std::cerr << "Usage: RenderCLI.exe --probe [--stress]\n";
+        return 1;
+    }
+    try
+    {
+        const auto probe = ReadProbe(std::cin);
+        PrintHits(TraceProbe(probe, ProbePtx(), argc == 3));
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "RenderCLI: " << error.what() << '\n';
+        return 1;
+    }
+}

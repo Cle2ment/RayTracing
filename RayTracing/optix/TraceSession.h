@@ -1,0 +1,34 @@
+#pragma once
+
+#include "Probe.h"
+
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace rt
+{
+	struct Mesh
+	{
+		std::vector<Vec3> positions;
+		std::vector<Triangle> triangles;
+	};
+
+	// A single mesh with one or more instances. Trace returns pixels in launch order.
+	// Create, trace and destroy on one thread; the session keeps its CUDA context current.
+	class TraceSession
+	{
+	public:
+		TraceSession(const Mesh& mesh, std::span<const Instance> instances,
+			const std::filesystem::path& ptxFile);
+		~TraceSession();
+
+		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,
+			unsigned width, unsigned height);
+
+	private:
+		struct State;
+		std::unique_ptr<State> m_State;
+	};
+}

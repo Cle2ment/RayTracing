@@ -5,7 +5,7 @@ set_xmakever("3.1.3")
 
 set_defaultmode("release")
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
-includes("xmake/ispc.lua", "xmake/clangd.lua")
+includes("xmake/ispc.lua", "xmake/clangd.lua", "xmake/optix.lua")
 add_rules("rt.clangd")
 
 option("rt_cuda")
@@ -202,6 +202,30 @@ if cuda then
         add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
         add_cuda_session()
 end
+
+-- No GUI packages, Vulkan device, CPU renderer or denoiser in this target.
+target("RenderCLI")
+    set_default(false)
+    if cuda and optix then
+        set_kind("binary")
+        set_languages("c++23")
+        add_rules("rt.optix_ptx")
+        set_values("rt.ptx_source", "RayTracing/optix/Probe.cu")
+        set_values("rt.cuda", cuda)
+        set_values("rt.optix", optix)
+        add_files("RayTracing/optix/TraceSession.cpp", "RayTracing/tools/RenderCLI.cpp")
+        add_includedirs("RayTracing/optix", optix, path.join(cuda, "include"))
+        add_linkdirs(path.join(cuda, "lib", "x64"))
+        add_links("cuda", "Advapi32")
+        add_cxflags("/utf-8", "/EHsc", "/W4")
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    else
+        set_kind("phony")
+        on_build(function ()
+            raise("RenderCLI requires CUDA and OptiX SDK 9.1: enable --rt_cuda=on and set OptiX_ROOT")
+        end)
+    end
+target_end()
 
 -- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
