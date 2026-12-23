@@ -1,5 +1,4 @@
 #include "Peanut/Application.h"
-#include "Peanut/EntryPoint.h"
 
 #include "Peanut/Image.h"
 #include "Peanut/Timer.h"
@@ -9,6 +8,7 @@
 #include "CameraController.h"
 #include "DefaultScene.h"
 
+#include "imgui.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <limits>
 

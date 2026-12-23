@@ -146,6 +146,9 @@ target("RayTracing")
     -- Source files
     add_files("RayTracing/src/**.cpp|CUDABackend.cpp|CUDASession.cpp|VkCUDAInterop.cpp|OptiXDenoiser.cpp",
               {languages = "c++23"})
+    if peanut_ready then
+        add_files("Peanut/Peanut/EntryPoint.cpp", {languages = "c++23"})
+    end
 
     -- Depend on Peanut
     add_deps("Peanut")
