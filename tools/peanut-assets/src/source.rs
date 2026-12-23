@@ -1,0 +1,228 @@
+use std::fs;
+use std::path::{Component, Path};
+
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use gltf::{Document, binary::Glb, json};
+use serde_json::Value;
+
+const MAX_BYTES: usize = 256 * 1024 * 1024;
+const MAX_JSON: usize = 32 * 1024 * 1024;
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let meta = path
+        .metadata()
+        .with_context(|| format!("open {}", path.display()))?;
+    ensure!(
+        meta.is_file() && meta.len() <= MAX_BYTES as u64,
+        "expected a regular file up to 256 MiB: {}",
+        path.display()
+    );
+    fs::read(path).with_context(|| format!("read {}", path.display()))
+}
+
+fn decode_path(uri: &str) -> Result<String> {
+    let mut bytes = uri.bytes();
+    let mut out = Vec::new();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let mut digit = || {
+                bytes
+                    .next()
+                    .and_then(|b| (b as char).to_digit(16))
+                    .context("invalid percent escape in resource path")
+            };
+            out.push((digit()? * 16 + digit()?) as u8);
+        } else {
+            out.push(b);
+        }
+    }
+    Ok(String::from_utf8(out)?)
+}
+
+pub(crate) fn read_uri(root: &Path, uri: &str) -> Result<Vec<u8>> {
+    if let Some(data) = uri.strip_prefix("data:") {
+        let (header, payload) = data.split_once(',').context("missing data URI payload")?;
+        ensure!(
+            header.ends_with(";base64"),
+            "only base64 data URIs are supported"
+        );
+        return STANDARD.decode(payload).context("invalid base64 data");
+    }
+    ensure!(
+        !uri.contains(['?', '#']),
+        "resource URI must not contain a query or fragment"
+    );
+    let resource = decode_path(uri)?;
+    ensure!(
+        !resource.is_empty()
+            && !resource.contains([':', '\\', '\0'])
+            && Path::new(&resource)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir)),
+        "expected a relative local URI: {resource}"
+    );
+    let path = root
+        .join(&resource)
+        .canonicalize()
+        .with_context(|| format!("resolve {resource}"))?;
+    ensure!(
+        path.starts_with(root),
+        "resource outside asset directory: {resource}"
+    );
+    read_file(&path)
+}
+
+// gltf-json 1.4 narrows unsigned index tokens with `as u32`. Reject them
+// before deserialization, excluding arbitrary application metadata.
+fn check_numbers(value: &Value) -> Result<()> {
+    match value {
+        Value::Object(fields) => {
+            for (key, item) in fields {
+                if key != "extras" {
+                    check_numbers(item).with_context(|| key.clone())?;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                check_numbers(item)?;
+            }
+        }
+        Value::Number(n) => ensure!(
+            n.as_u64().is_none_or(|x| u32::try_from(x).is_ok()),
+            "unsigned integer outside the 32-bit asset format: {n}"
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
+    let (text, bin) = if bytes.starts_with(b"glTF") {
+        ensure!(
+            bytes.len() >= 12 && bytes[8..12] == (bytes.len() as u32).to_le_bytes(),
+            "incorrect GLB length"
+        );
+        let glb = Glb::from_slice(bytes)?;
+        // Glb::from_slice validates the recognized chunks but ignores trailing
+        // data after BIN. Only complete, aligned extension chunks may follow.
+        let json_len = glb.json.len();
+        let bin_len = glb.bin.as_ref().map_or(0, |data| 8 + data.len());
+        ensure!(
+            json_len.is_multiple_of(4) && bin_len.is_multiple_of(4),
+            "unaligned GLB chunk"
+        );
+        let mut tail = &bytes[20 + json_len + bin_len..];
+        while !tail.is_empty() {
+            let header = tail.get(..8).context("truncated GLB chunk header")?;
+            let size = u32::from_le_bytes(header[..4].try_into()?) as usize;
+            ensure!(
+                &header[4..] != b"JSON" && &header[4..] != b"BIN\0",
+                "duplicate GLB chunk"
+            );
+            ensure!(size.is_multiple_of(4), "unaligned GLB extension chunk");
+            tail = tail[8..]
+                .get(size..)
+                .context("truncated GLB extension chunk")?;
+        }
+        (glb.json, glb.bin.map(|b| b.into_owned()))
+    } else {
+        (bytes.into(), None)
+    };
+    ensure!(text.len() <= MAX_JSON, "glTF JSON exceeds 32 MiB");
+    check_numbers(&serde_json::from_slice(&text)?)?;
+    let root = json::Root::from_slice(&text)?;
+    ensure!(
+        root.asset.version == "2.0" && root.asset.min_version.as_deref().is_none_or(|v| v == "2.0"),
+        "expected glTF 2.0"
+    );
+    ensure!(
+        root.extensions_required.is_empty(),
+        "unsupported required extensions: {:?}",
+        root.extensions_required
+    );
+    ensure!(
+        root.animations.is_empty() && root.skins.is_empty(),
+        "only static scenes are supported"
+    );
+
+    // gltf-json's POSITION validation hook dereferences the index before
+    // reporting other validation errors. Never invoke it with a dangling index.
+    let mut vertices = 0u64;
+    let mut indices = 0u64;
+    for (m, mesh) in root.meshes.iter().enumerate() {
+        for (p, primitive) in mesh.primitives.iter().enumerate() {
+            let key = json::validation::Checked::Valid(json::mesh::Semantic::Positions);
+            let pos = primitive
+                .attributes
+                .get(&key)
+                .and_then(|id| root.accessors.get(id.value()))
+                .with_context(|| format!("mesh {m} primitive {p}: invalid POSITION accessor"))?;
+            vertices += pos.count.0;
+            indices += primitive
+                .indices
+                .and_then(|id| root.accessors.get(id.value()))
+                .map_or(pos.count.0, |a| a.count.0);
+            ensure!(
+                vertices <= 4_000_000 && indices <= 12_000_000,
+                "mesh {m} primitive {p}: geometry exceeds the import budget"
+            );
+        }
+    }
+    for (i, image) in root.images.iter().enumerate() {
+        ensure!(
+            image.uri.is_some() != image.buffer_view.is_some(),
+            "image {i}: expected exactly one URI or bufferView"
+        );
+    }
+    Ok((Document::from_json(root)?, bin))
+}
+
+pub(crate) fn load(path: &Path, root: &Path) -> Result<(Document, Vec<Vec<u8>>)> {
+    let (doc, mut bin) = parse(&read_file(path)?)?;
+    let mut buffers = Vec::new();
+    let mut remaining = MAX_BYTES;
+    for buffer in doc.buffers() {
+        let id = buffer.index();
+        let len = buffer.length();
+        ensure!(
+            len > 0 && len <= remaining,
+            "buffer {id}: invalid length or total exceeds 256 MiB"
+        );
+        let mut data = match buffer.source() {
+            gltf::buffer::Source::Bin => {
+                ensure!(id == 0, "buffer {id}: BIN must be first");
+                let bytes = bin.take().context("missing GLB BIN chunk")?;
+                ensure!(bytes.len() <= len + 3, "unexpected GLB BIN padding");
+                bytes
+            }
+            gltf::buffer::Source::Uri(uri) => {
+                read_uri(root, uri).with_context(|| format!("buffer {id}"))?
+            }
+        };
+        ensure!(
+            data.len() >= len,
+            "buffer {id}: expected {len} bytes, got {}",
+            data.len()
+        );
+        data.truncate(len);
+        data.shrink_to_fit();
+        buffers.push(data);
+        remaining -= len;
+    }
+    for view in doc.views() {
+        let size = view.buffer().length();
+        ensure!(
+            view.length() != 0
+                && view
+                    .offset()
+                    .checked_add(view.length())
+                    .is_some_and(|end| end <= size),
+            "bufferView {} outside buffer {}",
+            view.index(),
+            view.buffer().index()
+        );
+    }
+    Ok((doc, buffers))
+}
