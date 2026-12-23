@@ -13,7 +13,7 @@
 #include <string>
 
 #if OPTIX_VERSION < 90100
-#error RenderCLI requires the OptiX 9.1 SDK or newer
+#error peanut-cli requires the OptiX 9.1 SDK or newer
 #endif
 
 namespace
@@ -148,7 +148,7 @@ namespace rt
 		{
 			std::ifstream input(file, std::ios::binary);
 			if (!input)
-				throw std::runtime_error("Cannot open Probe.ptx next to RenderCLI");
+				throw std::runtime_error("Cannot open Probe.ptx next to peanut.exe");
 			const std::string ptx(std::istreambuf_iterator<char>{input}, {});
 			if (ptx.empty() || input.bad())
 				throw std::runtime_error("Cannot read Probe.ptx");

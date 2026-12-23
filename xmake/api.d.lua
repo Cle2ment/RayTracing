@@ -25,6 +25,7 @@ function target_end() end
 function rule(name) end
 function rule_end() end
 function set_kind(kind) end
+function set_basename(name) end
 function set_extensions(...) end
 function set_languages(...) end
 function add_requires(...) end

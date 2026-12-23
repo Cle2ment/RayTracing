@@ -1,4 +1,4 @@
-"""Verify the P1A RenderCLI probe against the generated triangle fixture."""
+"""Verify the P1A peanut CLI probe against the generated triangle fixture."""
 
 import argparse
 import json
@@ -185,7 +185,7 @@ def check_failure(result, label, diagnostic):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "exe", type=Path, help="path to RenderCLI.exe (with Probe.ptx beside it)"
+        "exe", type=Path, help="path to peanut.exe (with Probe.ptx beside it)"
     )
     exe = parser.parse_args().exe.resolve()
     if not exe.is_file():
@@ -214,7 +214,7 @@ def main():
             check_failure(
                 run_probe(copied_exe, exe.parent, probe_input(scene)),
                 "missing adjacent PTX",
-                "Probe.ptx was not found next to RenderCLI.exe",
+                "Probe.ptx was not found next to peanut.exe",
             )
             shutil.copyfile(exe.with_name("Probe.ptx"), copied_dir / "Probe.ptx")
             changed, changed_expected = changed_scene(scene, expected)
@@ -251,7 +251,7 @@ def main():
                     env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1"},
                 ),
                 "no CUDA device",
-                "RenderCLI: cu",
+                "peanut: cu",
             )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"OptiX probe test failed: {exc}\n")

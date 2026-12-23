@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+namespace Peanut::CLI
+{
 namespace
 {
 template <typename T>
@@ -133,11 +135,11 @@ std::filesystem::path ProbePtx()
         throw std::runtime_error("GetModuleFileNameW failed (Windows error "
                                  + std::to_string(GetLastError()) + ")");
     if (length >= capacity)
-        throw std::runtime_error("RenderCLI executable path is too long");
+        throw std::runtime_error("peanut executable path is too long");
     path.resize(length);
     const auto ptx = std::filesystem::path(path).parent_path() / L"Probe.ptx";
     if (!std::filesystem::is_regular_file(ptx))
-        throw std::runtime_error("Probe.ptx was not found next to RenderCLI.exe");
+        throw std::runtime_error("Probe.ptx was not found next to peanut.exe");
     return ptx;
 }
 
@@ -234,12 +236,12 @@ void PrintHits(const std::vector<rt::ProbeHit>& hits)
 }
 } // namespace
 
-int main(int argc, char** argv)
+int Run(int argc, char** argv)
 {
     if ((argc != 2 && argc != 3) || std::string_view(argv[1]) != "--probe"
         || (argc == 3 && std::string_view(argv[2]) != "--stress"))
     {
-        std::cerr << "Usage: RenderCLI.exe --probe [--stress]\n";
+        std::cerr << "Usage: peanut --probe [--stress]\n";
         return 1;
     }
     try
@@ -249,7 +251,14 @@ int main(int argc, char** argv)
     }
     catch (const std::exception& error)
     {
-        std::cerr << "RenderCLI: " << error.what() << '\n';
+        std::cerr << "peanut: " << error.what() << '\n';
         return 1;
     }
+    return 0;
+}
+} // namespace Peanut::CLI
+
+int main(int argc, char** argv)
+{
+    return Peanut::CLI::Run(argc, argv);
 }

@@ -204,16 +204,17 @@ if cuda then
 end
 
 -- No GUI packages, Vulkan device, CPU renderer or denoiser in this target.
-target("RenderCLI")
+target("peanut-cli")
     set_default(false)
     if cuda and optix then
         set_kind("binary")
+        set_basename("peanut")
         set_languages("c++23")
         add_rules("rt.optix_ptx")
         set_values("rt.ptx_source", "RayTracing/optix/Probe.cu")
         set_values("rt.cuda", cuda)
         set_values("rt.optix", optix)
-        add_files("RayTracing/optix/TraceSession.cpp", "RayTracing/tools/RenderCLI.cpp")
+        add_files("RayTracing/optix/TraceSession.cpp", "RayTracing/tools/PeanutCLI.cpp")
         add_includedirs("RayTracing/optix", optix, path.join(cuda, "include"))
         add_linkdirs(path.join(cuda, "lib", "x64"))
         add_links("cuda", "Advapi32")
@@ -222,7 +223,7 @@ target("RenderCLI")
     else
         set_kind("phony")
         on_build(function ()
-            raise("RenderCLI requires CUDA and OptiX SDK 9.1: enable --rt_cuda=on and set OptiX_ROOT")
+            raise("peanut-cli requires CUDA and OptiX SDK 9.1: enable --rt_cuda=on and set OptiX_ROOT")
         end)
     end
 target_end()
