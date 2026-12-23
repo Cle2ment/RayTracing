@@ -118,6 +118,21 @@ target("Peanut")
     -- Config defines
     add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
+-- The viewport and the readback regression must use identical device code.
+local function add_cuda_session()
+    add_defines("PN_CUDA")
+    add_files("RayTracing/src/CUDASession.cpp", {languages = "c++23"})
+    add_files("RayTracing/src/CUDARenderer.cu", {languages = "c++20"})
+    add_links("cudart")
+    for _, arch in ipairs({"75", "86", "89", "120"}) do
+        add_cugencodes("compute_" .. arch, "sm_" .. arch)
+    end
+    add_cuflags("--use_fast_math")
+    if is_mode("release") then
+        add_cuflags("-lineinfo")
+    end
+end
+
 -- ── RayTracing (executable) ──
 target("RayTracing")
     set_kind("binary")
@@ -129,7 +144,7 @@ target("RayTracing")
     end
 
     -- Source files
-    add_files("RayTracing/src/**.cpp|CUDABackend.cpp|VkCUDAInterop.cpp|OptiXDenoiser.cpp",
+    add_files("RayTracing/src/**.cpp|CUDABackend.cpp|CUDASession.cpp|VkCUDAInterop.cpp|OptiXDenoiser.cpp",
               {languages = "c++23"})
 
     -- Depend on Peanut
@@ -159,17 +174,8 @@ target("RayTracing")
 
     add_ispc()
     if cuda then
-        add_defines("PN_CUDA")
+        add_cuda_session()
         add_files("RayTracing/src/CUDABackend.cpp", "RayTracing/src/VkCUDAInterop.cpp", {languages = "c++23"})
-        add_files("RayTracing/src/CUDARenderer.cu", {languages = "c++20"})
-        add_links("cudart")
-        for _, arch in ipairs({"75", "86", "89", "120"}) do
-            add_cugencodes("compute_" .. arch, "sm_" .. arch)
-        end
-        add_cuflags("--use_fast_math")
-        if is_mode("release") then
-            add_cuflags("-lineinfo")
-        end
         if optix then
             add_defines("PN_OPTIX")
             add_files("RayTracing/src/OptiXDenoiser.cpp", {languages = "c++23"})
