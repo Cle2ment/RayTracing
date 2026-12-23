@@ -43,6 +43,7 @@ function add_cugencodes(...) end
 function on_config(callback) end
 function on_load(callback) end
 function on_build(callback) end
+function on_run(callback) end
 function before_build(callback) end
 function before_buildcmd_file(callback) end
 function after_build(callback) end
@@ -57,6 +58,8 @@ function os.dirs(pattern) end
 function os.files(pattern, options) end
 ---@param options? table
 function os.vrunv(program, argv, options) end
+---@param options? table
+function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
 function os.mkdir(directory) end
@@ -78,6 +81,9 @@ function table.contains(values, value, ...) end
 path = {}
 
 -- Modules bound by import() in the project rule.
+---@overload fun(name: "core.base.option"): { get: fun(key: string): string[]|nil }
+---@param name string
+---@return table
 function import(name) end
 ---@class XmakeConfig
 ---@field builddir fun(): string

@@ -228,6 +228,23 @@ target("peanut-cli")
     end
 target_end()
 
+-- Optional CPU-only asset inspector. No Cargo probe for renderer builds.
+target("peanut-assets")
+    set_kind("phony")
+    set_default(false)
+    on_build(function ()
+        os.vrunv("cargo", {"+stable", "build", "--locked", "--release",
+            "--manifest-path", path.join(os.projectdir(), "tools/peanut-assets/Cargo.toml")})
+    end)
+    on_run(function ()
+        local options = import("core.base.option")
+        local args = {"+stable", "run", "--locked", "--release", "--quiet",
+            "--manifest-path", path.join(os.projectdir(), "tools/peanut-assets/Cargo.toml"), "--"}
+        table.join2(args, options.get("arguments") or {})
+        os.execv("cargo", args)
+    end)
+target_end()
+
 -- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
     set_kind("binary")
