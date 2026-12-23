@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "files": {
+    "triangle.json": {
+      "bytes": 1261,
+      "sha256": "1e0378c1a02edb63be495957524686822aa53ffb6cecf85e2e0f81d886911a3d"
+    },
+    "double_instance.glb": {
+      "bytes": 2384,
+      "sha256": "c139ea6cf331d3455db2a43a3008fdb811a77fc8a490f95df0c92d337717752f"
+    },
+    "environment.hdr": {
+      "bytes": 205,
+      "sha256": "0211e00d96296936772d0178261c2ac419d27699721be0872860b1761e267f03"
+    }
+  },
+  "triangle": {
+    "absoluteTolerance": 0.00001,
+    "rays": {
+      "identity": {
+        "hit": true,
+        "instanceId": 7,
+        "primitiveIndex": 0,
+        "t": 2,
+        "barycentrics": [0.25, 0.25, 0.5],
+        "worldPosition": [0.25, 0.5, 0],
+        "worldNormal": [0, 0, 1]
+      },
+      "transformed": {
+        "hit": true,
+        "instanceId": 21,
+        "primitiveIndex": 0,
+        "t": 4,
+        "barycentrics": [0.5, 0.25, 0.25],
+        "worldPosition": [3.5, 1.25, -2],
+        "worldNormal": [0, 0, 1]
+      },
+      "miss": {
+        "hit": false
+      }
+    }
+  },
+  "glb": {
+    "sceneIndex": 0,
+    "rootNodes": [0, 1],
+    "meshCount": 1,
+    "materialCount": 2,
+    "instanceCount": 2,
+    "primitives": [
+      {"meshIndex": 0, "primitiveIndex": 0, "materialIndex": 0, "indexed": true, "triangleCount": 1},
+      {"meshIndex": 0, "primitiveIndex": 1, "materialIndex": 1, "indexed": false, "triangleCount": 1}
+    ],
+    "instances": [
+      {
+        "nodeIndex": 0,
+        "meshIndex": 0,
+        "parentNode": null,
+        "worldDeterminant": 1,
+        "worldVerticesByPrimitive": [
+          [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+          [[2, 0, 0], [3, 0, 0], [2, 1, 0]]
+        ]
+      },
+      {
+        "nodeIndex": 2,
+        "meshIndex": 0,
+        "parentNode": 1,
+        "worldDeterminant": -6,
+        "worldVerticesByPrimitive": [
+          [[5, 2, -2], [3, 2, -2], [5, 5, -2]],
+          [[1, 2, -2], [-1, 2, -2], [1, 5, -2]]
+        ]
+      }
+    ],
+    "solidBaseColorFactorLinearRGBA": [0.25, 0.5, 0.75, 1],
+    "texturedMaterialVertexTangent": [1, 0, 0, 1],
+    "textures": [
+      {
+        "materialIndex": 0,
+        "slot": "baseColorTexture",
+        "imageIndex": 0,
+        "transfer": "sRGB",
+        "rgb8Rows": [[[128, 128, 128], [255, 0, 0]], [[0, 255, 0], [0, 0, 255]]],
+        "probe": {"xy": [0, 0], "uv": [0.25, 0.25], "linearRGB": [0.21586050011389926, 0.21586050011389926, 0.21586050011389926]}
+      },
+      {
+        "materialIndex": 0,
+        "slot": "normalTexture",
+        "imageIndex": 1,
+        "transfer": "linear",
+        "rgb8Rows": [[[128, 128, 255], [204, 128, 230]], [[128, 204, 230], [51, 128, 230]]],
+        "probe": {"xy": [1, 0], "uv": [0.75, 0.25], "tangentXYZBeforeNormalization": [0.6, 0.00392156862745098, 0.803921568627451]}
+      }
+    ]
+  },
+  "hdri": {
+    "width": 8,
+    "height": 4,
+    "resolutionLine": "-Y 4 +X 8",
+    "backgroundLinearRGB": [0.25, 0.25, 0.25],
+    "brightTexel": {"xy": [2, 1], "linearRGB": [8, 4, 2]}
+  }
+}
