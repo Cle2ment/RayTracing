@@ -1,5 +1,6 @@
 #include "TraceSession.h"
 #include "LaunchParams.h"
+#include "PixelIndex.h"
 
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
@@ -284,21 +285,32 @@ namespace rt
 
 	TraceSession::~TraceSession() = default;
 
-	std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays, unsigned width, unsigned height)
+	std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays,
+		unsigned width, unsigned height, bool indicesOnly)
 	{
-		if (!width || !height || rays.size() > UINT32_MAX || rays.size() != size_t(width) * height)
+		if (!ValidLaunch(width, height, rays.size()))
 			throw std::invalid_argument("Launch dimensions must match the ray count");
 
 		auto& state = *m_State;
-		state.rays.Upload(rays.data(), rays.size_bytes());
-		state.hits.Reserve(rays.size() * sizeof(ProbeHit));
+		std::vector<ProbeHit> result(rays.size());
+		if (indicesOnly)
+		{
+			for (auto& hit : result)
+				hit.primitiveIndex = 0xffffffffu; // Not a valid index for any valid launch.
+			state.hits.Upload(result.data(), result.size() * sizeof(ProbeHit));
+		}
+		else
+		{
+			state.rays.Upload(rays.data(), rays.size_bytes());
+			state.hits.Reserve(result.size() * sizeof(ProbeHit));
+		}
 		const LaunchParams launch{
 			state.scene, reinterpret_cast<const Vec3*>(state.positions.data),
 			reinterpret_cast<const Triangle*>(state.triangles.data),
-			reinterpret_cast<const ProbeRay*>(state.rays.data), reinterpret_cast<ProbeHit*>(state.hits.data)
+			reinterpret_cast<const ProbeRay*>(state.rays.data), reinterpret_cast<ProbeHit*>(state.hits.data),
+			indicesOnly
 		};
 		state.params.Upload(&launch, sizeof(launch));
-		std::vector<ProbeHit> result(rays.size());
 		OPTIX(optixLaunch(state.pipeline, nullptr, state.params.data, sizeof(launch), &state.sbt, width, height, 1));
 		CUDA(cuStreamSynchronize(nullptr));
 		CUDA(cuMemcpyDtoH(result.data(), state.hits.data, result.size() * sizeof(ProbeHit)));

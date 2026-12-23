@@ -1,4 +1,5 @@
 #include "LaunchParams.h"
+#include "PixelIndex.h"
 
 extern "C" {
 __constant__ rt::LaunchParams params;
@@ -7,7 +8,15 @@ __constant__ rt::LaunchParams params;
 extern "C" __global__ void __raygen__probe()
 {
 	const uint3 pixel = optixGetLaunchIndex();
-	unsigned index = pixel.y * optixGetLaunchDimensions().x + pixel.x;
+	const uint3 dimensions = optixGetLaunchDimensions();
+	unsigned index = rt::PixelIndex(pixel.x, pixel.y, dimensions.x);
+	if (params.indicesOnly)
+	{
+		// Use a separate slot mapping so a bad production index is observable safely.
+		const unsigned slot = pixel.x * dimensions.y + pixel.y;
+		params.hits[slot].primitiveIndex = index;
+		return;
+	}
 	const rt::ProbeRay ray = params.rays[index];
 	optixTrace(params.scene,
 		make_float3(ray.origin.x, ray.origin.y, ray.origin.z),

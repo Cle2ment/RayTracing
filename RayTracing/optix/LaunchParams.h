@@ -2,6 +2,7 @@
 
 #include "Probe.h"
 #include <optix.h>
+#include <cstddef>
 
 namespace rt
 {
@@ -12,6 +13,8 @@ namespace rt
 		const Triangle* triangles;
 		const ProbeRay* rays;
 		ProbeHit* hits;
+		bool indicesOnly;
 	};
-	static_assert(sizeof(LaunchParams) == 40);
+	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, indicesOnly) == 40
+		&& sizeof(LaunchParams) == 48);
 }

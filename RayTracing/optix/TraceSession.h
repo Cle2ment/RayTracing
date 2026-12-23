@@ -24,8 +24,9 @@ namespace rt
 			const std::filesystem::path& ptxFile);
 		~TraceSession();
 
+		// indicesOnly returns raygen indices in primitiveIndex, in column-major slot order.
 		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,
-			unsigned width, unsigned height);
+			unsigned width, unsigned height, bool indicesOnly = false);
 
 	private:
 		struct State;

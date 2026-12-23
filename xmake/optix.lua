@@ -10,7 +10,7 @@ rule("rt.optix_ptx")
         local args = {"--ptx", "--std=c++17", "--gpu-architecture=compute_75",
                       "-I" .. include, source, "-o", output}
         local files = {source, "RayTracing/optix/Probe.h", "RayTracing/optix/LaunchParams.h",
-                       "xmake/optix.lua", nvcc}
+                       "RayTracing/optix/PixelIndex.h", "xmake/optix.lua", nvcc}
         table.join2(files, os.files(path.join(include, "**.h")))
         table.sort(files)
         depend.on_changed(function ()

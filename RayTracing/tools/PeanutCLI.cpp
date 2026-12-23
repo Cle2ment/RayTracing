@@ -1,3 +1,4 @@
+#include "PixelIndex.h"
 #include "TraceSession.h"
 
 #ifndef NOMINMAX
@@ -48,6 +49,16 @@ unsigned ReadCount(std::istream& input, const char* field, unsigned limit)
     if (count == 0 || count > limit)
         throw std::runtime_error(std::string(field) + " must be in 1.." + std::to_string(limit));
     return count;
+}
+
+unsigned ReadDimension(std::string_view text, const char* field)
+{
+    unsigned value{};
+    const auto end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || ptr != end || value == 0)
+        throw std::invalid_argument(std::string("invalid launch ") + field);
+    return value;
 }
 
 void RequireEnd(std::istream& input, const char* message)
@@ -234,20 +245,43 @@ void PrintHits(const std::vector<rt::ProbeHit>& hits)
     if (!std::cout.flush())
         throw std::runtime_error("failed to write probe results");
 }
+
+void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
+{
+    if (!rt::ValidLaunch(width, height, probe.rays.size()))
+        throw std::invalid_argument("Launch dimensions must match the ray count");
+    rt::TraceSession session(probe.mesh, probe.instances, ProbePtx());
+    std::cout.imbue(std::locale::classic());
+    for (const auto& hit : session.Trace(probe.rays, width, height, true))
+        std::cout << hit.primitiveIndex << '\n';
+    if (!std::cout.flush())
+        throw std::runtime_error("failed to write probe indices");
+}
 } // namespace
 
 int Run(int argc, char** argv)
 {
-    if ((argc != 2 && argc != 3) || std::string_view(argv[1]) != "--probe"
-        || (argc == 3 && std::string_view(argv[2]) != "--stress"))
+    const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
+    const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
+    if (argc < 2 || std::string_view(argv[1]) != "--probe" || (argc != 2 && !stress && !indices))
     {
-        std::cerr << "Usage: peanut --probe [--stress]\n";
+        std::cerr << "Usage: peanut --probe [--stress]\n"
+                     "       peanut --probe --indices WIDTH HEIGHT\n";
         return 1;
     }
     try
     {
-        const auto probe = ReadProbe(std::cin);
-        PrintHits(TraceProbe(probe, ProbePtx(), argc == 3));
+        if (indices)
+        {
+            const unsigned width = ReadDimension(argv[3], "width");
+            const unsigned height = ReadDimension(argv[4], "height");
+            PrintIndices(ReadProbe(std::cin), width, height);
+        }
+        else
+        {
+            const auto probe = ReadProbe(std::cin);
+            PrintHits(TraceProbe(probe, ProbePtx(), stress));
+        }
     }
     catch (const std::exception& error)
     {
