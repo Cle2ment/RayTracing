@@ -30,7 +30,8 @@ def prose_lines(lines: list[str]) -> dict[str, str]:
 
 def markdown_signature(line: str):
     """A translation may reorder inline code, but must preserve it and link targets."""
-    prefix = re.match(r"^\s*(?:#{1,6} |[-*+] |\||`{3,}|~{3,})?", line)[0]
+    match = re.match(r"^\s*(?:#{1,6} |[-*+] |\||`{3,}|~{3,})?", line)
+    prefix = match.group(0) if match else ""
     code = sorted(re.findall(r"`[^`]+`", line))
     links = sorted(re.findall(r"\]\(([^)]+)\)", line))
     return prefix, line.count("|"), line.endswith("|"), code, links
