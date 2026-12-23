@@ -27,10 +27,11 @@ rule("rt.clangd")
                     local sdk = path.directory(path.directory(args[1]))
                     table.insert(args, "--cuda-path=" .. sdk)
                 end
-                if table.contains(args, "/DGOLDEN_RENDERER") then
-                    table.insert(headless, entry)
-                else
+                -- MSVC and nvcc spell the windowed target's define differently.
+                if table.contains(args, "/DPN_PLATFORM_WINDOWS") or table.contains(args, "-DPN_PLATFORM_WINDOWS") then
                     table.insert(primary, entry)
+                else
+                    table.insert(headless, entry)
                 end
             end
             assert(json.savefile(output, table.join(primary, headless)))
