@@ -1,6 +1,6 @@
 # peanut-assets：静态 glTF 资产检查
 
-这是独立的 Rust Stable 命令行工具。它只在 CPU 上导入资产、建立场景文档并编译内存快照，不创建窗口、CUDA 或 Vulkan 上下文。渲染器的默认构建不调用 Cargo。
+这是独立的 Rust Stable 命令行工具。它在 CPU 上导入资产、建立场景文档并编译快照，不创建窗口、CUDA 或 Vulkan 上下文。渲染器的默认构建不调用 Cargo。
 
 从仓库根目录运行。需要 Rustup、Stable 工具链和系统链接器；第一次构建需要下载 `Cargo.lock` 中的依赖。生成样本和集成测试另需 Python 3。
 
@@ -8,6 +8,7 @@
 python -B test/fixtures/p0/generate.py build/p1b/p0
 xmake build peanut-assets
 xmake run peanut-assets build/p1b/p0/double_instance.glb
+xmake run peanut-assets compile build/p1b/p0/double_instance.glb build/p1b/double.rayscene
 ```
 
 若只检查资产，无需配置 Xmake、SDK 或子模块。以下命令直接输出 JSON，适合脚本使用：
@@ -18,6 +19,12 @@ cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
 ```
 
 成功时输出网格包围盒、顶点和三角形数、材质槽、实例变换、镜像标志及警告。失败时向标准错误报告原因并返回非零退出码。输出是检查摘要，不是可重载工程或 GPU 数据包。自制样本应有 1 份网格、6 个顶点、2 个三角形、2 份材质和 2 个实例。第二个实例的世界变换行列式为 −6。
+
+## 编译场景包
+
+`compile INPUT OUTPUT.rayscene` 从验证通过的文档写出独立的二进制快照。目标必须是新文件；
+写入期间文件可见，调用者应等进程成功退出后再读取。包不含源路径、可编辑层级、名称或环境文件，
+不能代替工程存档。格式定义见 [RAYSCENE v1](../../docs/scene-packet.md)。
 
 ## 约定与边界
 

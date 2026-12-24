@@ -27,3 +27,5 @@ jobs:
           cargo +stable clippy --locked --all-targets -- -D warnings
           cargo +stable test --locked
           cargo +stable run --locked --example verify-indices
+      - name: Validate the Rust to C++ scene packet on CPU
+        run: python3 -B scripts/test_scene_packet.py tools/peanut-assets/target/debug/peanut-assets
