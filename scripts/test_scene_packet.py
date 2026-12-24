@@ -46,6 +46,11 @@ def verify(compiler, cxx, directory):
     subprocess.run([check, scene], check=True, timeout=30)
     data = scene.read_bytes()
     damaged = directory / "bad.rayscene"
+    # Accepted by Rust with a double-precision norm, outside tolerance after f32 rounding.
+    edge = bytearray(data)
+    struct.pack_into("<3f", edge, 168, 0.00025, 0, 0.9995)
+    damaged.write_bytes(edge)
+    subprocess.run([check, damaged], check=True, timeout=30)
 
     def reject(payload, message):
         damaged.write_bytes(payload)
@@ -57,6 +62,10 @@ def verify(compiler, cxx, directory):
 
     reject(data[:-1], "Truncated")
     reject(data + b"!", "Trailing")
+    # Two equal rows, but expanding the determinant in f32 gives 2**-26.
+    bad = bytearray(data)
+    struct.pack_into("<12f", bad, 400, 1, 1, 1, 0, 1, 1, 1, 0, 0, 2**-26, 1, 0)
+    reject(bad, "Singular")
     # V1 header, mesh counts, 6 positions, 2 triangles, then 2 attribute blocks.
     for offset, value, message in [
         (0, 0, "Unsupported"),
@@ -74,7 +83,7 @@ def verify(compiler, cxx, directory):
         bad = bytearray(data)
         struct.pack_into("<I", bad, offset, value)
         reject(bad, message)
-    print("Rust/C++ scene packet: P0 attributes and 13 corruption checks passed")
+    print("Rust/C++ scene packet: P0 attributes and 14 corruption checks passed")
 
 
 if __name__ == "__main__":

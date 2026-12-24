@@ -78,16 +78,22 @@ namespace
 		Transform Matrix()
 		{
 			const auto m = Floats<12>();
-			const float det = m[0] * (m[5]*m[10] - m[6]*m[9]) - m[1] * (m[4]*m[10] - m[6]*m[8])
-				+ m[2] * (m[4]*m[9] - m[5]*m[8]);
-			Require(std::isfinite(det) && det != 0, "Singular transform");
+			// A float determinant can be nonzero even with two identical rows.
+			const double a = m[0], b = m[1], c = m[2];
+			const double d = m[4], e = m[5], f = m[6];
+			const double g = m[8], h = m[9], i = m[10];
+			const double det = a * (e*i - f*h) - b * (d*i - f*g) + c * (d*h - e*g);
+			const double scale = std::sqrt(a*a + b*b + c*c) * std::sqrt(d*d + e*e + f*f)
+				* std::sqrt(g*g + h*h + i*i);
+			Require(std::abs(det) > 1e-12 * scale && std::abs(det) <= std::numeric_limits<float>::max()
+				&& static_cast<float>(det) != 0, "Singular transform");
 			return m;
 		}
 	};
 
-	void Unit(float x, float y, float z)
+	void Unit(double x, double y, double z)
 	{
-		Require(std::abs(std::sqrt(x*x + y*y + z*z) - 1) <= 5e-4f, "Invalid direction");
+		Require(std::abs(std::sqrt(x*x + y*y + z*z) - 1) <= 5e-4, "Invalid direction");
 	}
 
 	void ReadMesh(Reader& in, ScenePacket& scene, unsigned& verticesLeft, unsigned& trianglesLeft)

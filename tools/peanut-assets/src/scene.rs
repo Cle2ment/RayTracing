@@ -54,45 +54,59 @@ pub enum Camera {
     },
 }
 
-fn camera(c: &gltf::json::Camera) -> Result<Camera> {
-    match (&c.type_, &c.perspective, &c.orthographic) {
-        (Valid(Type::Perspective), Some(p), None) => {
-            ensure!(
-                p.znear > 0.0
-                    && p.znear.is_finite()
-                    && p.zfar.is_none_or(|z| z.is_finite() && z > p.znear)
-                    && p.aspect_ratio.is_none_or(|a| a.is_finite() && a > 0.0)
-                    && p.yfov > 0.0
-                    && p.yfov < std::f32::consts::PI,
+impl Camera {
+    fn validate(&self) -> Result<()> {
+        match *self {
+            Self::Perspective {
+                yfov,
+                aspect,
+                near,
+                far,
+            } => ensure!(
+                near.is_finite()
+                    && near > 0.0
+                    && far.is_none_or(|z| z.is_finite() && z > near)
+                    && aspect.is_none_or(|a| a.is_finite() && a > 0.0)
+                    && yfov > 0.0
+                    && yfov < std::f32::consts::PI,
                 "invalid perspective"
-            );
-            Ok(Camera::Perspective {
-                yfov: p.yfov,
-                aspect: p.aspect_ratio,
-                near: p.znear,
-                far: p.zfar,
-            })
-        }
-        (Valid(Type::Orthographic), None, Some(o)) => {
-            ensure!(
-                [o.xmag, o.ymag, o.znear, o.zfar]
-                    .into_iter()
-                    .all(f32::is_finite)
-                    && o.xmag > 0.0
-                    && o.ymag > 0.0
-                    && o.znear >= 0.0
-                    && o.zfar > o.znear,
+            ),
+            Self::Orthographic {
+                xmag,
+                ymag,
+                near,
+                far,
+            } => ensure!(
+                [xmag, ymag, near, far].into_iter().all(f32::is_finite)
+                    && xmag > 0.0
+                    && ymag > 0.0
+                    && near >= 0.0
+                    && far > near,
                 "invalid orthographic projection"
-            );
-            Ok(Camera::Orthographic {
-                xmag: o.xmag,
-                ymag: o.ymag,
-                near: o.znear,
-                far: o.zfar,
-            })
+            ),
         }
-        _ => bail!("projection does not match camera type"),
+        Ok(())
     }
+}
+
+fn camera(c: &gltf::json::Camera) -> Result<Camera> {
+    let camera = match (&c.type_, &c.perspective, &c.orthographic) {
+        (Valid(Type::Perspective), Some(p), None) => Camera::Perspective {
+            yfov: p.yfov,
+            aspect: p.aspect_ratio,
+            near: p.znear,
+            far: p.zfar,
+        },
+        (Valid(Type::Orthographic), None, Some(o)) => Camera::Orthographic {
+            xmag: o.xmag,
+            ymag: o.ymag,
+            near: o.znear,
+            far: o.zfar,
+        },
+        _ => bail!("projection does not match camera type"),
+    };
+    camera.validate()?;
+    Ok(camera)
 }
 
 #[derive(Clone, Debug)]
@@ -135,13 +149,25 @@ pub struct Scene {
     snapshot: Snapshot,
 }
 
-fn validate_transform(world: Mat4, id: ObjectId) -> Result<()> {
-    let det = world.determinant();
+fn validate_transform(world: Mat4, id: ObjectId) -> Result<f64> {
+    let message = || format!("node {id}: non-finite, singular or non-affine transform");
     ensure!(
-        world.is_finite() && det.is_finite() && det != 0.0 && world.row(3) == glam::Vec4::W,
-        "node {id}: non-finite, singular or non-affine transform"
+        world.is_finite() && world.row(3) == glam::Vec4::W,
+        message()
     );
-    Ok(())
+    // Match the packet reader's row expansion and relative singularity check.
+    let [a, b, c, _] = world.row(0).to_array().map(f64::from);
+    let [d, e, f, _] = world.row(1).to_array().map(f64::from);
+    let [g, h, i, _] = world.row(2).to_array().map(f64::from);
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    let scale = (a * a + b * b + c * c).sqrt()
+        * (d * d + e * e + f * f).sqrt()
+        * (g * g + h * h + i * i).sqrt();
+    ensure!(
+        det.abs() > 1e-12 * scale && det.abs() <= f64::from(f32::MAX) && det as f32 != 0.0,
+        message()
+    );
+    Ok(det)
 }
 
 impl Document {
@@ -279,6 +305,11 @@ impl Document {
         let mut children: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut pending = Vec::new();
         for (&id, node) in &self.nodes {
+            if let Some(camera) = &node.camera {
+                camera
+                    .validate()
+                    .with_context(|| format!("object {id} camera"))?;
+            }
             match node.parent {
                 Some(parent) => {
                     ensure!(
@@ -295,7 +326,7 @@ impl Document {
         while let Some((id, parent)) = pending.pop() {
             let node = &self.nodes[&id];
             let world = parent * node.local;
-            validate_transform(world, id)?;
+            let det = validate_transform(world, id)?;
             worlds.insert(id, world);
             if let Some(mesh) = node.mesh {
                 ensure!(
@@ -311,7 +342,7 @@ impl Document {
                     object: id,
                     mesh,
                     world,
-                    mirrored: world.determinant() < 0.0,
+                    mirrored: det < 0.0,
                     overrides: node.overrides.clone(),
                 });
             } else {

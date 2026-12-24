@@ -55,13 +55,16 @@ namespace rt
 			// Columns of this matrix are the rows of the object transform.
 			// Preserve authored normals, independent of mirrored triangle winding.
 			const auto& m = obj.world;
-			const glm::mat3 transposed(m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]);
-			const auto n = glm::inverse(transposed) * normal;
-			const float length = glm::length(n);
+			const glm::dmat3 transposed(m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]);
+			const auto n = glm::inverse(transposed) * glm::dvec3(normal);
+			const double length = glm::length(n);
 			if (!std::isfinite(length))
 				throw std::runtime_error("Invalid transformed normal");
 			if (length > 0)
-				result.shadingNormal = {n.x / length, n.y / length, n.z / length};
+			{
+				const glm::vec3 unit(n / length);
+				result.shadingNormal = {unit.x, unit.y, unit.z};
+			}
 		}
 		return result;
 	}

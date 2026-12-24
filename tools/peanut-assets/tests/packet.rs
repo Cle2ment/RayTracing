@@ -9,7 +9,10 @@ use std::{
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
-use peanut_assets::{packet, scene::Scene};
+use peanut_assets::{
+    packet,
+    scene::{Camera, Scene},
+};
 use serde_json::{Value, json};
 
 const POSITIONS: [[f32; 3]; 3] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
@@ -221,6 +224,109 @@ fn exact_layout_is_deterministic_and_preserves_instance_overrides() -> Result<()
     assert_eq!(bytes.words(), [1]);
     assert_eq!(bytes.floats(), [2., 3., 0., 8.]);
     assert!(bytes.0.is_empty());
+    Ok(())
+}
+
+#[test]
+fn invalid_camera_edits_leave_the_scene_packet_unchanged() -> Result<()> {
+    let temp = Temp::new()?;
+    let fixture = temp.input("source.gltf", &document()?)?;
+    let mut scene = Scene::load(&fixture)?;
+    let mut before = Vec::new();
+    packet::write(&scene, &mut before)?;
+
+    for (yfov, aspect, near, far) in [
+        (1.25, Some(0.0), 0.125, None),
+        (1.25, None, 0.0, None),
+        (f32::NAN, None, 0.125, None),
+        (1.25, None, 0.125, Some(0.125)),
+    ] {
+        let error = scene
+            .edit(|doc| {
+                doc.node_mut(2)?.camera = Some(Camera::Perspective {
+                    yfov,
+                    aspect,
+                    near,
+                    far,
+                });
+                Ok(())
+            })
+            .expect_err("invalid perspective camera was published");
+        assert!(format!("{error:#}").contains("invalid perspective"));
+    }
+
+    let error = scene
+        .edit(|doc| {
+            doc.node_mut(3)?.camera = Some(Camera::Orthographic {
+                xmag: -1.0,
+                ymag: 3.0,
+                near: 0.0,
+                far: 8.0,
+            });
+            Ok(())
+        })
+        .expect_err("invalid orthographic camera was published");
+    assert!(format!("{error:#}").contains("invalid orthographic"));
+    let mut after = Vec::new();
+    packet::write(&scene, &mut after)?;
+    assert_eq!(after, before);
+    Ok(())
+}
+
+#[test]
+fn singular_and_unrepresentable_transform_edits_leave_the_scene_packet_unchanged() -> Result<()> {
+    let temp = Temp::new()?;
+    let fixture = temp.input("source.gltf", &document()?)?;
+    let mut scene = Scene::load(&fixture)?;
+    let mut before = Vec::new();
+    packet::write(&scene, &mut before)?;
+
+    for columns in [
+        // Identical first two rows have determinant zero, even when a float
+        // cofactor expansion rounds one intermediate term differently.
+        [
+            [1.0, 1.0, 0.0, 0.0],
+            [1.0, 1.0, 2_f32.powi(-26), 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        // Nonzero determinant, but rows 0 and 1 are too close to parallel.
+        [
+            [1.0, 1.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [0.0, 1e-13, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+    ] {
+        let transform = glam::Mat4::from_cols_array_2d(&columns);
+        let error = scene
+            .edit(|doc| {
+                doc.node_mut(1)?.local = transform;
+                Ok(())
+            })
+            .expect_err("singular transform was published");
+        assert!(format!("{error:#}").contains("singular"));
+    }
+
+    // All rows are independent, but the determinant cannot be stored as f32.
+    for scale in [1e-20, 1e20] {
+        let transform = glam::Mat4::from_cols_array_2d(&[
+            [scale, 0.0, 0.0, 0.0],
+            [0.0, scale, 0.0, 0.0],
+            [0.0, 0.0, scale, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let error = scene
+            .edit(|doc| {
+                doc.node_mut(1)?.local = transform;
+                Ok(())
+            })
+            .expect_err("unrepresentable transform determinant was published");
+        assert!(format!("{error:#}").contains("singular"));
+    }
+    let mut after = Vec::new();
+    packet::write(&scene, &mut after)?;
+    assert_eq!(after, before);
     Ok(())
 }
 
