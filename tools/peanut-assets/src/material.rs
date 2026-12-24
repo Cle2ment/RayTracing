@@ -11,7 +11,7 @@ use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Lim
 const MAX_DIMENSION: u32 = 8192;
 const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_TOTAL_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES: u64 = 768 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Materials {
@@ -335,6 +335,13 @@ fn read_image(
     decode_image(bytes, [mime, data_mime], remaining)
 }
 
+fn budget_after_image(remaining: u64, w: u32, h: u32, sixteen_bit: bool) -> Result<u64> {
+    let size = u64::from(w) * u64::from(h) * if sixteen_bit { 8 } else { 4 };
+    ensure!(size <= MAX_IMAGE_BYTES, "decoded image exceeds byte limit");
+    ensure!(size <= remaining, "decoded images exceed total byte limit");
+    Ok(remaining - size)
+}
+
 fn decode_image(bytes: &[u8], mimes: [Option<&str>; 2], remaining: &mut u64) -> Result<Image> {
     ensure!(
         bytes.len() <= MAX_ENCODED_BYTES,
@@ -371,11 +378,9 @@ fn decode_image(bytes: &[u8], mimes: [Option<&str>; 2], remaining: &mut u64) -> 
         decoder.color_type(),
         ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
     );
-    let size = u64::from(w) * u64::from(h) * if sixteen_bit { 8 } else { 4 };
-    ensure!(size <= MAX_IMAGE_BYTES, "decoded image exceeds byte limit");
-    ensure!(size <= *remaining, "decoded images exceed total byte limit");
+    let next = budget_after_image(*remaining, w, h, sixteen_bit)?;
     let decoded = DynamicImage::from_decoder(decoder).context("decoding image")?;
-    *remaining -= size;
+    *remaining = next;
     Ok(if sixteen_bit {
         Image::Rgba16(decoded.into_rgba16())
     } else {
@@ -645,6 +650,24 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("outside declared buffer"));
+    }
+
+    #[test]
+    fn decoded_budget_handles_many_2k_images() -> Result<()> {
+        // ABeautifulGame has 33 distinct 2K maps. Exercise the actual preflight
+        // without allocating hundreds of MiB of pixels in the test process.
+        let mut remaining = MAX_TOTAL_IMAGE_BYTES;
+        for _ in 0..33 {
+            remaining = budget_after_image(remaining, 2048, 2048, false)?;
+        }
+        assert_eq!(remaining, 240 * 1024 * 1024);
+        for _ in 0..15 {
+            remaining = budget_after_image(remaining, 2048, 2048, false)?;
+        }
+        assert_eq!(remaining, 0);
+        assert!(budget_after_image(remaining, 1, 1, false).is_err());
+        assert!(budget_after_image(MAX_TOTAL_IMAGE_BYTES, 4096, 4096, true).is_err());
+        Ok(())
     }
 
     #[test]

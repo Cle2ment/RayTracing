@@ -261,7 +261,7 @@ ScenePacket LoadScene(const std::filesystem::path& file)
 		for (auto [slot, index] : obj.overrides)
 			ValidateSlot(scene, scene.surfaces[obj.mesh][slot], index);
 
-	size_t budget = 256u << 20;
+	size_t budget = 768u << 20;
 	for (unsigned i = 0; i < images; ++i)
 	{
 		auto& image = scene.images.emplace_back();
