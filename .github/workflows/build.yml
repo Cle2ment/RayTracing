@@ -2,16 +2,18 @@ name: Build (CUDA + Vulkan)
 
 on:
   push:
-    branches: [ master, nv-render ]
+    branches: [ master, dev, nv-render ]
     paths-ignore:
       - '.gitignore'
       - '.clangd'
       - 'README.md'
       - 'AGENTS.md'
       - 'docs/**'
-      - '.github/**'
+      - '.github/scripts/**'
+      - '.github/workflows/translate-readme.yml'
+      - '.github/workflows/opencode*.yml'
   pull_request:
-    branches: [ master ]
+    branches: [ master, dev ]
     paths-ignore:
       - '.gitignore'
       - '.clangd'
@@ -80,6 +82,22 @@ jobs:
             throw "Expected CUDARenderer.cu to use the verified CUDA toolchain"
           }
           "build_dir=$buildDir" >> $env:GITHUB_OUTPUT
+
+      - name: Compile the headless RTX probe when the OptiX SDK is available
+        if: github.ref == 'refs/heads/dev' || github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          if (-not $env:OptiX_ROOT) {
+            Write-Host "::notice::OptiX SDK unavailable; skipping peanut-cli and Probe.ptx"
+            exit 0
+          }
+          xmake build peanut-cli
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($name in 'peanut.exe', 'Probe.ptx') {
+            if (-not (Test-Path "${{ steps.build.outputs.build_dir }}/$name" -PathType Leaf)) {
+              throw "Missing RTX artifact: $name"
+            }
+          }
 
       # ── Bundle runtime DLLs into build output (Release only) ──
       - name: Collect Runtime DLLs (Release)
