@@ -19,6 +19,7 @@ namespace rt
 	{
 		unsigned id;
 		float transform[12]; // Row-major object-to-world 3x4.
+		unsigned mesh = 0; // Index in the session's mesh span.
 	};
 
 	struct ProbeRay

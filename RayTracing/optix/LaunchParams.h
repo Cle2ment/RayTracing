@@ -6,15 +6,24 @@
 
 namespace rt
 {
+	struct ProbeGeometry
+	{
+		const Vec3* positions;
+		const Triangle* triangles;
+		unsigned vertexCount;
+		unsigned triangleCount;
+	};
+	static_assert(sizeof(ProbeGeometry) == 24 && offsetof(ProbeGeometry, vertexCount) == 16);
+
 	struct LaunchParams
 	{
 		OptixTraversableHandle scene;
-		const Vec3* positions;
-		const Triangle* triangles;
+		const ProbeGeometry* geometries; // In IAS input order, not indexed by instance ID.
 		const ProbeRay* rays;
 		ProbeHit* hits;
+		unsigned instanceCount;
 		bool indicesOnly;
 	};
-	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, indicesOnly) == 40
-		&& sizeof(LaunchParams) == 48);
+	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, instanceCount) == 32
+		&& offsetof(LaunchParams, indicesOnly) == 36 && sizeof(LaunchParams) == 40);
 }

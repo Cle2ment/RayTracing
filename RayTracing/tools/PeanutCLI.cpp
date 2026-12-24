@@ -1,4 +1,5 @@
 #include "PixelIndex.h"
+#include "SceneTrace.h"
 #include "TraceSession.h"
 
 #ifndef NOMINMAX
@@ -82,6 +83,18 @@ double LinearDeterminant(const float (&m)[12])
     return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
 }
 
+void ReadRays(std::istream& input, std::span<rt::ProbeRay> rays)
+{
+    for (auto& ray : rays)
+    {
+        ray.origin = ReadVec3(input, "ray origin");
+        ray.direction = ReadVec3(input, "ray direction");
+        if (ray.direction.x == 0 && ray.direction.y == 0 && ray.direction.z == 0)
+            throw std::runtime_error("ray direction must be nonzero");
+    }
+    RequireEnd(input, "unexpected trailing input or read error");
+}
+
 struct ProbeInput
 {
     rt::Mesh mesh;
@@ -126,14 +139,7 @@ ProbeInput ReadProbe(std::istream& input)
         if (LinearDeterminant(instance.transform) == 0.0)
             throw std::runtime_error("singular transform for instance ID " + std::to_string(instance.id));
     }
-    for (auto& ray : probe.rays)
-    {
-        ray.origin = ReadVec3(input, "ray origin");
-        ray.direction = ReadVec3(input, "ray direction");
-        if (ray.direction.x == 0 && ray.direction.y == 0 && ray.direction.z == 0)
-            throw std::runtime_error("ray direction must be nonzero");
-    }
-    RequireEnd(input, "unexpected trailing input or read error");
+    ReadRays(input, probe.rays);
     return probe;
 }
 
@@ -210,22 +216,13 @@ std::vector<rt::ProbeHit> TraceProbe(const ProbeInput& probe, const std::filesys
     return result;
 }
 
-bool Finite(rt::Vec3 v)
-{
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-}
-
 void PrintVec3(rt::Vec3 v)
 {
     std::cout << '[' << v.x << ',' << v.y << ',' << v.z << ']';
 }
 
-void PrintHits(const std::vector<rt::ProbeHit>& hits)
+void PrintHits(const std::vector<rt::ProbeHit>& hits, const rt::ScenePacket* scene = nullptr)
 {
-    for (const auto& hit : hits)
-        if (hit.hit > 1 || (hit.hit && (!std::isfinite(hit.t) || !Finite(hit.barycentrics) || !Finite(hit.worldNormal))))
-            throw std::runtime_error("probe returned invalid hit data");
-
     std::cout.imbue(std::locale::classic());
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
     for (const auto& hit : hits)
@@ -239,6 +236,23 @@ void PrintHits(const std::vector<rt::ProbeHit>& hits)
             PrintVec3(hit.barycentrics);
             std::cout << ",\"worldNormal\":";
             PrintVec3(hit.worldNormal);
+            if (scene)
+            {
+                const auto surface = rt::ResolveHit(*scene, hit);
+                std::cout << ",\"objectId\":" << surface.object << ",\"mesh\":" << surface.mesh
+                          << ",\"slot\":" << surface.slot << ",\"material\":";
+                if (surface.material == rt::kNone)
+                    std::cout << "null";
+                else
+                    std::cout << surface.material;
+                std::cout << ",\"shadingNormal\":";
+                PrintVec3(surface.shadingNormal);
+                std::cout << ",\"uv\":";
+                if (surface.hasUV)
+                    std::cout << '[' << surface.uv[0] << ',' << surface.uv[1] << ']';
+                else
+                    std::cout << "null";
+            }
         }
         std::cout << "}\n";
     }
@@ -261,17 +275,29 @@ void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
 
 int Run(int argc, char** argv)
 {
+    const bool trace = argc == 3 && std::string_view(argv[1]) == "trace";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (argc < 2 || std::string_view(argv[1]) != "--probe" || (argc != 2 && !stress && !indices))
+    if (!trace && (argc < 2 || std::string_view(argv[1]) != "--probe" || (argc != 2 && !stress && !indices)))
     {
         std::cerr << "Usage: peanut --probe [--stress]\n"
-                     "       peanut --probe --indices WIDTH HEIGHT\n";
+                     "       peanut --probe --indices WIDTH HEIGHT\n"
+                     "       peanut trace FILE.rayscene\n";
         return 1;
     }
     try
     {
-        if (indices)
+        if (trace)
+        {
+            const auto scene = rt::LoadScene(argv[2]);
+            const unsigned count = ReadCount(std::cin, "ray count", 65'536);
+            std::vector<rt::ProbeRay> rays(count);
+            ReadRays(std::cin, rays);
+            const auto instances = rt::TraceInstances(scene);
+            rt::TraceSession session(scene.meshes, instances, ProbePtx());
+            PrintHits(session.Trace(rays, count, 1), &scene);
+        }
+        else if (indices)
         {
             const unsigned width = ReadDimension(argv[3], "width");
             const unsigned height = ReadDimension(argv[4], "height");

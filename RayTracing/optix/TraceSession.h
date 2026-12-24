@@ -15,12 +15,14 @@ namespace rt
 		std::vector<Triangle> triangles;
 	};
 
-	// A single mesh with one or more instances. Trace returns pixels in launch order.
+	// One or more instances of the supplied meshes. Trace returns pixels in launch order.
 	// Create, trace and destroy on one thread; the session keeps its CUDA context current.
 	class TraceSession
 	{
 	public:
 		TraceSession(const Mesh& mesh, std::span<const Instance> instances,
+			const std::filesystem::path& ptxFile);
+		TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
 			const std::filesystem::path& ptxFile);
 		~TraceSession();
 

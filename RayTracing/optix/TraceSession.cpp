@@ -6,12 +6,14 @@
 #include <optix_stubs.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #if OPTIX_VERSION < 90100
 #error peanut-cli requires the OptiX 9.1 SDK or newer
@@ -122,13 +124,21 @@ namespace rt
 {
 	struct TraceSession::State
 	{
+		struct MeshGas
+		{
+			Buffer positions, triangles, gas;
+			OptixTraversableHandle handle{};
+			ProbeGeometry geometry{};
+		};
+
 		Device device;
 		OptixDeviceContext context{};
 		OptixModule module{};
 		OptixProgramGroup groups[3]{};
 		OptixPipeline pipeline{};
 		OptixShaderBindingTable sbt{};
-		Buffer records, positions, triangles, gas, ias, rays, hits, params;
+		std::unordered_map<unsigned, MeshGas> meshGas;
+		Buffer records, geometries, ias, rays, hits, params;
 		OptixTraversableHandle scene{};
 		unsigned instanceCount{};
 
@@ -221,50 +231,69 @@ namespace rt
 			return handle;
 		}
 
-		void BuildScene(const Mesh& mesh, std::span<const Instance> instances)
+		void BuildMesh(const Mesh& mesh, MeshGas& storage)
 		{
-			if (mesh.positions.empty() || mesh.triangles.empty() || instances.empty()
-				|| mesh.positions.size() > UINT32_MAX || mesh.triangles.size() > UINT32_MAX
-				|| instances.size() > UINT32_MAX)
+			if (mesh.positions.empty() || mesh.triangles.empty()
+				|| mesh.positions.size() > UINT32_MAX || mesh.triangles.size() > UINT32_MAX)
 				throw std::invalid_argument("Invalid mesh or instance count");
 			for (const auto& triangle : mesh.triangles)
 				for (unsigned index : triangle.indices)
 					if (index >= mesh.positions.size())
 						throw std::invalid_argument("Triangle vertex index out of range");
 
-			positions.Upload(mesh.positions.data(), mesh.positions.size() * sizeof(Vec3));
-			triangles.Upload(mesh.triangles.data(), mesh.triangles.size() * sizeof(Triangle));
+			storage.positions.Upload(mesh.positions.data(), mesh.positions.size() * sizeof(Vec3));
+			storage.triangles.Upload(mesh.triangles.data(), mesh.triangles.size() * sizeof(Triangle));
 			const unsigned flags = OPTIX_GEOMETRY_FLAG_NONE;
 			OptixBuildInput geometry{};
 			geometry.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
 			auto& array = geometry.triangleArray;
-			array.vertexBuffers = &positions.data;
+			array.vertexBuffers = &storage.positions.data;
 			array.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
 			array.vertexStrideInBytes = sizeof(Vec3);
 			array.numVertices = static_cast<unsigned>(mesh.positions.size());
-			array.indexBuffer = triangles.data;
+			array.indexBuffer = storage.triangles.data;
 			array.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
 			array.indexStrideInBytes = sizeof(Triangle);
 			array.numIndexTriplets = static_cast<unsigned>(mesh.triangles.size());
 			array.flags = &flags;
 			array.numSbtRecords = 1;
-			const auto geometryHandle = Build(geometry, gas);
+			storage.handle = Build(geometry, storage.gas);
+			storage.geometry = {
+				reinterpret_cast<const Vec3*>(storage.positions.data),
+				reinterpret_cast<const Triangle*>(storage.triangles.data),
+				array.numVertices, array.numIndexTriplets
+			};
+		}
+
+		void BuildScene(std::span<const Mesh> meshes, std::span<const Instance> instances)
+		{
+			if (meshes.empty() || instances.empty() || instances.size() > UINT32_MAX)
+				throw std::invalid_argument("Invalid mesh or instance count");
 
 			unsigned maxId{};
 			OPTIX(optixDeviceContextGetProperty(context, OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCE_ID,
 				&maxId, sizeof(maxId)));
 			std::vector<OptixInstance> descriptors(instances.size());
+			std::vector<ProbeGeometry> instanceGeometries(instances.size());
 			for (size_t i = 0; i < instances.size(); ++i)
 			{
 				const auto& src = instances[i];
 				if (src.id > maxId)
 					throw std::invalid_argument("Instance ID exceeds OptiX limit");
+				if (src.mesh >= meshes.size())
+					throw std::invalid_argument("Instance mesh index out of range");
+				auto [entry, inserted] = meshGas.try_emplace(src.mesh);
+				auto& storage = entry->second;
+				if (inserted)
+					BuildMesh(meshes[src.mesh], storage);
+				instanceGeometries[i] = storage.geometry;
 				auto& dst = descriptors[i];
 				std::copy_n(src.transform, 12, dst.transform);
 				dst.instanceId = src.id;
 				dst.visibilityMask = 0xff;
-				dst.traversableHandle = geometryHandle;
+				dst.traversableHandle = storage.handle;
 			}
+			geometries.Upload(instanceGeometries.data(), instanceGeometries.size() * sizeof(ProbeGeometry));
 			Buffer uploaded;
 			uploaded.Upload(descriptors.data(), descriptors.size() * sizeof(OptixInstance));
 			OptixBuildInput world{};
@@ -277,10 +306,15 @@ namespace rt
 	};
 
 	TraceSession::TraceSession(const Mesh& mesh, std::span<const Instance> instances,
+		const std::filesystem::path& ptxFile) : TraceSession(std::span{&mesh, 1}, instances, ptxFile)
+	{
+	}
+
+	TraceSession::TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
 		const std::filesystem::path& ptxFile) : m_State(std::make_unique<State>())
 	{
 		m_State->CreatePipeline(ptxFile);
-		m_State->BuildScene(mesh, instances);
+		m_State->BuildScene(meshes, instances);
 	}
 
 	TraceSession::~TraceSession() = default;
@@ -305,16 +339,24 @@ namespace rt
 			state.hits.Reserve(result.size() * sizeof(ProbeHit));
 		}
 		const LaunchParams launch{
-			state.scene, reinterpret_cast<const Vec3*>(state.positions.data),
-			reinterpret_cast<const Triangle*>(state.triangles.data),
+			state.scene, reinterpret_cast<const ProbeGeometry*>(state.geometries.data),
 			reinterpret_cast<const ProbeRay*>(state.rays.data), reinterpret_cast<ProbeHit*>(state.hits.data),
-			indicesOnly
+			state.instanceCount, indicesOnly
 		};
 		state.params.Upload(&launch, sizeof(launch));
 		OPTIX(optixLaunch(state.pipeline, nullptr, state.params.data, sizeof(launch), &state.sbt, width, height, 1));
 		CUDA(cuStreamSynchronize(nullptr));
 		CUDA(cuMemcpyDtoH(result.data(), state.hits.data, result.size() * sizeof(ProbeHit)));
-		std::fprintf(stderr, "[OptiX] launch %ux%u GAS=1 IAS=%u\n", width, height, state.instanceCount);
+		if (!indicesOnly)
+		{
+			const auto finite = [](Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+			for (const auto& hit : result)
+				if (hit.hit > 1 || (hit.hit && (!std::isfinite(hit.t) || !finite(hit.worldNormal)
+					|| !finite(hit.barycentrics))))
+					throw std::runtime_error("OptiX returned invalid hit data");
+		}
+		std::fprintf(stderr, "[OptiX] launch %ux%u GAS=%zu IAS=%u\n",
+			width, height, state.meshGas.size(), state.instanceCount);
 		return result;
 	}
 }
