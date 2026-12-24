@@ -61,14 +61,52 @@ python -B test/fixtures/p0/generate.py $run
 未命中像素为黑色。求交在 RTX 上进行，命中属性插值、诊断采样和 PNG 编码在 CPU 上执行。
 此模式不计算光照、透明遮罩、法线贴图、抗锯齿或降噪，不是最终 PBR 渲染。
 
+## 用 GPU 检查材质和可见性
+
+`trace` 和 `diagnose` 保留原始几何命中，适合检查被遮罩剔除的三角形。要看材质实际保留的表面，
+把 `trace` 换成 `sample`，或把 `diagnose` 换成 `materials`。输入格式、相机和输出目录规则不变。
+
+```powershell
+@'
+2
+0.625 0.125 2  0 0 -1
+3.75  2.375 2  0 0 -1
+'@ | & $peanut sample "$run/double.rayscene"
+& $peanut materials "$run/double.rayscene" "$run/materials" 960 800
+```
+
+两条射线命中同一纹理的红色区域。`normal` 是应用法线贴图后的世界空间法线，
+镜像实例的 X 分量与原实例相反；`shadingNormal` 仍为贴图前的参考值。
+`sample` 还返回线性 RGB 的 `baseColor`、`emissive` 和标量 `alpha`、`metallic`、`roughness`、`occlusion`。
+
+`materials` 按同一可见性规则输出 11 张图。原八张图中的 `normal.png` 包含法线贴图，
+`albedo.png` 来自 GPU 采样。新增三张：
+
+| 输出 | 读图方式 |
+| --- | --- |
+| `orm.png` | 红、绿、蓝分别为遮蔽、粗糙度、金属度，直接映射到 8 位，无 sRGB 转换。 |
+| `emissive.png` | 自发光颜色与纹理相乘后编码到 sRGB，不计算对其他表面的照明。 |
+| `alpha.png` | 可见表面的 alpha，`OPAQUE` 固定为白。遮罩孔洞显示后方表面的值，未命中为黑。 |
+
+GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和放大过滤器读取第 0 级。
+指定最近邻时取单个纹素，其余情况用双线性插值。基色和自发光的 RGB 在插值前解码为线性值，
+其他通道按线性数据读取。缺少切线时从三角形边和 UV 推导切线基。
+缺少顶点法线时使用面法线，忽略模型附带的切线，重新推导切线基。
+
+单面材质拒绝背面；双面材质的背面翻转着色法线。`MASK` 在求交过程中忽略低于阈值的候选点，
+继续查找后方表面，等于阈值的点保留。材质模式遇到 `BLEND` 时明确报错。
+当前只验证材质输入和可见性，不计算光照、玻璃透射、混合透明或多级纹理过滤。
+
 ## 回归
 
 ```powershell
 python -B scripts/test_scene_trace.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_diagnostics.py $assets $peanut
+uv run --frozen --project scripts/golden python -B scripts/test_gpu_materials.py $assets $peanut
 python -B scripts/test_optix.py $peanut
 python -B scripts/verify_pixel_index.py --gpu $peanut
 ```
 
 第一项还构造一份含三份网格的场景，检查三个实例只引用两份 GAS。第二项读取实际 PNG，
-核对双实例、镜像法线、颜色、材质、深度、投影和裁剪。最后两项验证旧探针与像素索引。
+核对双实例、镜像法线、颜色、材质、深度、投影和裁剪。第三项用已知射线检查五个纹理槽、遮罩、双面、镜像和实例覆盖。
+最后两项验证旧探针与像素索引。

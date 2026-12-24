@@ -223,12 +223,14 @@ void PrintVec3(rt::Vec3 v)
     std::cout << '[' << v.x << ',' << v.y << ',' << v.z << ']';
 }
 
-void PrintHits(const std::vector<rt::ProbeHit>& hits, const rt::ScenePacket* scene = nullptr)
+void PrintHits(const std::vector<rt::ProbeHit>& hits, const rt::ScenePacket* scene = nullptr,
+               std::span<const rt::MaterialSample> samples = {})
 {
     std::cout.imbue(std::locale::classic());
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10);
-    for (const auto& hit : hits)
+    for (size_t i = 0; i < hits.size(); ++i)
     {
+        const auto& hit = hits[i];
         std::cout << "{\"hit\":" << (hit.hit ? "true" : "false");
         if (hit.hit)
         {
@@ -241,6 +243,21 @@ void PrintHits(const std::vector<rt::ProbeHit>& hits, const rt::ScenePacket* sce
             if (scene)
             {
                 const auto surface = rt::ResolveHit(*scene, hit);
+                if (!samples.empty())
+                {
+                    const auto& s = samples[i];
+                    const auto expected = surface.material == rt::kNone ? scene->materials.size() : surface.material;
+                    if (s.material != expected)
+                        throw std::runtime_error("GPU and CPU material indices disagree");
+                    std::cout << ",\"baseColor\":";
+                    PrintVec3(s.baseColor);
+                    std::cout << ",\"normal\":";
+                    PrintVec3(s.normal);
+                    std::cout << ",\"emissive\":";
+                    PrintVec3(s.emissive);
+                    std::cout << ",\"alpha\":" << s.alpha << ",\"metallic\":" << s.metallic
+                              << ",\"roughness\":" << s.roughness << ",\"occlusion\":" << s.occlusion;
+                }
                 std::cout << ",\"objectId\":" << surface.object << ",\"mesh\":" << surface.mesh
                           << ",\"slot\":" << surface.slot << ",\"material\":";
                 if (surface.material == rt::kNone)
@@ -277,8 +294,11 @@ void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
 
 int Run(int argc, char** argv)
 {
-    const bool trace = argc == 3 && std::string_view(argv[1]) == "trace";
-    const bool diagnose = (argc == 6 || argc == 7) && std::string_view(argv[1]) == "diagnose";
+    const std::string_view command = argc > 1 ? argv[1] : "";
+    const bool sample = command == "sample";
+    const bool materials = command == "materials";
+    const bool trace = argc == 3 && (command == "trace" || sample);
+    const bool diagnose = (argc == 6 || argc == 7) && (command == "diagnose" || materials);
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
     if (!trace && !diagnose && (argc < 2 || std::string_view(argv[1]) != "--probe"
@@ -286,8 +306,8 @@ int Run(int argc, char** argv)
     {
         std::cerr << "Usage: peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
-                     "       peanut trace FILE.rayscene\n"
-                     "       peanut diagnose FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n";
+                     "       peanut trace|sample FILE.rayscene\n"
+                     "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n";
         return 1;
     }
     try
@@ -296,7 +316,7 @@ int Run(int argc, char** argv)
         {
             const auto camera = argc == 7 ? ReadPositive<uint64_t>(argv[6], "camera ID") : 0;
             Diagnose(argv[2], argv[3], ReadPositive(argv[4], "width"), ReadPositive(argv[5], "height"),
-                camera, ProbePtx());
+                camera, ProbePtx(), materials);
         }
         else if (trace)
         {
@@ -304,9 +324,10 @@ int Run(int argc, char** argv)
             const unsigned count = ReadCount(std::cin, "ray count", 65'536);
             std::vector<rt::ProbeRay> rays(count);
             ReadRays(std::cin, rays);
-            const auto instances = rt::TraceInstances(scene);
-            rt::TraceSession session(scene.meshes, instances, ProbePtx());
-            PrintHits(session.Trace(rays, count, 1), &scene);
+            rt::TraceSession session(scene, ProbePtx(), sample);
+            std::vector<rt::MaterialSample> samples(sample ? count : 0);
+            const auto hits = session.Trace(rays, count, 1, false, samples);
+            PrintHits(hits, &scene, samples);
         }
         else if (indices)
         {

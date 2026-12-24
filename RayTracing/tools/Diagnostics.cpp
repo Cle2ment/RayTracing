@@ -194,9 +194,9 @@ void Save(const std::filesystem::path& file, unsigned width, unsigned height, co
         throw std::runtime_error("Incomplete output: " + file.string());
 }
 
-enum Channel { Geometric, Shading, Coordinates, Depth, Materials, Objects, BaseColor, Barycentric, Count };
+enum Channel { Geometric, Shading, Coordinates, Depth, Materials, Objects, BaseColor, Barycentric, Orm, Emission, Alpha, Count };
 constexpr std::array<const char*, Count> kFiles = {"geometric.png", "normal.png", "uv.png", "depth.png",
-    "material.png", "instance.png", "albedo.png", "barycentric.png"};
+    "material.png", "instance.png", "albedo.png", "barycentric.png", "orm.png", "emissive.png", "alpha.png"};
 
 struct Images
 {
@@ -205,22 +205,35 @@ struct Images
     float nearest = std::numeric_limits<float>::max(), farthest = 0;
     size_t hits = 0;
 
-    explicit Images(size_t count) : depths(count, -1)
+    Images(size_t count, bool materials) : depths(count, -1)
     {
-        for (auto& channel : channels)
-            channel.resize(count);
+        for (size_t i = 0; i < (materials ? Count : Orm); ++i)
+            channels[i].resize(count);
     }
 
-    void Store(size_t i, const rt::ScenePacket& scene, const rt::ProbeHit& hit, float depth)
+    void Store(size_t i, const rt::ScenePacket& scene, const rt::ProbeHit& hit, float depth,
+               const rt::MaterialSample* sample)
     {
         const auto surface = rt::ResolveHit(scene, hit);
         channels[Geometric][i] = Color(0.5f * Vector(hit.worldNormal) + 0.5f);
-        channels[Shading][i] = Color(0.5f * Vector(surface.shadingNormal) + 0.5f);
+        channels[Shading][i] = Color(0.5f * Vector(sample ? sample->normal : surface.shadingNormal) + 0.5f);
         if (surface.hasUV)
             channels[Coordinates][i] = Color({surface.uv[0], surface.uv[1], 0});
         channels[Materials][i] = surface.material == rt::kNone ? RGB{255, 255, 255} : Label(surface.material);
         channels[Objects][i] = Label(hit.instanceId);
-        channels[BaseColor][i] = Color(Albedo(scene, surface));
+        if (sample)
+        {
+            const auto expected = surface.material == rt::kNone ? scene.materials.size() : surface.material;
+            if (sample->material != expected)
+                throw std::runtime_error("GPU and CPU material indices disagree");
+            const auto srgb = [](rt::Vec3 v) { return Color({Encode(v.x), Encode(v.y), Encode(v.z)}); };
+            channels[BaseColor][i] = srgb(sample->baseColor);
+            channels[Orm][i] = Color({sample->occlusion, sample->roughness, sample->metallic});
+            channels[Emission][i] = srgb(sample->emissive);
+            channels[Alpha][i] = Color(vec3(sample->alpha));
+        }
+        else
+            channels[BaseColor][i] = Color(Albedo(scene, surface));
         channels[Barycentric][i] = Color(Vector(hit.barycentrics));
         depths[i] = depth;
         nearest = std::min(nearest, depth);
@@ -240,13 +253,14 @@ struct Images
         if (!std::filesystem::create_directories(output))
             throw std::runtime_error("Expected a new output directory");
         for (size_t i = 0; i < Count; ++i)
-            Save(output / kFiles[i], width, height, channels[i]);
+            if (!channels[i].empty())
+                Save(output / kFiles[i], width, height, channels[i]);
     }
 };
 }
 
 void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::path& output,
-    unsigned width, unsigned height, uint64_t camera, const std::filesystem::path& ptx)
+    unsigned width, unsigned height, uint64_t camera, const std::filesystem::path& ptx, bool materials)
 {
     if (!width || !height || width > 8192 || height > 8192 || size_t(width) * height > 16'777'216)
         throw std::invalid_argument("Invalid diagnostic resolution");
@@ -254,9 +268,9 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
         throw std::invalid_argument("Output directory already exists");
     const auto scene = rt::LoadScene(sceneFile);
     const auto view = SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
-    const auto instances = rt::TraceInstances(scene);
-    rt::TraceSession session(scene.meshes, instances, ptx);
-    Images images(size_t(width) * height);
+    rt::TraceSession session(scene, ptx, materials);
+    Images images(size_t(width) * height, materials);
+    std::vector<rt::MaterialSample> samples;
     // Bound temporary GPU storage independently of full image size.
     const unsigned rows = 262144u / width;
     std::vector<rt::ProbeRay> rays;
@@ -271,7 +285,9 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
                 rays[size_t(j) * width + x] = view.Ray((2 * static_cast<float>(x) + 1)
                     / static_cast<float>(width) - 1, v);
         }
-        const auto hits = session.Trace(rays, width, count);
+        if (materials)
+            samples.resize(rays.size());
+        const auto hits = session.Trace(rays, width, count, false, samples);
         for (size_t i = 0; i < hits.size(); ++i)
         {
             const auto& hit = hits[i];
@@ -281,7 +297,7 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
             if (!std::isfinite(depth))
                 throw std::runtime_error("Invalid depth");
             if (!view.farClip || depth <= view.farClip)
-                images.Store(size_t(y) * width + i, scene, hit, depth);
+                images.Store(size_t(y) * width + i, scene, hit, depth, materials ? &samples[i] : nullptr);
         }
     }
     if (!images.hits)
