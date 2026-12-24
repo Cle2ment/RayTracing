@@ -21,11 +21,14 @@ rule("rt.clangd")
             local source = target:values("rt.ptx_source")
             if source then
                 local cuda, optix = target:values("rt.cuda"), target:values("rt.optix")
-                table.join2(sources, {source, cuda, optix})
-                table.insert(device_entries, {
-                    directory = os.projectdir(), file = source,
-                    arguments = {"clang++", "-std=c++17", "--cuda-path=" .. cuda, "-I" .. optix, "-c", source}
-                })
+                local programs = table.join({source}, os.files(path.join(path.directory(source), "*.cuh")))
+                table.join2(sources, programs, {cuda, optix})
+                for _, file in ipairs(programs) do
+                    table.insert(device_entries, {
+                        directory = os.projectdir(), file = file,
+                        arguments = {"clang++", "-std=c++17", "--cuda-path=" .. cuda, "-I" .. optix, "-xcuda", "-c", file}
+                    })
+                end
             end
         end
         table.sort(sources)

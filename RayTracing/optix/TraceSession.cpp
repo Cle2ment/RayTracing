@@ -1,6 +1,7 @@
 #include "TraceSession.h"
 #include "LaunchParams.h"
 #include "PixelIndex.h"
+#include "SceneTrace.h"
 
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
@@ -114,6 +115,158 @@ namespace
 		}
 	};
 
+	struct CudaImage
+	{
+		CUarray array{};
+		CUtexObject handle{};
+
+		CudaImage() = default;
+		CudaImage(const CudaImage&) = delete;
+		CudaImage& operator=(const CudaImage&) = delete;
+
+		~CudaImage()
+		{
+			if (handle)
+				Release(cuTexObjectDestroy(handle), "cuTexObjectDestroy");
+			if (array)
+				Release(cuArrayDestroy(array), "cuArrayDestroy");
+		}
+
+		void Upload(const rt::Texture& image)
+		{
+			CUDA_ARRAY_DESCRIPTOR desc{};
+			desc.Width = image.width;
+			desc.Height = image.height;
+			desc.Format = image.bits == 8 ? CU_AD_FORMAT_UNSIGNED_INT8 : CU_AD_FORMAT_UNSIGNED_INT16;
+			desc.NumChannels = 4;
+			CUDA(cuArrayCreate(&array, &desc));
+			CUDA_MEMCPY2D copy{};
+			copy.srcMemoryType = CU_MEMORYTYPE_HOST;
+			copy.srcHost = image.pixels.data();
+			copy.srcPitch = image.width * 4 * (image.bits / 8);
+			copy.dstMemoryType = CU_MEMORYTYPE_ARRAY;
+			copy.dstArray = array;
+			copy.WidthInBytes = copy.srcPitch;
+			copy.Height = image.height;
+			CUDA(cuMemcpy2D(&copy));
+
+			// One point-sampled array per image. Wrap and color space belong to the binding.
+			CUDA_RESOURCE_DESC resource{};
+			resource.resType = CU_RESOURCE_TYPE_ARRAY;
+			resource.res.array.hArray = array;
+			CUDA_TEXTURE_DESC sampler{};
+			sampler.addressMode[0] = sampler.addressMode[1] = CU_TR_ADDRESS_MODE_CLAMP;
+			sampler.filterMode = CU_TR_FILTER_MODE_POINT;
+			CUDA(cuTexObjectCreate(&handle, &resource, &sampler, nullptr));
+		}
+	};
+
+	template<typename T>
+	const T* UploadTable(Buffer& buffer, const std::vector<T>& values)
+	{
+		if (values.empty())
+			return nullptr;
+		buffer.Upload(values.data(), values.size() * sizeof(T));
+		return reinterpret_cast<const T*>(buffer.data);
+	}
+
+	float Handedness(const rt::Transform& m)
+	{
+		const double a = m[0], b = m[1], c = m[2];
+		const double d = m[4], e = m[5], f = m[6];
+		const double g = m[8], h = m[9], i = m[10];
+		return a * (e*i - f*h) - b * (d*i - f*g) + c * (d*h - e*g) < 0 ? -1.0f : 1.0f;
+	}
+
+	struct MaterialResources
+	{
+		std::unordered_map<unsigned, CudaImage> images;
+		Buffer instances, vertices, slots, overrides, materials, samples;
+		rt::MaterialTable table{};
+
+		rt::DeviceMaterial Pack(const rt::ScenePacket& scene, const rt::Material& src)
+		{
+			const auto& c = src.baseColor;
+			rt::DeviceMaterial dst{{c[0], c[1], c[2]}, c[3], src.metallic, src.roughness,
+				src.emissive, src.normalScale, src.occlusionStrength, src.alphaCutoff,
+				src.alphaMode, src.doubleSided, {}};
+			for (size_t i = 0; i < src.textures.size(); ++i)
+			{
+				const auto& binding = src.textures[i];
+				if (binding.image == rt::kNone)
+					continue;
+				const auto& image = scene.images.at(binding.image);
+				auto [it, inserted] = images.try_emplace(binding.image);
+				if (inserted)
+					it->second.Upload(image);
+				dst.textures[i] = {it->second.handle, image.width, image.height,
+					binding.wrapS, binding.wrapT, binding.mag};
+			}
+			return dst;
+		}
+
+		void Upload(const rt::ScenePacket& scene)
+		{
+			std::vector<rt::DeviceMaterial> packed;
+			for (const auto& material : scene.materials)
+			{
+				if (material.alphaMode == 2)
+					throw std::invalid_argument("BLEND is not supported by the GPU material pass");
+				packed.push_back(Pack(scene, material));
+			}
+			const unsigned fallback = static_cast<unsigned>(packed.size());
+			rt::Material defaultMaterial;
+			defaultMaterial.metallic = defaultMaterial.roughness = 1;
+			packed.push_back(Pack(scene, defaultMaterial));
+
+			std::vector<rt::VertexAttributes> attributes;
+			std::vector<unsigned> defaults;
+			std::vector<rt::MaterialInstance> objects;
+			std::vector<rt::MaterialOverride> edits;
+			std::unordered_map<unsigned, rt::MaterialInstance> bases;
+			for (const auto& obj : scene.objects)
+			{
+				auto [it, inserted] = bases.try_emplace(obj.mesh);
+				if (inserted)
+				{
+					auto& base = it->second;
+					base.vertices = static_cast<unsigned>(attributes.size());
+					base.slots = static_cast<unsigned>(defaults.size());
+					attributes.resize(attributes.size() + scene.meshes.at(obj.mesh).positions.size());
+					for (const auto& part : scene.surfaces.at(obj.mesh))
+					{
+						defaults.push_back(part.material == rt::kNone ? fallback : part.material);
+						auto* dst = attributes.data() + base.vertices + part.firstVertex;
+						// glTF: a primitive without normals uses flat shading and ignores supplied tangents.
+						for (size_t i = 0; i < part.normals.size(); ++i)
+						{
+							dst[i].normal = part.normals[i];
+							if (part.tangents.empty())
+								continue;
+							const auto& t = part.tangents[i];
+							dst[i].tangent = {t[0], t[1], t[2]};
+							dst[i].sign = t[3];
+						}
+						for (size_t i = 0; i < part.uvs.size(); ++i)
+						{
+							dst[i].u = part.uvs[i][0];
+							dst[i].v = part.uvs[i][1];
+						}
+					}
+				}
+				auto instance = it->second;
+				instance.handedness = Handedness(obj.world);
+				instance.overrides = static_cast<unsigned>(edits.size());
+				instance.overrideCount = static_cast<unsigned>(obj.overrides.size());
+				for (const auto& [slot, material] : obj.overrides)
+					edits.push_back({slot, material});
+				objects.push_back(instance);
+			}
+			table = {UploadTable(instances, objects), UploadTable(vertices, attributes),
+				UploadTable(slots, defaults), UploadTable(overrides, edits), UploadTable(materials, packed)};
+		}
+	};
+
 	struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record
 	{
 		char header[OPTIX_SBT_RECORD_HEADER_SIZE];
@@ -138,6 +291,7 @@ namespace rt
 		OptixPipeline pipeline{};
 		OptixShaderBindingTable sbt{};
 		std::unordered_map<unsigned, MeshGas> meshGas;
+		MaterialResources shading;
 		Buffer records, geometries, ias, rays, hits, params;
 		OptixTraversableHandle scene{};
 		unsigned instanceCount{};
@@ -188,6 +342,8 @@ namespace rt
 			programs[2].kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP;
 			programs[2].hitgroup.moduleCH = module;
 			programs[2].hitgroup.entryFunctionNameCH = "__closesthit__probe";
+			programs[2].hitgroup.moduleAH = module;
+			programs[2].hitgroup.entryFunctionNameAH = "__anyhit__material";
 			OptixProgramGroupOptions groupOptions{};
 			size = sizeof(log) - 1;
 			Check(optixProgramGroupCreate(context, programs, 3, &groupOptions, log, &size, groups),
@@ -317,15 +473,29 @@ namespace rt
 		m_State->BuildScene(meshes, instances);
 	}
 
+	TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
+		bool materials) : TraceSession(scene.meshes, TraceInstances(scene), ptxFile)
+	{
+		if (materials)
+			m_State->shading.Upload(scene);
+	}
+
 	TraceSession::~TraceSession() = default;
 
 	std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays,
-		unsigned width, unsigned height, bool indicesOnly)
+		unsigned width, unsigned height, bool indicesOnly, std::span<MaterialSample> samples)
 	{
 		if (!ValidLaunch(width, height, rays.size()))
 			throw std::invalid_argument("Launch dimensions must match the ray count");
 
 		auto& state = *m_State;
+		auto& shading = state.shading;
+		if (!samples.empty())
+		{
+			if (indicesOnly || samples.size() != rays.size() || !shading.table.instances)
+				throw std::invalid_argument("Expected one material sample per ray and an uploaded scene");
+			shading.samples.Reserve(samples.size_bytes());
+		}
 		std::vector<ProbeHit> result(rays.size());
 		if (indicesOnly)
 		{
@@ -341,7 +511,8 @@ namespace rt
 		const LaunchParams launch{
 			state.scene, reinterpret_cast<const ProbeGeometry*>(state.geometries.data),
 			reinterpret_cast<const ProbeRay*>(state.rays.data), reinterpret_cast<ProbeHit*>(state.hits.data),
-			state.instanceCount, indicesOnly
+			state.instanceCount, indicesOnly, shading.table,
+			samples.empty() ? nullptr : reinterpret_cast<MaterialSample*>(shading.samples.data)
 		};
 		state.params.Upload(&launch, sizeof(launch));
 		OPTIX(optixLaunch(state.pipeline, nullptr, state.params.data, sizeof(launch), &state.sbt, width, height, 1));
@@ -350,10 +521,23 @@ namespace rt
 		if (!indicesOnly)
 		{
 			const auto finite = [](Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
-			for (const auto& hit : result)
+			if (!samples.empty())
+				CUDA(cuMemcpyDtoH(samples.data(), shading.samples.data, samples.size_bytes()));
+			for (size_t i = 0; i < result.size(); ++i)
+			{
+				const auto& hit = result[i];
 				if (hit.hit > 1 || (hit.hit && (!std::isfinite(hit.t) || !finite(hit.worldNormal)
 					|| !finite(hit.barycentrics))))
 					throw std::runtime_error("OptiX returned invalid hit data");
+				if (hit.hit && !samples.empty())
+				{
+					const auto& s = samples[i];
+					if (!finite(s.baseColor) || !finite(s.normal) || !finite(s.emissive)
+						|| !std::isfinite(s.alpha) || !std::isfinite(s.metallic)
+						|| !std::isfinite(s.roughness) || !std::isfinite(s.occlusion))
+						throw std::runtime_error("OptiX returned invalid material data");
+				}
+			}
 		}
 		std::fprintf(stderr, "[OptiX] launch %ux%u GAS=%zu IAS=%u\n",
 			width, height, state.meshGas.size(), state.instanceCount);

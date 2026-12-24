@@ -1,4 +1,5 @@
 #include "LaunchParams.h"
+#include "Materials.cuh"
 #include "PixelIndex.h"
 
 extern "C" {
@@ -21,44 +22,103 @@ extern "C" __global__ void __raygen__probe()
 	optixTrace(params.scene,
 		make_float3(ray.origin.x, ray.origin.y, ray.origin.z),
 		make_float3(ray.direction.x, ray.direction.y, ray.direction.z),
-		0.0f, 1.0e30f, 0.0f, 0xff, OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, index);
+		0.0f, 1.0e30f, 0.0f, 0xff, params.samples ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT,
+		0, 1, 0, index);
 }
 
 extern "C" __global__ void __miss__probe()
 {
-	params.hits[optixGetPayload_0()] = {};
+	const unsigned index = optixGetPayload_0();
+	params.hits[index] = {};
+	if (params.samples)
+		params.samples[index] = {};
 }
 
-static __forceinline__ __device__ float3 WorldEdge(rt::Vec3 a, rt::Vec3 b)
+static __forceinline__ __device__ const rt::Triangle* HitTriangle(unsigned instance, unsigned primitive)
 {
-	return optixTransformVectorFromObjectToWorldSpace(make_float3(b.x - a.x, b.y - a.y, b.z - a.z));
+	if (instance >= params.instanceCount)
+		return nullptr;
+	const auto& geometry = params.geometries[instance];
+	if (primitive >= geometry.triangleCount)
+		return nullptr;
+	const auto& tri = geometry.triangles[primitive];
+	if (tri.indices[0] >= geometry.vertexCount || tri.indices[1] >= geometry.vertexCount
+		|| tri.indices[2] >= geometry.vertexCount)
+		return nullptr;
+	return &tri;
+}
+
+static __forceinline__ __device__ rt::Vec3 HitWeights()
+{
+	const float2 uv = optixGetTriangleBarycentrics();
+	return {1.0f - uv.x - uv.y, uv.x, uv.y};
+}
+
+extern "C" __global__ void __anyhit__material()
+{
+	if (!params.samples)
+		return;
+	const unsigned instance = optixGetInstanceIndex();
+	const auto* tri = HitTriangle(instance, optixGetPrimitiveIndex());
+	if (!tri)
+		return; // Let closest-hit report the invalid-geometry sentinel if this candidate wins.
+	const auto& table = params.table;
+	const auto& entry = table.instances[instance];
+	const auto& material = table.materials[rt::ResolveMaterial(table, entry, tri->materialSlot)];
+	// Use object-space facing, even if the instance transform has negative determinant.
+	if (!material.doubleSided && !optixIsTriangleFrontFaceHit())
+	{
+		optixIgnoreIntersection();
+		return;
+	}
+	if (material.alphaMode == rt::kMask)
+	{
+		const auto* vertices = table.vertices + entry.vertices;
+		const auto uv = rt::InterpolateUV(vertices[tri->indices[0]], vertices[tri->indices[1]],
+			vertices[tri->indices[2]], HitWeights());
+		if (material.alpha * rt::SampleTexture(material.textures[0], uv).w < material.alphaCutoff)
+			optixIgnoreIntersection();
+	}
 }
 
 extern "C" __global__ void __closesthit__probe()
 {
-	auto& hit = params.hits[optixGetPayload_0()];
+	const unsigned index = optixGetPayload_0();
+	auto& hit = params.hits[index];
 	// Invalid geometry is not a miss. The host rejects this sentinel.
 	hit.hit = 2;
 	const unsigned instance = optixGetInstanceIndex();
-	if (instance >= params.instanceCount)
-		return;
-	const auto& geometry = params.geometries[instance];
 	const unsigned primitive = optixGetPrimitiveIndex();
-	if (primitive >= geometry.triangleCount)
+	const auto* tri = HitTriangle(instance, primitive);
+	if (!tri)
+	{
+		if (params.samples)
+			params.samples[index] = {};
 		return;
-	const auto& tri = geometry.triangles[primitive];
-	if (tri.indices[0] >= geometry.vertexCount || tri.indices[1] >= geometry.vertexCount
-		|| tri.indices[2] >= geometry.vertexCount)
-		return;
-	const auto a = geometry.positions[tri.indices[0]];
+	}
+	const auto* positions = params.geometries[instance].positions;
+	const auto a = positions[tri->indices[0]];
+	const auto e1 = rt::Sub(positions[tri->indices[1]], a);
+	const auto e2 = rt::Sub(positions[tri->indices[2]], a);
 	// Cross the transformed edges to preserve winding even for a mirrored instance.
-	const float3 u = WorldEdge(a, geometry.positions[tri.indices[1]]);
-	const float3 v = WorldEdge(a, geometry.positions[tri.indices[2]]);
-	const float3 n = make_float3(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
-	const float scale = rsqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
-	const float2 uv = optixGetTriangleBarycentrics();
-	hit = {
-		1, optixGetInstanceId(), primitive, optixGetRayTmax(),
-		{1.0f - uv.x - uv.y, uv.x, uv.y}, {n.x * scale, n.y * scale, n.z * scale}
-	};
+	const auto u = rt::ToVec3(optixTransformVectorFromObjectToWorldSpace(rt::ToFloat3(e1)));
+	const auto v = rt::ToVec3(optixTransformVectorFromObjectToWorldSpace(rt::ToFloat3(e2)));
+	const auto winding = rt::Unit(rt::Cross(u, v));
+	const auto weights = HitWeights();
+	hit = {1, optixGetInstanceId(), primitive, optixGetRayTmax(), weights, winding};
+
+	if (params.samples)
+	{
+		const auto& table = params.table;
+		const auto& entry = table.instances[instance];
+		const unsigned materialIndex = rt::ResolveMaterial(table, entry, tri->materialSlot);
+		const auto& material = table.materials[materialIndex];
+		const auto* vertices = table.vertices + entry.vertices;
+		const auto& va = vertices[tri->indices[0]];
+		const auto& vb = vertices[tri->indices[1]];
+		const auto& vc = vertices[tri->indices[2]];
+		const auto uv = rt::InterpolateUV(va, vb, vc, weights);
+		const auto normal = rt::SampleNormal(material, entry, va, vb, vc, weights, uv, e1, e2, winding);
+		params.samples[index] = rt::SampleMaterial(material, materialIndex, uv, normal);
+	}
 }

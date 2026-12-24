@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Probe.h"
+#include "Materials.h"
 #include <optix.h>
 #include <cstddef>
 
@@ -23,7 +24,10 @@ namespace rt
 		ProbeHit* hits;
 		unsigned instanceCount;
 		bool indicesOnly;
+		MaterialTable table;
+		MaterialSample* samples; // Null for the unfiltered geometry probe.
 	};
 	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, instanceCount) == 32
-		&& offsetof(LaunchParams, indicesOnly) == 36 && sizeof(LaunchParams) == 40);
+		&& offsetof(LaunchParams, indicesOnly) == 36 && offsetof(LaunchParams, table) == 40
+		&& offsetof(LaunchParams, samples) == 80 && sizeof(LaunchParams) == 88);
 }

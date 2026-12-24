@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Probe.h"
+#include "Materials.h"
 
 #include <filesystem>
 #include <memory>
@@ -9,6 +9,8 @@
 
 namespace rt
 {
+	struct ScenePacket;
+
 	struct Mesh
 	{
 		std::vector<Vec3> positions;
@@ -24,11 +26,13 @@ namespace rt
 			const std::filesystem::path& ptxFile);
 		TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
 			const std::filesystem::path& ptxFile);
+		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, bool materials);
 		~TraceSession();
 
 		// indicesOnly returns raygen indices in primitiveIndex, in column-major slot order.
 		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,
-			unsigned width, unsigned height, bool indicesOnly = false);
+			unsigned width, unsigned height, bool indicesOnly = false,
+			std::span<MaterialSample> samples = {});
 
 	private:
 		struct State;
