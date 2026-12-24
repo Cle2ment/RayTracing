@@ -1,3 +1,4 @@
+#include "Diagnostics.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
 #include "TraceSession.h"
@@ -52,13 +53,14 @@ unsigned ReadCount(std::istream& input, const char* field, unsigned limit)
     return count;
 }
 
-unsigned ReadDimension(std::string_view text, const char* field)
+template<typename T = unsigned>
+T ReadPositive(std::string_view text, const char* field)
 {
-    unsigned value{};
+    T value{};
     const auto end = text.data() + text.size();
     const auto [ptr, ec] = std::from_chars(text.data(), end, value);
     if (ec != std::errc{} || ptr != end || value == 0)
-        throw std::invalid_argument(std::string("invalid launch ") + field);
+        throw std::invalid_argument(std::string("invalid ") + field);
     return value;
 }
 
@@ -276,18 +278,27 @@ void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
 int Run(int argc, char** argv)
 {
     const bool trace = argc == 3 && std::string_view(argv[1]) == "trace";
+    const bool diagnose = (argc == 6 || argc == 7) && std::string_view(argv[1]) == "diagnose";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (!trace && (argc < 2 || std::string_view(argv[1]) != "--probe" || (argc != 2 && !stress && !indices)))
+    if (!trace && !diagnose && (argc < 2 || std::string_view(argv[1]) != "--probe"
+        || (argc != 2 && !stress && !indices)))
     {
         std::cerr << "Usage: peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
-                     "       peanut trace FILE.rayscene\n";
+                     "       peanut trace FILE.rayscene\n"
+                     "       peanut diagnose FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n";
         return 1;
     }
     try
     {
-        if (trace)
+        if (diagnose)
+        {
+            const auto camera = argc == 7 ? ReadPositive<uint64_t>(argv[6], "camera ID") : 0;
+            Diagnose(argv[2], argv[3], ReadPositive(argv[4], "width"), ReadPositive(argv[5], "height"),
+                camera, ProbePtx());
+        }
+        else if (trace)
         {
             const auto scene = rt::LoadScene(argv[2]);
             const unsigned count = ReadCount(std::cin, "ray count", 65'536);
@@ -299,8 +310,8 @@ int Run(int argc, char** argv)
         }
         else if (indices)
         {
-            const unsigned width = ReadDimension(argv[3], "width");
-            const unsigned height = ReadDimension(argv[4], "height");
+            const unsigned width = ReadPositive(argv[3], "launch width");
+            const unsigned height = ReadPositive(argv[4], "launch height");
             PrintIndices(ReadProbe(std::cin), width, height);
         }
         else
