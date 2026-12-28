@@ -310,7 +310,7 @@ constexpr std::string_view kRenderUsage =
     "Usage: peanut render FILE.rayscene --environment FILE.hdr --output NEW.exr\n"
     "       [--preview NEW.png] [--exposure EV] [--aovs] [--camera ID]\n"
     "       [--width W] [--height H] [--samples N] [--bounces N] [--seed N]\n"
-    "       [--batch-spp N] [--intensity SCALE] [--rotation DEGREES]\n";
+    "       [--batch-spp N] [--intensity SCALE] [--rotation DEGREES] [--benchmark N]\n";
 
 void CheckDestination(const std::filesystem::path& file, const char* extension)
 {
@@ -327,6 +327,7 @@ void Render(int argc, char** argv)
     if (argc < 3)
         throw std::invalid_argument(std::string(kRenderUsage));
     rt::RenderSettings options;
+    rt::Benchmark benchmark;
     std::filesystem::path environment, output, preview;
     float exposure = 0;
     std::set<std::string_view> seen;
@@ -352,6 +353,7 @@ void Render(int argc, char** argv)
         else if (key == "--seed") options.seed = ReadUnsigned(value, "seed", true);
         else if (key == "--bounces") options.bounces = ReadUnsigned(value, "bounces");
         else if (key == "--batch-spp") options.batchSamples = ReadUnsigned(value, "batch samples");
+        else if (key == "--benchmark") benchmark.warmFrames = ReadUnsigned(value, "benchmark");
         else if (key == "--camera") options.camera = ReadUnsigned<uint64_t>(value, "camera ID");
         else if (key == "--intensity") options.intensity = ReadFloat(value, "intensity");
         else if (key == "--rotation") options.rotationDegrees = ReadFloat(value, "rotation");
@@ -367,7 +369,8 @@ void Render(int argc, char** argv)
         CheckDestination(preview, ".png");
 
     const auto progress = +[](unsigned percent) { std::cerr << "Render " << percent << "%\n"; };
-    const auto frame = rt::RenderOffline(argv[2], environment, ProbePtx(), options, progress);
+    const auto frame = rt::RenderOffline(argv[2], environment, ProbePtx(), options,
+        benchmark.warmFrames ? &benchmark : nullptr, benchmark.warmFrames ? nullptr : progress);
     std::ofstream stream(output, std::ios::binary | std::ios::noreplace);
     if (!stream)
         throw std::runtime_error("Cannot create " + output.string());
@@ -377,6 +380,18 @@ void Render(int argc, char** argv)
         throw std::runtime_error("Incomplete output: " + output.string());
     if (!preview.empty())
         SavePreview(preview, options.width, options.height, frame.beauty, exposure);
+    if (benchmark.warmFrames)
+    {
+        const auto& m = benchmark.trace;
+        std::cout << std::setprecision(12) << R"(BENCH {"load_ms":)" << benchmark.loadMs
+                  << R"(,"setup_ms":)" << benchmark.setupMs << R"(,"gas_ms":)" << m.gasMs
+                  << R"(,"ias_ms":)" << m.iasMs << R"(,"upload_ms":)" << m.uploadMs
+                  << R"(,"peak_bytes":)" << m.peakBytes << R"(,"rays":)" << m.rays
+                  << R"(,"first_ms":)" << benchmark.firstMs << R"(,"frames_ms":[)";
+        for (size_t i = 0; i < benchmark.framesMs.size(); ++i)
+            std::cout << (i ? "," : "") << benchmark.framesMs[i];
+        std::cout << "]}\n";
+    }
     std::cout << "Render: " << options.width << 'x' << options.height << ", spp=" << options.samples
               << ", bounces=" << options.bounces << ", seed=" << options.seed << ", output=" << output << '\n';
 }

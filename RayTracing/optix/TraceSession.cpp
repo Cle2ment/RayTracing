@@ -9,6 +9,7 @@
 #include <optix_stubs.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -84,10 +85,18 @@ namespace
 		}
 	};
 
+	using Clock = std::chrono::steady_clock;
+
+	double Milliseconds(Clock::time_point start)
+	{
+		return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+	}
+
 	struct Buffer
 	{
 		CUdeviceptr data{};
 		size_t capacity{};
+		double uploadMs{};
 
 		Buffer() = default;
 		Buffer(const Buffer&) = delete;
@@ -114,7 +123,9 @@ namespace
 		void Upload(const void* src, size_t bytes)
 		{
 			Reserve(bytes);
+			const auto start = Clock::now();
 			CUDA(cuMemcpyHtoD(data, src, bytes));
+			uploadMs = Milliseconds(start);
 		}
 	};
 
@@ -122,6 +133,8 @@ namespace
 	{
 		CUarray array{};
 		CUtexObject handle{};
+		double uploadMs{};
+		size_t bytes{};
 
 		CudaImage() = default;
 		CudaImage(const CudaImage&) = delete;
@@ -151,7 +164,10 @@ namespace
 			copy.dstArray = array;
 			copy.WidthInBytes = copy.srcPitch;
 			copy.Height = image.height;
+			bytes = copy.srcPitch * copy.Height;
+			const auto start = Clock::now();
 			CUDA(cuMemcpy2D(&copy));
+			uploadMs = Milliseconds(start);
 
 			// One point-sampled array per image. Wrap and color space belong to the binding.
 			CUDA_RESOURCE_DESC resource{};
@@ -299,6 +315,11 @@ namespace rt
 		std::vector<uint64_t> objectIds;
 		unsigned materialCount{};
 		unsigned batchSamples{};
+		TraceMetrics metrics;
+		size_t geometryBytes{};
+		bool countRays{};
+		Buffer rayCounts;
+		std::vector<unsigned> hostCounts;
 		PathLaunch path{};
 		EnvironmentLaunch environment{};
 		Buffer records, geometries, ias, rays, hits, params;
@@ -394,8 +415,9 @@ namespace rt
 			sbt.hitgroupRecordStrideInBytes = sizeof(Record);
 		}
 
-		OptixTraversableHandle Build(const OptixBuildInput& input, Buffer& storage)
+		OptixTraversableHandle Build(const OptixBuildInput& input, Buffer& storage, size_t temporaryBytes = 0)
 		{
+			const auto start = Clock::now();
 			OptixAccelBuildOptions options{};
 			options.operation = OPTIX_BUILD_OPERATION_BUILD;
 			OptixAccelBufferSizes sizes{};
@@ -408,6 +430,13 @@ namespace rt
 			OPTIX(optixAccelBuild(context, nullptr, &options, &input, 1, scratch.data, scratch.capacity,
 				storage.data, storage.capacity, &handle, nullptr, 0));
 			CUDA(cuStreamSynchronize(nullptr)); // Scratch and build inputs may now be released.
+			const double elapsed = Milliseconds(start);
+			if (input.type == OPTIX_BUILD_INPUT_TYPE_INSTANCES)
+				metrics.iasMs += elapsed;
+			else
+				metrics.gasMs += elapsed;
+			geometryBytes += storage.capacity;
+			metrics.peakBytes = std::max(metrics.peakBytes, geometryBytes + temporaryBytes + scratch.capacity);
 			return handle;
 		}
 
@@ -437,6 +466,8 @@ namespace rt
 			array.numIndexTriplets = static_cast<unsigned>(mesh.triangles.size());
 			array.flags = &flags;
 			array.numSbtRecords = 1;
+			geometryBytes += storage.positions.capacity + storage.triangles.capacity;
+			metrics.uploadMs += storage.positions.uploadMs + storage.triangles.uploadMs;
 			storage.handle = Build(geometry, storage.gas);
 			storage.geometry = {
 				reinterpret_cast<const Vec3*>(storage.positions.data),
@@ -481,7 +512,9 @@ namespace rt
 			world.instanceArray.instances = uploaded.data;
 			instanceCount = static_cast<unsigned>(instances.size());
 			world.instanceArray.numInstances = instanceCount;
-			scene = Build(world, ias);
+			geometryBytes += geometries.capacity;
+			metrics.uploadMs += records.uploadMs + geometries.uploadMs + uploaded.uploadMs;
+			scene = Build(world, ias, uploaded.capacity);
 		}
 	};
 
@@ -494,6 +527,7 @@ namespace rt
 		const std::filesystem::path& ptxFile) : m_State(std::make_unique<State>())
 	{
 		m_State->CreatePipeline(ptxFile);
+		m_State->geometryBytes = m_State->records.capacity;
 		m_State->BuildScene(meshes, instances);
 	}
 
@@ -534,11 +568,35 @@ namespace rt
 			state.path.skyCos = std::abs(degrees) == 90 ? 0.f : static_cast<float>(std::cos(angle));
 			state.path.skySin = std::abs(degrees) == 180 ? 0.f : static_cast<float>(std::sin(angle));
 			state.path.nearClip = settings.nearClip;
+			state.countRays = settings.countRays;
 			state.materialCount = static_cast<unsigned>(scene.materials.size());
 			state.objectIds.reserve(scene.objects.size());
 			for (const auto& object : scene.objects)
 				state.objectIds.push_back(object.id);
 		}
+	}
+
+	TraceMetrics TraceSession::Metrics() const
+	{
+		const auto& s = *m_State;
+		auto result = s.metrics;
+		const auto& m = s.shading;
+		size_t bytes = s.geometryBytes;
+		for (const auto& [id, texture] : m.images)
+		{
+			bytes += texture.bytes;
+			result.uploadMs += texture.uploadMs;
+		}
+		for (const auto* b : {&m.vertices, &m.instances, &m.overrides, &m.slots, &m.materials, &s.sky, &s.emitters})
+		{
+			bytes += b->capacity;
+			result.uploadMs += b->uploadMs;
+		}
+		for (const auto* b : {&s.radiance, &s.rays, &s.hits, &m.samples, &s.accumulation, &s.params,
+			&s.sums, &s.aovs, &s.rayCounts})
+			bytes += b->capacity;
+		result.peakBytes = std::max(result.peakBytes, bytes);
+		return result;
 	}
 
 	void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
@@ -565,6 +623,11 @@ namespace rt
 		const auto count = static_cast<unsigned>(rays.size());
 		if (state.path.bounces)
 		{
+			if (state.countRays)
+			{
+				state.rayCounts.Reserve(rays.size() * sizeof(unsigned));
+				state.path.rayCounts = reinterpret_cast<unsigned*>(state.rayCounts.data);
+			}
 			if (!layers.empty())
 			{
 				state.aovs.Reserve(layers.size_bytes());
@@ -588,6 +651,13 @@ namespace rt
 			if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
 				|| c.x < 0 || c.y < 0 || c.z < 0)
 				throw std::runtime_error("Invalid linear radiance from lighting pass");
+		if (state.countRays)
+		{
+			state.hostCounts.resize(rays.size());
+			CUDA(cuMemcpyDtoH(state.hostCounts.data(), state.rayCounts.data, rays.size() * sizeof(unsigned)));
+			for (unsigned n : state.hostCounts)
+				state.metrics.rays += n;
+		}
 		if (layers.empty())
 			return;
 		CUDA(cuMemcpyDtoH(layers.data(), state.aovs.data, layers.size_bytes()));

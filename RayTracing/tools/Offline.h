@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../optix/Film.h"
+#include "../optix/TraceSession.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -17,6 +18,14 @@ namespace rt
         bool aovs = false;
     };
 
+    struct Benchmark
+    {
+        unsigned warmFrames{};
+        TraceMetrics trace;
+        double loadMs{}, setupMs{}, firstMs{};
+        std::vector<double> framesMs;
+    };
+
     struct Frame
     {
         std::vector<Vec3> beauty;
@@ -25,6 +34,6 @@ namespace rt
 
     // Zero bounces is reserved for the legacy direct environment reference.
     Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
-        const std::filesystem::path& ptx, const RenderSettings& settings,
+        const std::filesystem::path& ptx, const RenderSettings& settings, Benchmark* benchmark = nullptr,
         void (*progress)(unsigned percent) = nullptr);
 }

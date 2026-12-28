@@ -263,6 +263,39 @@ def verify_sky(exe: Path, scene: Path, hdr: Path, directory: Path) -> None:
     )
     equal(colors(read_exr(output, (1, 1), aovs=True))[0, 0], (1, 0.5, 0.25))
 
+    # A sky miss traces one primary per sample plus one center ray per AOV pixel.
+    repeat = directory / "repeat.exr"
+    result = run(
+        exe,
+        scene,
+        seam,
+        repeat,
+        "--camera",
+        "4",
+        "--width",
+        "3",
+        "--height",
+        "2",
+        "--samples",
+        "7",
+        "--rotation",
+        "-90",
+        "--batch-spp",
+        "3",
+        "--aovs",
+        "--benchmark",
+        "2",
+    )
+    success(result)
+    (metrics,) = [
+        json.loads(line[6:])
+        for line in result.stdout.splitlines()
+        if line.startswith("BENCH ")
+    ]
+    if metrics["rays"] != 6 * (7 + 1) or len(metrics["frames_ms"]) != 3:
+        raise ValueError(f"wrong per-frame counters: {metrics}")
+    equal(colors(read_exr(repeat, (3, 2), aovs=True))[:, :, 0], 1)
+
 
 def verify_scattering(exe: Path, scene: Path, black: Path, layer: str) -> None:
     output = scene.with_suffix(".exr")
@@ -340,6 +373,7 @@ def verify_rejections(exe: Path, scene: Path, black: Path, directory: Path) -> N
     for option, value, diagnostic in (
         ("--width", "0", "width"),
         ("--bounces", "33", "bounce"),
+        ("--benchmark", "101", "benchmark"),
         ("--batch-spp", "0", "batch"),
         ("--exposure", "nan", "exposure"),
         ("--intensity", "-1", "intensity"),

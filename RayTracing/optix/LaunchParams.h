@@ -29,6 +29,7 @@ namespace rt
 		FilmAov* aovs; // Null for beauty-only rendering.
 		FilmSum* sums;
 		float skyCos, skySin, nearClip;
+		unsigned* rayCounts; // Optional per-pixel OptiX trace calls, including shadows.
 	};
 
 	struct LaunchParams
@@ -47,8 +48,8 @@ namespace rt
 	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, instanceCount) == 32
 		&& offsetof(LaunchParams, indicesOnly) == 36 && offsetof(LaunchParams, table) == 40
 		&& offsetof(LaunchParams, samples) == 80 && offsetof(LaunchParams, environment) == 88
-		&& offsetof(LaunchParams, path) == 128 && sizeof(LaunchParams) == 240);
+		&& offsetof(LaunchParams, path) == 128 && sizeof(LaunchParams) == 248);
 	static_assert(offsetof(PathLaunch, aovs) == 80 && offsetof(PathLaunch, sums) == 88
 		&& offsetof(PathLaunch, skyCos) == 96 && offsetof(PathLaunch, skySin) == 100
-		&& offsetof(PathLaunch, nearClip) == 104 && sizeof(PathLaunch) == 112);
+		&& offsetof(PathLaunch, nearClip) == 104 && offsetof(PathLaunch, rayCounts) == 112 && sizeof(PathLaunch) == 120);
 }

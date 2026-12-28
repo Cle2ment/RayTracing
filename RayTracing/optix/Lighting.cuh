@@ -77,7 +77,7 @@ namespace rt::lighting
 
 	// Uniform area sampling. Evaluate the actual texture and mask at the proposed point.
 	__device__ inline LightSample SampleTriangle(const LaunchParams& launch, const ProbeHit& source,
-		Vec3 p, Vec3 origin, env::Random& rng)
+		Vec3 p, Vec3 origin, env::Random& rng, unsigned& rays)
 	{
 		// Draw 52 bits: even the smallest supported CDF interval has >= 2^22 bins.
 		const unsigned hi = rng.Next();
@@ -103,7 +103,10 @@ namespace rt::lighting
 		// Parameterize the finite segment from the offset origin to the light
 		// by [0,1]. Ignore its endpoints by identity, not a fixed epsilon.
 		const Vec3 segment = Add(delta, Sub(p, origin));
-		if (!(Distance2(segment) > 0) || !integrator::Visible(launch.scene, origin, segment, 1.0f, selected))
+		if (!(Distance2(segment) > 0))
+			return {};
+		++rays;
+		if (!integrator::Visible(launch.scene, origin, segment, 1.0f, selected))
 			return {};
 		return {wi, le, pdf};
 	}

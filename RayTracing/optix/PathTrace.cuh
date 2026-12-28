@@ -59,7 +59,7 @@ namespace rt::path
 	// if present, one triangle. A BSDF escape competes only with the sky;
 	// an emissive surface hit competes only with its own triangle's density.
 	__device__ inline Spectrum Integrate(const LaunchParams& launch, ProbeRay ray, unsigned index,
-		env::Random& rng, FilmSum* film)
+		env::Random& rng, FilmSum* film, unsigned& rays)
 	{
 		const auto& sky = launch.environment;
 		const auto& path = launch.path;
@@ -69,6 +69,7 @@ namespace rt::path
 		launch.hits[index] = {};
 		for (unsigned depth = 0; depth <= path.bounces; ++depth)
 		{
+			++rays;
 			integrator::TraceSurface(launch, ray, index);
 			const auto hit = launch.hits[index];
 			if (hit.hit > 1 || (hit.hit && !isfinite(hit.t)))
@@ -107,10 +108,14 @@ namespace rt::path
 			if (!texel)
 				return Invalid();
 			wi = RotateSky(wi, path.skyCos, path.skySin);
-			if (Dot(m.normal, wi) > 0 && Dot(ng, wi) > 0 && integrator::Visible(launch.scene, origin, wi))
-				Accumulate(result, film, Direct(m, wo, ng, beta, {wi, texel->radiance, texel->pdf}), depth + 1);
+			if (Dot(m.normal, wi) > 0 && Dot(ng, wi) > 0)
+			{
+				++rays;
+				if (integrator::Visible(launch.scene, origin, wi))
+					Accumulate(result, film, Direct(m, wo, ng, beta, {wi, texel->radiance, texel->pdf}), depth + 1);
+			}
 			if (path.lightCount)
-				Accumulate(result, film, Direct(m, wo, ng, beta, SampleTriangle(launch, hit, p, origin, rng)),
+				Accumulate(result, film, Direct(m, wo, ng, beta, SampleTriangle(launch, hit, p, origin, rng, rays)),
 					depth + 1);
 
 			const float choice = Uniform(rng);
@@ -181,13 +186,17 @@ namespace rt::path
 		Spectrum sum{};
 		if (path.firstSample)
 			sum = {rgb[0], rgb[1], rgb[2]};
+		unsigned rays = path.rayCounts && path.firstSample ? path.rayCounts[index] : 0;
 		FilmSum film{};
 		if (path.aovs)
 		{
 			if (path.firstSample)
 				film = path.sums[index];
 			else
+			{
+				++rays;
 				path.aovs[index] = CenterAov(launch, center, index);
+			}
 		}
 		const unsigned end = path.firstSample + sky.samples;
 		for (unsigned s = path.firstSample; s < end; ++s)
@@ -198,8 +207,10 @@ namespace rt::path
 			const float x = Uniform(rng) - 0.5f;
 			const float y = Uniform(rng) - 0.5f;
 			const auto ray = Jitter(center, path, x, y);
-			sum.Accumulate(Integrate(launch, ray, index, rng, path.aovs ? &film : nullptr));
+			sum.Accumulate(Integrate(launch, ray, index, rng, path.aovs ? &film : nullptr, rays));
 		}
+		if (path.rayCounts)
+			path.rayCounts[index] = rays;
 		rgb[0] = sum.x;
 		rgb[1] = sum.y;
 		rgb[2] = sum.z;

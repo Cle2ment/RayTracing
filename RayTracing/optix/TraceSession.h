@@ -3,6 +3,7 @@
 #include "Film.h"
 #include "Materials.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -19,12 +20,20 @@ namespace rt
 		std::vector<Triangle> triangles;
 	};
 
+	struct TraceMetrics
+	{
+		double uploadMs{}, gasMs{}, iasMs{};
+		size_t peakBytes{}; // Application-owned GPU payloads, excluding driver overhead.
+		uint64_t rays{};
+	};
+
 	struct PathSettings
 	{
 		unsigned bounces = 0; // Zero selects the direct HDR reference.
 		unsigned batchSamples = 64;
 		ProbeRay dx{}, dy{}; // One pixel step in camera ray space.
 		float rotationDegrees{}, nearClip{};
+		bool countRays{};
 	};
 
 	// One or more instances of the supplied meshes. Trace returns pixels in launch order.
@@ -40,6 +49,7 @@ namespace rt
 		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
 			const EnvironmentMap& map, PathSettings settings = {});
 		~TraceSession();
+		[[nodiscard]] TraceMetrics Metrics() const;
 
 		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
 		void Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,

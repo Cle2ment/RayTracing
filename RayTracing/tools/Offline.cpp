@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -152,8 +153,16 @@ void CameraRays(const View& view, unsigned width, unsigned height, unsigned firs
 }
 
 Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
-    const std::filesystem::path& ptx, const RenderSettings& options, void (*progress)(unsigned))
+    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+    void (*progress)(unsigned))
 {
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    const auto start = Clock::now();
+    if (benchmark && (!benchmark->warmFrames || benchmark->warmFrames > 100 || !options.bounces))
+        throw std::invalid_argument("--benchmark requires 1..100 warm frames and path tracing");
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     ValidateResolution(width, height);
     if (bounces > 32 || !batchSamples || batchSamples > 512 || (!bounces && aovs))
@@ -176,7 +185,7 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
     const rt::PathSettings settings{bounces, batchSamples,
         delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
         delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
-        rotation, view.nearClip};
+        rotation, view.nearClip, benchmark != nullptr};
     auto environment = LoadEnvironment(hdr);
     if (intensity != 1)
         for (auto& texel : environment.texels)
@@ -187,7 +196,15 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
                 throw std::invalid_argument("Environment intensity overflow");
             texel.radiance = Packed(rgb);
         }
+    const auto setup = Clock::now();
+    if (benchmark)
+    {
+        benchmark->loadMs = elapsed(start);
+        benchmark->framesMs.clear();
+    }
     TraceSession session(scene, ptx, environment, settings);
+    if (benchmark)
+        benchmark->setupMs = elapsed(setup);
     const unsigned count = width * height;
     Frame frame;
     frame.beauty.resize(count);
@@ -197,22 +214,41 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
     const unsigned work = bounces ? std::min(batchSamples, samples) * bounces : samples;
     const unsigned batch = std::min(262144u, 4'194'304u / work);
     std::vector<ProbeRay> rays;
-    unsigned nextProgress = 10;
-    for (unsigned first = 0; first < count; first += batch)
+    const unsigned repeats = benchmark ? benchmark->warmFrames : 0;
+    uint64_t previousRays = 0;
+    for (unsigned pass = 0; pass <= repeats; ++pass)
     {
-        rays.resize(std::min(batch, count - first));
-        CameraRays(view, width, height, first, rays);
-        auto layers = aovs ? std::span(frame.layers).subspan(first, rays.size()) : std::span<FilmAov>{};
-        session.Illuminate(rays, std::span(frame.beauty).subspan(first, rays.size()),
-                           first, samples, seed, farDistance, layers);
-        if (progress)
+        unsigned nextProgress = 10;
+        const auto begin = Clock::now();
+        for (unsigned first = 0; first < count; first += batch)
         {
-            const unsigned percent = static_cast<unsigned>((first + rays.size()) * 100 / count);
-            if (percent >= nextProgress)
+            rays.resize(std::min(batch, count - first));
+            CameraRays(view, width, height, first, rays);
+            auto layers = aovs ? std::span(frame.layers).subspan(first, rays.size()) : std::span<FilmAov>{};
+            session.Illuminate(rays, std::span(frame.beauty).subspan(first, rays.size()),
+                               first, samples, seed, farDistance, layers);
+            if (progress && !pass)
             {
-                progress(percent);
-                nextProgress = (percent / 10 + 1) * 10;
+                const unsigned percent = static_cast<unsigned>((first + rays.size()) * 100 / count);
+                if (percent >= nextProgress)
+                {
+                    progress(percent);
+                    nextProgress = (percent / 10 + 1) * 10;
+                }
             }
+        }
+        if (benchmark)
+        {
+            benchmark->framesMs.push_back(elapsed(begin));
+            if (!pass)
+                benchmark->firstMs = elapsed(start);
+            const auto metrics = session.Metrics();
+            const auto raysThisFrame = metrics.rays - previousRays;
+            if (pass && raysThisFrame != benchmark->trace.rays)
+                throw std::runtime_error("Ray count changed between identical benchmark frames");
+            previousRays = metrics.rays;
+            benchmark->trace = metrics;
+            benchmark->trace.rays = raysThisFrame;
         }
     }
     return frame;
