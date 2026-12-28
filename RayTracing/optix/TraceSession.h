@@ -60,9 +60,13 @@ namespace rt
 		void UpdateScene(const ScenePacket& scene, bool instances, bool materials, bool lights);
 
 		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
+		// In path mode without ray counting, deviceOutput may point to a writable device tile of
+		// rays.size() Vec3s in the session's CUDA context. The caller applies the tile offset,
+		// keeps the allocation alive and prevents concurrent access until return. The tile must
+		// not alias session storage. Empty output delegates color validation to the caller.
 		void Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
 			unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance,
-			std::span<FilmAov> layers = {});
+			std::span<FilmAov> layers = {}, std::uint64_t deviceOutput = 0);
 
 		// indicesOnly returns raygen indices in primitiveIndex, in column-major slot order.
 		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,

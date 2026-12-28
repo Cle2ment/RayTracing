@@ -714,13 +714,17 @@ namespace rt
 	}
 
 	void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
-		unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance, std::span<FilmAov> layers)
+		unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance, std::span<FilmAov> layers,
+		std::uint64_t deviceOutput)
 	{
 		auto& state = *m_State;
 		auto lighting = state.environment;
 		if (!layers.empty() && (!state.path.bounces || layers.size() != rays.size()))
 			throw std::invalid_argument("Expected one path AOV record per ray");
-		if (!lighting.texels || rays.empty() || rays.size() >= (1u << 31) || rays.size() != output.size()
+		if (deviceOutput && (!state.path.bounces || state.countRays))
+			throw std::invalid_argument("Device output requires path mode without ray counting");
+		if (!lighting.texels || rays.empty() || rays.size() >= (1u << 31)
+			|| ((!deviceOutput || !output.empty()) && rays.size() != output.size())
 			|| rays.size() > 0xffffffffu - firstPixel || !samples || samples > 65536
 			|| !std::isfinite(maxDistance) || maxDistance < 0)
 			throw std::invalid_argument("Invalid environment launch");
@@ -728,7 +732,8 @@ namespace rt
 		state.rays.Upload(rays.data(), rays.size_bytes());
 		state.hits.Reserve(rays.size() * sizeof(ProbeHit));
 		state.shading.samples.Reserve(rays.size() * sizeof(MaterialSample));
-		state.radiance.Reserve(output.size_bytes());
+		const auto radianceBytes = rays.size() * sizeof(Vec3);
+		state.radiance.Reserve(radianceBytes);
 		lighting.output = reinterpret_cast<Vec3*>(state.radiance.data);
 		lighting.samples = samples;
 		lighting.seed = seed;
@@ -760,11 +765,20 @@ namespace rt
 		}
 		else
 			state.Launch(count, 1, false, true, lighting);
-		CUDA(cuMemcpyDtoH(output.data(), state.radiance.data, output.size_bytes()));
-		for (const auto& c : output)
-			if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
-				|| c.x < 0 || c.y < 0 || c.z < 0)
-				throw std::runtime_error("Invalid linear radiance from lighting pass");
+		if (!output.empty())
+		{
+			CUDA(cuMemcpyDtoH(output.data(), state.radiance.data, radianceBytes));
+			for (const auto& c : output)
+				if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
+					|| c.x < 0 || c.y < 0 || c.z < 0)
+					throw std::runtime_error("Invalid linear radiance from lighting pass");
+		}
+		if (deviceOutput)
+		{
+			CUDA(cuMemcpyDtoD(static_cast<CUdeviceptr>(deviceOutput), state.radiance.data, radianceBytes));
+			// The target may be consumed on a different stream after return.
+			CUDA(cuStreamSynchronize(nullptr));
+		}
 		if (state.countRays)
 		{
 			state.hostCounts.resize(rays.size());

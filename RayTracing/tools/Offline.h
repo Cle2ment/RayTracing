@@ -32,6 +32,7 @@ namespace rt
     {
         std::vector<Vec3> beauty;
         std::vector<FilmAov> layers;
+        std::uint64_t deviceOutput{};
     };
 
     struct View;
@@ -41,8 +42,11 @@ namespace rt
     EnvironmentMap ScaleEnvironment(const EnvironmentMap& sky, float intensity);
 
     // The session must be configured for this view and options. Cancellation returns an empty frame.
+    // A nonzero deviceOutput replaces beauty with a caller-owned, full-frame Vec3 buffer in the
+    // session's CUDA primary context. The buffer must stay valid through the call and may be
+    // partially written if cancelled.
     Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options,
-        std::stop_token stop = {});
+        std::stop_token stop = {}, std::uint64_t deviceOutput = 0);
 
     // Both the scene transforms and the view must be in the same coordinate frame.
     Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,

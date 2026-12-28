@@ -236,8 +236,8 @@ static double Elapsed(Clock::time_point start)
 }
 
 static Frame RenderPassImpl(TraceSession& session, const View& view, const RenderSettings& options,
-    std::stop_token stop, Benchmark* benchmark = nullptr, void (*progress)(unsigned) = nullptr,
-    Clock::time_point setup = {})
+    std::stop_token stop, std::uint64_t deviceOutput, Benchmark* benchmark = nullptr,
+    void (*progress)(unsigned) = nullptr, Clock::time_point setup = {})
 {
     if (stop.stop_requested())
         return {};
@@ -245,8 +245,13 @@ static Frame RenderPassImpl(TraceSession& session, const View& view, const Rende
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
     const unsigned count = width * height;
+    if (deviceOutput && std::uint64_t{count} * sizeof(Vec3) - 1 >
+        std::numeric_limits<std::uint64_t>::max() - deviceOutput)
+        throw std::invalid_argument("Device output address range overflow");
+
     Frame frame;
-    frame.beauty.resize(count);
+    if (!deviceOutput)
+        frame.beauty.resize(count);
     if (aovs)
         frame.layers.resize(count);
     // Bound temporary GPU storage and path work per launch.
@@ -274,8 +279,9 @@ static Frame RenderPassImpl(TraceSession& session, const View& view, const Rende
             if (stop.stop_requested())
                 return {};
             auto layers = aovs ? std::span(frame.layers).subspan(first, rays.size()) : std::span<FilmAov>{};
-            session.Illuminate(rays, std::span(frame.beauty).subspan(first, rays.size()),
-                               first, samples, seed, farDistance, layers);
+            auto output = deviceOutput ? std::span<Vec3>{} : std::span(frame.beauty).subspan(first, rays.size());
+            const auto destination = deviceOutput ? deviceOutput + std::uint64_t{first} * sizeof(Vec3) : 0;
+            session.Illuminate(rays, output, first, samples, seed, farDistance, layers, destination);
             if (progress && !pass)
             {
                 const unsigned percent = static_cast<unsigned>((first + rays.size()) * 100 / count);
@@ -302,13 +308,15 @@ static Frame RenderPassImpl(TraceSession& session, const View& view, const Rende
     }
     if (stop.stop_requested())
         return {};
+    frame.deviceOutput = deviceOutput;
     return frame;
 }
 
-Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options, std::stop_token stop)
+Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options,
+    std::stop_token stop, std::uint64_t deviceOutput)
 {
     Validate(options, nullptr);
-    return RenderPassImpl(session, view, options, stop);
+    return RenderPassImpl(session, view, options, stop, deviceOutput);
 }
 
 Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
@@ -329,6 +337,6 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
     TraceSession session(scene, ptx, scale ? scaled : sky, settings);
     if (benchmark)
         benchmark->setupMs = Elapsed(setup);
-    return RenderPassImpl(session, view, options, {}, benchmark, progress, setup);
+    return RenderPassImpl(session, view, options, {}, 0, benchmark, progress, setup);
 }
 }
