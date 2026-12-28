@@ -1,5 +1,5 @@
 #include "LaunchParams.h"
-#include "Environment.cuh"
+#include "Integrator.cuh"
 #include "Materials.cuh"
 #include "PixelIndex.h"
 
@@ -20,21 +20,16 @@ extern "C" __global__ void __raygen__probe()
 		return;
 	}
 	const rt::ProbeRay ray = params.rays[index];
-	unsigned payload = index;
-	optixTrace(params.scene,
-		make_float3(ray.origin.x, ray.origin.y, ray.origin.z),
-		make_float3(ray.direction.x, ray.direction.y, ray.direction.z),
-		0.0f, 1.0e30f, 0.0f, 0xff, params.samples ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT,
-		0, 1, 0, payload);
+	rt::integrator::TraceSurface(params, ray, index);
 	if (params.environment.output)
-		params.environment.output[index] = rt::env::Shade(params.environment, params.scene, ray,
+		params.environment.output[index] = rt::integrator::DirectEnvironment(params.environment, params.scene, ray,
 			params.hits[index], params.samples ? params.samples + index : nullptr, index);
 }
 
 extern "C" __global__ void __miss__probe()
 {
 	const unsigned index = optixGetPayload_0();
-	if (index == rt::env::kShadowPayload)
+	if (index == rt::integrator::kShadowPayload)
 	{
 		optixSetPayload_0(0);
 		return;
@@ -70,7 +65,7 @@ extern "C" __global__ void __anyhit__material()
 		return;
 	const unsigned instance = optixGetInstanceIndex();
 	const unsigned primitive = optixGetPrimitiveIndex();
-	if (optixGetPayload_0() == rt::env::kShadowPayload)
+	if (optixGetPayload_0() == rt::integrator::kShadowPayload)
 	{
 		const auto pixel = optixGetLaunchIndex();
 		const auto& source = params.hits[rt::PixelIndex(pixel.x, pixel.y, optixGetLaunchDimensions().x)];
@@ -128,7 +123,7 @@ extern "C" __global__ void __closesthit__probe()
 	const auto winding = rt::Unit(rt::Cross(u, v));
 	const auto weights = HitWeights();
 	if (params.environment.output)
-		params.environment.output[index] = rt::env::SurfacePoint(a, positions[tri->indices[1]],
+		params.environment.output[index] = rt::integrator::SurfacePoint(a, positions[tri->indices[1]],
 			positions[tri->indices[2]], weights);
 	hit = {1, optixGetInstanceId(), primitive, optixGetRayTmax(), weights, winding};
 

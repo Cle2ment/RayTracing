@@ -1,16 +1,10 @@
 #pragma once
 
 #include "Environment.h"
-#include "Materials.cuh"
-
-#include <cfloat>
 
 namespace rt::env
 {
 	inline constexpr double kPi = 3.14159265358979323846;
-	// A valid launch can have at most ~0u pixels, so this is not a pixel index.
-	inline constexpr unsigned kShadowPayload = ~0u;
-
 	struct Random
 	{
 		unsigned long long state;
@@ -75,100 +69,21 @@ namespace rt::env
 		return {static_cast<float>(r * cosPhi), static_cast<float>(y), static_cast<float>(r * sinPhi)};
 	}
 
-	// Reconstruct from the triangle, not origin + t * direction: the latter
-	// loses small gaps with distant cameras. Add translation last, in double.
-	__device__ inline Vec3 SurfacePoint(Vec3 a, Vec3 b, Vec3 c, Vec3 w)
+	// Return the same discrete texel and density used for a sampled sky direction.
+	__device__ inline const EnvironmentTexel* SampleSky(const EnvironmentLaunch& env, Random& rng, Vec3& wi)
 	{
-		const double u = w.y, v = w.z;
-		const double x = a.x + u * (double(b.x) - a.x) + v * (double(c.x) - a.x);
-		const double y = a.y + u * (double(b.y) - a.y) + v * (double(c.y) - a.y);
-		const double z = a.z + u * (double(b.z) - a.z) + v * (double(c.z) - a.z);
-		float m[12];
-		optixGetObjectToWorldTransformMatrix(m);
-		return {
-			static_cast<float>(m[0] * x + m[1] * y + m[2] * z + m[3]),
-			static_cast<float>(m[4] * x + m[5] * y + m[6] * z + m[7]),
-			static_cast<float>(m[8] * x + m[9] * y + m[10] * z + m[11])
-		};
-	}
-
-	__device__ inline float OffsetCoordinate(float p, float n)
-	{
-		// Just one representable step. Any-hit also excludes the source triangle.
-		return n == 0 || !isfinite(p) ? p : nextafterf(p, n > 0 ? FLT_MAX : -FLT_MAX);
-	}
-
-	__device__ inline bool Visible(OptixTraversableHandle scene, Vec3 origin, Vec3 direction)
-	{
-		unsigned payload = kShadowPayload; // Occluded unless miss writes zero.
-		optixTrace(scene, ToFloat3(origin), ToFloat3(direction), 0.0f, FLT_MAX, 0.0f, 0xff,
-			OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT,
-			0, 1, 0, payload);
-		return payload == 0;
-	}
-
-	__device__ inline Vec3 Shade(const EnvironmentLaunch& env, OptixTraversableHandle scene, const ProbeRay& ray,
-		const ProbeHit& hit, const MaterialSample* sample, unsigned index)
-	{
-		const auto count = static_cast<unsigned long long>(env.width) * env.height;
-		if (count == 0 || count > ~0u || !env.texels || !isfinite(env.maxDistance)
-			|| hit.hit > 1 || !Finite(ray.direction) || !Finite(ray.origin))
-			return InvalidLighting();
-		const double dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
-		const double length = sqrt(dx * dx + dy * dy + dz * dz);
-		if (!(length > 0.0))
-			return InvalidLighting();
-		if (!hit.hit)
-			return Background(env, ray.direction, length);
-		if (!isfinite(hit.t) || hit.t < 0.0f || !Finite(hit.barycentrics) || !Finite(hit.worldNormal)
-			|| !(Dot(hit.worldNormal, hit.worldNormal) > 0.0f) || !sample
-			|| !Finite(sample->normal) || !(Dot(sample->normal, sample->normal) > 0.0f)
-			|| !Finite(sample->baseColor) || !Finite(sample->emissive) || !isfinite(sample->metallic)
-			|| !isfinite(sample->alpha) || !isfinite(sample->roughness) || !isfinite(sample->occlusion))
-			return InvalidLighting();
-		// Camera rays are not normalized: t measures axial distance from the near plane.
-		if (env.maxDistance > 0.0f && hit.t > env.maxDistance)
-			return Background(env, ray.direction, length);
-		if (env.samples == 0)
-			return InvalidLighting();
-
-		const float facing = Dot(hit.worldNormal, ray.direction);
-		const auto ng = facing > 0.0f ? Scale(hit.worldNormal, -1.0f) : hit.worldNormal;
-		// Closest-hit stored the surface point in this pixel's slot before
-		// raygen replaces it with the final radiance.
-		const Vec3 p = env.output[index];
-		const Vec3 origin{OffsetCoordinate(p.x, ng.x), OffsetCoordinate(p.y, ng.y), OffsetCoordinate(p.z, ng.z)};
-		if (!Finite(origin))
-			return InvalidLighting();
-
-		Random rng{(static_cast<unsigned long long>(env.seed) << 32) | (env.firstPixel + index)};
-		double3 sum{};
-		for (unsigned s = 0; s < env.samples; ++s)
-		{
-			const unsigned column = rng.UniformIndex(static_cast<unsigned>(count));
-			const auto& entry = env.texels[column];
-			if (!isfinite(entry.threshold))
-				return InvalidLighting();
-			const unsigned selected = rng.UnitOpen() < entry.threshold ? column : entry.alias;
-			if (selected >= count)
-				return InvalidLighting();
-			const auto& texel = env.texels[selected];
-			if (!(texel.pdf > 0.0f) || !isfinite(texel.pdf) || !Finite(texel.radiance))
-				return InvalidLighting();
-			const Vec3 wi = SampleDirection(env, selected, rng);
-			const float cosine = Dot(sample->normal, wi);
-			if (cosine <= 0.0f || Dot(ng, wi) <= 0.0f || !Visible(scene, origin, wi))
-				continue;
-			const double weight = static_cast<double>(cosine) / texel.pdf;
-			sum.x += texel.radiance.x * weight;
-			sum.y += texel.radiance.y * weight;
-			sum.z += texel.radiance.z * weight;
-		}
-		const double diffuse = (1.0 - sample->metallic) / (kPi * env.samples);
-		return {
-			static_cast<float>(sample->emissive.x + sample->baseColor.x * diffuse * sum.x),
-			static_cast<float>(sample->emissive.y + sample->baseColor.y * diffuse * sum.y),
-			static_cast<float>(sample->emissive.z + sample->baseColor.z * diffuse * sum.z)
-		};
+		const unsigned count = env.width * env.height;
+		const unsigned column = rng.UniformIndex(count);
+		const auto& entry = env.texels[column];
+		if (!isfinite(entry.threshold))
+			return nullptr;
+		const unsigned selected = rng.UnitOpen() < entry.threshold ? column : entry.alias;
+		if (selected >= count)
+			return nullptr;
+		const auto& texel = env.texels[selected];
+		if (!(texel.pdf > 0.0f) || !isfinite(texel.pdf) || !Finite(texel.radiance))
+			return nullptr;
+		wi = SampleDirection(env, selected, rng);
+		return &texel;
 	}
 }

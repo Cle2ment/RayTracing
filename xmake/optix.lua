@@ -12,7 +12,7 @@ rule("rt.optix_ptx")
         local files = {source, "RayTracing/optix/Probe.h", "RayTracing/optix/LaunchParams.h",
                        "RayTracing/optix/Materials.h", "RayTracing/optix/Materials.cuh",
                        "RayTracing/optix/Environment.h", "RayTracing/optix/Environment.cuh",
-                       "RayTracing/optix/PixelIndex.h", "xmake/optix.lua", nvcc}
+                       "RayTracing/optix/Integrator.cuh", "RayTracing/optix/PixelIndex.h", "xmake/optix.lua", nvcc}
         table.join2(files, os.files(path.join(include, "**.h")))
         table.sort(files)
         depend.on_changed(function ()
