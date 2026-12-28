@@ -1,8 +1,10 @@
 #include "../Import.h"
 #include "../Preview.h"
+#include "../ViewportInput.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -128,6 +130,64 @@ namespace
         }
     }
 
+    // Follow the near triangle, not the camera. Centroids include the actual
+    // ray basis, top-row-first storage and the same 64-bit picks used by Studio.
+    void CheckNavigation(studio::Preview& preview, studio::PreviewSettings settings)
+    {
+        using namespace studio::viewport;
+        struct Landmark { double x{}, y{}, depth{}; unsigned pixels{}, top{}; };
+        const auto locate = [&] {
+            Landmark p;
+            p.top = preview.Height();
+            for (unsigned y = 0; y < preview.Height(); ++y)
+                for (unsigned x = 0; x < preview.Width(); ++x)
+                {
+                    if (preview.Pick(x, y) != 1)
+                        continue;
+                    p.top = std::min(p.top, y);
+                    p.x += x;
+                    p.y += y;
+                    p.depth += preview.Frame().layers[y * preview.Width() + x].depth;
+                    ++p.pixels;
+                }
+            Check(p.pixels != 0, "Near triangle vanished while navigating");
+            p.x /= p.pixels;
+            p.y /= p.pixels;
+            p.depth /= p.pixels;
+            return p;
+        };
+        const auto render = [&](ViewInput input) {
+            settings.yaw = input.yaw;
+            settings.pitch = input.pitch;
+            settings.zoom = input.zoom;
+            preview.Request(false);
+            Finish(preview, settings);
+            return locate();
+        };
+
+        const auto home = locate();
+        for (float delta : {-24.f, 24.f})
+        {
+            const auto horizontal = render(OrbitDrag({}, delta, 0, true, false));
+            const auto vertical = render(OrbitDrag({}, 0, delta, true, false));
+            std::cout << "Drag " << delta << ": dx=" << horizontal.x - home.x
+                      << " dy=" << vertical.y - home.y << '\n';
+            Check((horizontal.x - home.x) * delta > 0 && (vertical.y - home.y) * delta > 0,
+                "Near surface moved against pointer");
+        }
+        const auto first = render(OrbitDrag({}, 1, 0, true, false));
+        Check(std::abs(first.depth - home.depth) < .1, "First drag jumped in depth");
+        // This off-centre triangle clips at the bottom when zooming in.
+        // Its top edge stays visible and moves away from the image centre.
+        const auto closer = render(ZoomWheel({}, 1));
+        const auto farther = render(ZoomWheel({}, -1));
+        std::cout << "Zoom top row (out/home/in): " << farther.top << '/' << home.top << '/' << closer.top << '\n';
+        Check(closer.top > home.top && farther.top < home.top, "Wheel zoom reversed");
+        const auto reset = render({});
+        Check(reset.x == home.x && reset.y == home.y && reset.depth == home.depth,
+            "Reset did not restore camera projection");
+    }
+
     void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr,
               const std::filesystem::path& packet)
     {
@@ -156,6 +216,8 @@ namespace
                 hits += id != 0;
             }
         Check(hits > 0 && hits < 160 * 120, "Expected foreground and background picks");
+        CheckNavigation(preview, settings);
+        Check(sameImage(), "Navigation reset differs from CLI");
         // Replacing a scene while an edit is pending must keep revisions distinct.
         // A failed import must not reuse {old document, 2} for an unpublished edit.
         settings.zoom = 1.25f;

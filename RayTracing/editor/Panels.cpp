@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "ViewportInput.h"
 #include "Workspace.h"
 
 #include "imgui.h"
@@ -876,11 +877,14 @@ namespace studio
 			}
 			if (state.camera == 0)
 			{
-				ImGui::BeginDisabled(!state.scene || (state.yaw == 0 && state.pitch == 0 && state.zoom == 1));
+				const viewport::ViewInput home{};
+				ImGui::BeginDisabled(!viewport::CanNavigate(state.scene != nullptr, state.camera) ||
+					viewport::ViewInput{state.yaw, state.pitch, state.zoom} == home);
 				if (ImGui::Button("Reset view", {-1, 0}))
 				{
-					state.yaw = state.pitch = 0;
-					state.zoom = 1;
+					state.yaw = home.yaw;
+					state.pitch = home.pitch;
+					state.zoom = home.zoom;
 					actions.render = true;
 				}
 				ImGui::EndDisabled();
@@ -994,11 +998,7 @@ namespace studio
 				return;
 
 			const bool image = state.texture && state.width && state.height;
-			const float width = static_cast<float>(state.width);
-			const float height = static_cast<float>(state.height);
-			const float scale = image ? std::min(size.x / width, size.y / height) : 0;
-			const ImVec2 extent{width * scale, height * scale};
-			const auto origin = Offset(pos, (size.x - extent.x) * .5f, (size.y - extent.y) * .5f);
+			const auto frame = viewport::FitImage({pos.x, pos.y, size.x, size.y}, state.width, state.height);
 
 			if (state.scene || image)
 			{
@@ -1006,44 +1006,36 @@ namespace studio
 					ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
 				const auto& io = ImGui::GetIO();
 				const bool hover = ImGui::IsItemHovered();
-				if (image && state.pickable && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-					io.MousePos.x >= origin.x && io.MousePos.y >= origin.y &&
-					io.MousePos.x < origin.x + extent.x && io.MousePos.y < origin.y + extent.y)
+				if (image && state.pickable && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 				{
-					actions.pickX = std::clamp(static_cast<int>((io.MousePos.x - origin.x) / scale),
-						0, static_cast<int>(state.width - 1));
-					actions.pickY = std::clamp(static_cast<int>((io.MousePos.y - origin.y) / scale),
-						0, static_cast<int>(state.height - 1));
-				}
-				if (state.scene && state.camera == 0)
-				{
-					if (DragMoved(ImGuiMouseButton_Right))
+					if (const auto pixel = viewport::PickPixel(frame, io.MousePos.x, io.MousePos.y, state.width, state.height))
 					{
-						const auto yaw = std::remainder(state.yaw + io.MouseDelta.x * .32f, 360.0f);
-						const auto pitch = std::clamp(state.pitch - io.MouseDelta.y * .32f, -89.0f, 89.0f);
-						if (yaw != state.yaw || pitch != state.pitch)
-						{
-							state.yaw = yaw;
-							state.pitch = pitch;
-							RecordRender(actions, {true, true});
-						}
+						actions.pickX = pixel->x;
+						actions.pickY = pixel->y;
 					}
-					if (hover && io.MouseWheel != 0)
+				}
+				if (viewport::CanNavigate(state.scene != nullptr, state.camera))
+				{
+					const viewport::ViewInput before{state.yaw, state.pitch, state.zoom};
+					constexpr auto button = ImGuiMouseButton_Right;
+					auto after = viewport::OrbitDrag(before, io.MouseDelta.x, io.MouseDelta.y,
+						ImGui::IsItemActive() && ImGui::IsMouseDragging(button, 0.0f), ImGui::IsMouseClicked(button));
+					if (hover)
+						after = viewport::ZoomWheel(after, io.MouseWheel);
+					if (after != before)
 					{
-						const auto zoom = std::clamp(state.zoom * std::pow(1.14f, io.MouseWheel), .1f, 10.0f);
-						if (zoom != state.zoom)
-						{
-							state.zoom = zoom;
-							RecordRender(actions, {true, true});
-						}
+						state.yaw = after.yaw;
+						state.pitch = after.pitch;
+						state.zoom = after.zoom;
+						RecordRender(actions, {true, true});
 					}
 				}
 			}
 			if (image)
 			{
-				ImGui::SetCursorScreenPos(origin);
+				ImGui::SetCursorScreenPos({frame.x, frame.y});
 				const auto texture = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(state.texture));
-				ImGui::Image(texture, extent, {0, 0}, {1, 1});
+				ImGui::Image(texture, {frame.width, frame.height}, {0, 0}, {1, 1});
 			}
 			else
 				EmptyCanvas(ui, state, actions, pos, size);

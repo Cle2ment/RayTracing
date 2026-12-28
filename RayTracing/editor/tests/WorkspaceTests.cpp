@@ -1,3 +1,4 @@
+#include "../ViewportInput.h"
 #include "../Workspace.h"
 
 #include <cmath>
@@ -150,6 +151,79 @@ namespace
 		Check(workspace.nodes[3].parent == kFirst, "Original child was reparented");
 	}
 
+	void CheckViewportOrbit()
+	{
+		using namespace studio::viewport;
+		const ViewInput home;
+		const auto right = OrbitDrag(home, 25, 0, true, false);
+		const auto left = OrbitDrag(home, -25, 0, true, false);
+		const auto down = OrbitDrag(home, 0, 25, true, false);
+		const auto up = OrbitDrag(home, 0, -25, true, false);
+		Check(right.yaw < 0 && right.pitch == 0, "Dragging right must pull the foreground right");
+		Check(left.yaw > 0 && left.pitch == 0, "Dragging left must pull the foreground left");
+		Check(down.pitch > 0 && down.yaw == 0, "Dragging down must pull the foreground down");
+		Check(up.pitch < 0 && up.yaw == 0, "Dragging up must pull the foreground up");
+		Check(std::abs(right.yaw + 8) < 1e-4f && std::abs(down.pitch - 8) < 1e-4f &&
+			right.zoom == home.zoom && down.zoom == home.zoom, "Orbit changed sensitivity or zoom");
+
+		Check(OrbitDrag(right, 600, -400, true, true) == right, "First press consumed stale mouse movement");
+		Check(OrbitDrag(right, 600, -400, false, false) == right, "Uncaptured movement orbited the view");
+		Check(OrbitDrag(right, 0, 0, true, false) == right, "Stationary held button orbited the view");
+
+		const auto lowYaw = OrbitDrag({-179, 0, 1}, 10, 0, true, false);
+		const auto highYaw = OrbitDrag({179, 0, 1}, -10, 0, true, false);
+		Check(std::abs(lowYaw.yaw - 177.8f) < 1e-3f && std::abs(highYaw.yaw + 177.8f) < 1e-3f,
+			"Yaw did not wrap both ways");
+		const auto highPitch = OrbitDrag({15, 88, 1}, 0, 10, true, false);
+		const auto lowPitch = OrbitDrag({15, -88, 1}, 0, -10, true, false);
+		Check(highPitch == ViewInput{15, 89, 1} && lowPitch == ViewInput{15, -89, 1}, "Pitch exceeded its limits");
+		Check(OrbitDrag(highPitch, 0, 1, true, false) == highPitch, "Drag at the pitch limit changed the view");
+		Check(OrbitDrag(lowPitch, 0, 10, true, false).pitch > lowPitch.pitch, "Cannot drag back from the pitch limit");
+
+		Check(home == ViewInput{0, 0, 1}, "Reset view defaults changed");
+		Check(CanNavigate(true, 0) && !CanNavigate(false, 0) && !CanNavigate(true, kFirst),
+			"Navigation is not restricted to an open scene's auto-frame camera");
+		const auto closer = ZoomWheel(right, 1);
+		const auto farther = ZoomWheel(right, -1);
+		Check(closer.zoom > right.zoom && farther.zoom < right.zoom, "Scroll zoom direction is reversed");
+		Check(closer.yaw == right.yaw && farther.pitch == right.pitch && ZoomWheel(right, 0) == right,
+			"Scroll changed orientation or moved on a zero step");
+		Check(std::abs(ZoomWheel(closer, -1).zoom - right.zoom) < 1e-5f, "Opposite scroll steps did not cancel");
+		Check(ZoomWheel(home, 100).zoom == 10 && ZoomWheel(home, -100).zoom == .1f, "Scroll exceeded zoom limits");
+	}
+
+	void CheckViewportPicking()
+	{
+		using namespace studio::viewport;
+		const auto wide = FitImage({10, 20, 1200, 600}, 800, 600);
+		Check(wide.x == 210 && wide.y == 20 && wide.width == 800 && wide.height == 600, "Wide preview was stretched");
+		Check(!PickPixel(wide, 209, 300, 800, 600) && !PickPixel(wide, 1010, 300, 800, 600),
+			"Wide preview picked in a side bar");
+		Check(PickPixel(wide, 210, 20, 800, 600) == Pixel{0, 0}, "Top-left pixel was not included");
+		Check(PickPixel(wide, std::nextafter(1010.0f, 210.0f), std::nextafter(620.0f, 20.0f), 800, 600)
+			== Pixel{799, 599}, "Wide preview lost its last row or column");
+		Check(!PickPixel(wide, 500, 620, 800, 600), "Exact bottom edge was included");
+
+		const auto narrow = FitImage({-50, 100, 400, 500}, 800, 600);
+		Check(narrow.x == -50 && narrow.y == 200 && narrow.width == 400 && narrow.height == 300,
+			"Narrow preview was stretched");
+		Check(!PickPixel(narrow, 100, 199, 800, 600) && !PickPixel(narrow, 100, 500, 800, 600),
+			"Narrow preview picked in a top or bottom bar");
+		Check(PickPixel(narrow, 150, 200, 800, 600) == Pixel{400, 0}, "Picking flipped the preview rows");
+		Check(PickPixel(narrow, 150, 350, 800, 600) == Pixel{400, 300}, "Scaled picking missed the center");
+		Check(PickPixel(narrow, 150, 350, 400, 300) == Pixel{200, 150}, "Picking ignored preview resolution");
+
+		const auto fractional = FitImage({23.25f, 42.5f, 311, 431}, 800, 600);
+		const float right = fractional.x + fractional.width;
+		const float bottom = fractional.y + fractional.height;
+		Check(!PickPixel(fractional, right, fractional.y, 800, 600) &&
+			!PickPixel(fractional, fractional.x, bottom, 800, 600), "Fractional exclusive edges were included");
+		Check(PickPixel(fractional, std::nextafter(right, fractional.x), std::nextafter(bottom, fractional.y), 800, 600)
+			== Pixel{799, 599}, "Fractional last pixel was lost or overflowed");
+		Check(!PickPixel(FitImage({0, 0, 0, 100}, 800, 600), 0, 0, 800, 600) &&
+			!PickPixel(wide, 210, 20, 0, 600), "Empty preview was pickable");
+	}
+
 	void CheckFailures()
 	{
 		auto workspace = studio::Workspace::From(Scene());
@@ -194,6 +268,9 @@ int main()
 		CheckMaterialsAndDuplicate();
 		CheckHierarchy();
 		CheckFailures();
+		CheckViewportOrbit();
+		CheckViewportPicking();
+		std::cout << "Viewport input tests passed\n";
 		std::cout << "Workspace tests passed\n";
 	}
 	catch (const std::exception& error)

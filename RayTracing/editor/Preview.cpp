@@ -29,7 +29,9 @@ namespace
             view.right = {c, 0, -s};
             view.up = {-s * t, u, -c * t};
             view.forward = {-s * u, -t, -c * u};
-            const float distance = view.origin.z - view.pivot.z + view.halfWidth + view.halfHeight;
+            // Preserve the auto-frame radius at the first pixel of motion.
+            // Adding a fixed margin only while dragging made the depth AOV jump.
+            const float distance = view.origin.z - view.pivot.z;
             view.origin = view.pivot - view.forward * distance;
         }
         view.halfWidth /= settings.zoom;
