@@ -1,19 +1,22 @@
 # RayTracing — Project Knowledge Base
 
-**Generated:** 2026-05-28
-**Updated:**   2026-06-22 (Phase 1 完成 — Golden Image 测试, PR #55)
-**Commit:** `ea8b7fe`
-**Branch:** `master`
+## RTX 与默认示例
 
-## OVERVIEW
+- `RayTracing` 仍是默认球体示例。下文的 CPU 回退、仅自发光材质和 `Scene::Version` 只适用于该示例。
+- [Peanut Studio](docs/editor.md) 用 `xmake build peanut-editor` 构建。[CLI](docs/rtx-diagnostics.md) 用 `xmake build peanut-cli` 构建。两者共用 `peanut-rtx`、`Probe.ptx` 和线性渲染路径，支持 HDR 环境与发光三角形。RTX 失败须报告，不能回退到球体示例。
+- 修改资产或场景时核对 [快照格式](docs/scene-packet.md)。Rust 工具 `tools/peanut-assets` 通过文件与 C++ 交互；快照不保存编辑器工程。
+- 修改输入时用 `peanut-workspace-check` 测边界，用 `peanut-editor-check` 测真实投影。右拖应让近侧表面随指针移动。顶行优先，显示与拾取共用图像矩形。
+- 修改显示时用 `peanut-display-check` 测真实 GPU。`Display` 必须比 `Preview` 活得久。当前线性帧只读，后台写另一槽；校验文档和修订、成功提交显示后才能替换文档。曝光、降噪和传输方式不改变采样。
+- 修改互操作时同时核对 `InteropProtocol.h` 和 [Lean 验证](verification/README.md)。仅能力不兼容时允许明示回读。资源在途时不得释放，CUDA 和 Vulkan 各自的同步证据不能互相替代。
+- 发布主仓 gitlink 前，确认 Peanut 的目标提交已在远端可达，否则递归检出会失败。保持 ImGui 固定到 Peanut 指定的提交。
 
-GPU-accelerated real-time path tracer — C++23 + CUDA + Vulkan via Peanut (ImGui) framework. Single light source: emissive materials. No sky/env light.
+## 默认球体示例
 
 ## STRUCTURE
 
 ```
 RayTracing/
-├── RayTracing/src/        # All application code (24 files)
+├── RayTracing/src/        # Legacy renderer and shared display support
 │   ├── PeanutApp.cpp      # Entry: scene setup, ImGui UI, render dispatch
 │   ├── Renderer.cpp/h     # Orchestrator: owns FinalImage, frame counter, delegates to IRenderBackend
 │   ├── IRenderBackend.h    # Abstract backend interface (OnResize, Render, OutputDelivered, InvalidateRayDirs)
@@ -184,7 +187,7 @@ xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
 
 ## NOTES
 
-- **Catch2 unit tests (28 cases)** — covers GGX BRDF, TraceRay, PCGHash, ConvertToRGBA; CI Debug+Release pass
+- **Catch2 unit tests** — covers GGX BRDF, TraceRay, PCGHash, ConvertToRGBA; CI Debug+Release pass
 - **Single light source** — only emissive materials illuminate the scene; no env/sky light
 - **GPU accumulation** — old samples persist in buffer; use Reset button or disable Accumulate for clean re-render after ImGui changes
 
@@ -207,7 +210,7 @@ xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
 - **CUDA arch fallback** — if nvcc fails, check GPU compute capability matches `sm_XX` in `xmake.lua`
 - **ISPC arch fallback** — if ISPC not found, CPU path falls back to C++ `std::execution::par` (no SIMD)
 - **Peanut submodule** — independent fork: `https://github.com/Cle2ment/Peanut` (diverged from Walnut; freely modifiable for general-purpose improvements)
-- **ISPC** is optional. Place its distribution at `vendor/ispc/` before configuring; Setup does not download it.
+- **ISPC** is optional. Place its distribution at `vendor/ispc/` before configuring; Setup also attempts installation via `scripts/Install-ISPC.ps1`.
 - **OptiX denoiser** — requires OptiX SDK 7.0+; detected via `OptiX_ROOT` or `OPTIX_PATH` env var
 - **Vulkan-CUDA interop** — Windows-only (Win32 external memory handles); toggle via ImGui checkbox
 - **GGX Microfacet BRDF** — replaces Lambertian diffuse on all three paths (CUDA, CPU C++, ISPC SMID)
@@ -227,7 +230,7 @@ xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
 | 后续补充 | CUDA 错误检查, ISPC 溢出, Camera constexpr, 大函数拆分等 | #30-#53 |
 
 ### 质量现状
-- 28 Catch2 测试通过 (Debug + Release CI)
+- Catch2 测试通过 (Debug + Release CI)
 - 三后端一致性: CPU / GPU / ISPC 均使用 GGX VNDF BRDF + BVH 加速
 - GPU 故障自动 CPU 回退 (IRenderBackend)
 - 48 处 C-style casts -> static/reinterpret_cast
@@ -237,31 +240,3 @@ xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
 - `kPi = 3.14159265358979323846f` — replaces 11 literal occurrences + 3 `glm::pi<float>()` calls
 - 7 epsilon/roughness/threshold constexpr values
 - Included by: PathTracerCore.h, CUDARenderer.cuh. ISPC path uses local `static const float` equivalents.
-
-## 远期方向
-
-详见 `docs/superpowers/analysis/2026-06-22-multi-language-feasibility.md`。
-
-### 推荐路线（按阶段）
-
-| 阶段 | 方向 | 说明 |
-|------|------|------|
-| **P0 — 完成** | Golden Image 回归测试 | ✅ PR #55 — Python (Pillow+scikit-image) + CI 自洽比对 |
-| P1 | TypeScript 场景 DSL | Deno builder API -> `.ray.json` -> C++ `Scene::LoadFromJSON`，场景可复现/版本控制 |
-| **P1** | **Rust 场景编译器 CLI** | `clap`+`serde`+`rayon` 接收 `.ray.json`+glTF，离线 BVH 构建，输出二进制 `.rayscene` |
-| P1 | NEE / MIS 重要性采样 | Next Event Estimation + Multiple Importance Sampling，大幅降噪 |
-| P1 | Glass / Transmission BRDF | 玻璃、透明材质折射/透射 |
-| P2 | glTF 场景加载 | 标准 glTF 2.0 三角网格+PBR 材质导入 |
-| P2 | Rust 资产管线 | glTF 解析 + BVH 烘焙独立 CLI |
-| P2 | Rust 程序化场景生成 | `noise`+`rand` 生态生成地形/城市/植被散射 |
-| P2 | CI 迁移 Python / zig cc 实验 | 跨平台 CI，uv 已接入，Zig 可选验证 C++23 兼容性 |
-
-### Rust 策略
-- **推荐**：独立 CLI 工具链（场景编译器、资产管线、BVH 构建库、程序化场景生成）— 零 FFI 耦合
-- **不推荐**：替代 CUDA/ISPC/C++ 核心渲染路径、wgpu 渲染后端
-
-### 不推荐
-- Rust/Zig 替代 CUDA 内核或 ISPC — 现有方案已是最优
-- Rust wgpu 渲染后端 — 需完整重写 GPU 路径
-- Web 预览 / 远程控制 — 与核心目标正交
-

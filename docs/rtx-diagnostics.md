@@ -1,5 +1,7 @@
 # RTX 场景求交和诊断图
 
+需要交互式导入、选取实例或检查显示路径时，见 [Peanut Studio](editor.md)。CLI 使用原始线性结果，不应用编辑器的显示降噪。
+
 从仓库根目录运行。需要 Windows x64、CUDA、OptiX SDK 9.1、支持 OptiX 的 NVIDIA 驱动和 Rust Stable。
 `peanut.exe` 从自身目录读取 `Probe.ptx`。下面的示例使用 Release 配置。
 

@@ -19,6 +19,10 @@
 
 ## Vue d'ensemble
 
+[Peanut Studio](editor.md) est l’éditeur RTX pour Windows. Il ouvre les fichiers glTF, GLB et `.rayscene`. Après installation de CUDA, d’OptiX 9.1, de Vulkan, de Rust stable et des sous-modules, exécutez `xmake build peanut-editor` puis `xmake run peanut-editor`. En cadrage automatique, faites glisser la souris avec le bouton droit pour tourner autour du modèle. Le débruitage et le partage CUDA/Vulkan ne concernent que l’affichage. Les modifications sont perdues au changement de scène ou à la fermeture. Pour le rendu hors ligne, consultez le [guide de la CLI RTX](rtx-diagnostics.md).
+
+La cible par défaut `RayTracing` et le repli sur le CPU décrits ci-dessous concernent la démo de sphères.
+
 Un traceur de chemins interactif en temps réel construit avec C++23 sur le framework d'application [Peanut](https://github.com/Cle2ment/Peanut). **Accéléré par GPU via NVIDIA CUDA** et **accéléré par CPU via Intel ISPC** — l'ensemble du pipeline de path tracing s'exécute sur le GPU lorsque CUDA est disponible, avec un repli SIMD CPU via ISPC (AVX2).
 
 ### Backends de rendu

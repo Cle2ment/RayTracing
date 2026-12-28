@@ -19,6 +19,10 @@
 
 ## 概述
 
+[Peanut Studio](editor.md) 是 Windows RTX 场景编辑器，可打开 glTF、GLB 和 `.rayscene`。准备好 CUDA、OptiX 9.1、Vulkan、Rust stable 和子模块后，运行 `xmake build peanut-editor` 和 `xmake run peanut-editor`。在自动取景下右拖环绕，可切换显示降噪和 CUDA/Vulkan 互操作。编辑只保留在内存中，切换场景或退出后丢失。离线渲染见 [RTX 命令行](rtx-diagnostics.md)。
+
+默认目标 `RayTracing` 和下文的 CPU 回退仅适用于球体示例。
+
 一个基于 [Peanut](https://github.com/Cle2ment/Peanut) 应用框架、使用 C++23 构建的实时交互式路径追踪器。**通过 NVIDIA CUDA 实现 GPU 加速**，并**通过 Intel ISPC 实现 CPU 加速**——当 CUDA 可用时，整个路径追踪管线都在 GPU 上运行；否则通过 ISPC（AVX2）回退到 CPU SIMD。
 
 ### 渲染后端
