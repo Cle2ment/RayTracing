@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Workspace.h"
+#include "../src/InteropProtocol.h"
 #include "../tools/Offline.h"
 #include "../tools/View.h"
 #include "../optix/EnvironmentMap.h"
@@ -45,11 +46,7 @@ namespace studio
         const std::filesystem::path& SkyFile() const { return m_SkyFile; }
 
     private:
-        struct Version
-        {
-            uint64_t document{}, revision{};
-            bool operator==(const Version&) const = default;
-        };
+        using Version = rt::display::Version;
         struct Storage
         {
             rt::ScenePacket packet;

@@ -87,3 +87,20 @@ uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py 
 
 这些证明不覆盖实际浮点舍入、完整 GGX 的能量守恒、随机源独立性或驱动。
 有限反弹上限会截断光路；单个场景通过误差阈值不表示整个渲染器无偏。
+
+## CUDA/Vulkan 显示交接（FV5）
+
+在仓库根目录执行 `python -B scripts/verify_interop.py`。需要 Lean 和支持 C++20 的 `g++`，不需要 GPU。
+`Interop.lean` 对单个共享缓冲区建模；`InteropAudit.lean` 独立检查转移表和定理类型，传递公理只允许 `propext`。
+
+1. Vulkan 释放缓冲区并发出 free。确认提交完成后，CUDA 才能排队等待 free、写入并发出 ready。
+2. CUDA 同步成功后，Vulkan 才能等待 ready、取得所有权、复制和再次释放。仅发出信号不等于确认完成。
+3. 写入中途放弃时，必须确认 CUDA 已排空才能退役。拒绝的转移不推进状态；销毁后不接受任何事件。
+4. 帧门独立比较文档身份和修订号。任一不同都拒绝发布，包括换文档但修订号相同的情况。
+
+`InteropMain.lean` 和 `interop.cpp` 接收状态、事件及两对版本号，输出下一状态（8 代表拒绝）和帧门结果。
+9 个状态码 × 9 个事件码 × 8 组版本构成 648 个对照，含无效编码和 64 位边界。
+5 个负控分别模拟漏等 fence、漏同步、过早销毁、跨文档发布及修订号截断。
+
+模型把成功的等待和排空作为前提，不证明驱动、设备丢失后的清理、双槽调度或文档回滚。
+这些实现边界需要另做[实机检查](../docs/editor.md#rtx-显示与窗口)。

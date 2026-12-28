@@ -49,16 +49,16 @@ void CUDABackend::Render(
 			m_Interop = std::make_unique<VkCUDAInterop>(width, height);
 			m_Session.SetExternalOutput(m_Interop->GetCUDADevicePtr());
 		}
-		catch (const VkCUDAInterop::UnrecoverableCUDAError& error)
+		catch (const VkCUDAInterop::Unavailable& error)
+		{
+			std::fprintf(stderr, "[Interop] Falling back to CUDA readback: %s\n", error.what());
+			EnableInterop = false;
+		}
+		catch (const std::exception& error)
 		{
 			EnableInterop = false;
 			FailInterop(error.what());
 			return;
-		}
-		catch (const std::exception& error)
-		{
-			std::fprintf(stderr, "[Interop] Falling back to CUDA readback: %s\n", error.what());
-			EnableInterop = false;
 		}
 	}
 	if (!IsValid())
@@ -152,6 +152,7 @@ void CUDABackend::SubmitInteropFrame(cudaStream_t stream)
 	if (!IsValid())
 		return; // Never submit a Vulkan wait for a signal that may not have completed.
 
+	m_Interop->ConfirmCUDAReady();
 	m_Interop->SubmitUpload(m_DestinationImage);
 	m_InteropOutputSubmitted = true;
 	if (!m_InteropLogged)

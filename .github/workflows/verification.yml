@@ -22,6 +22,8 @@ jobs:
         run: python3 -B scripts/verify_pixel_index.py
       - name: Compare the exact transport model with production shading arithmetic
         run: python3 -B scripts/verify_transport.py
+      - name: Compare display ownership and frame acceptance with Lean
+        run: python3 -B scripts/verify_interop.py
       - name: Check the CPU asset importer and compare indexing with Lean
         working-directory: tools/peanut-assets
         run: |
