@@ -278,28 +278,41 @@ target("peanut-workspace-check")
 target_end()
 
 -- Keep the legacy sphere application as the default until editor acceptance.
-for _, program in ipairs({"peanut-editor", "peanut-editor-check"}) do
+for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-display-check"}) do
     target(program)
         set_default(false)
         if cuda and optix and peanut_ready then
             set_kind("binary")
-            set_languages("c++23")
+            local host = {languages = "c++23"}
             add_deps("peanut-rtx", "peanut-assets")
-            add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/Preview.cpp", "RayTracing/editor/Import.cpp")
+            add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/Preview.cpp", "RayTracing/editor/Import.cpp", host)
             add_packages("glm")
             add_links("ole32", "uuid", "user32")
             add_cxflags("/utf-8", "/EHsc", "/W4")
             add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
-            if program == "peanut-editor" then
+            if program ~= "peanut-editor-check" then
                 add_deps("Peanut")
-                add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp")
+                if program == "peanut-editor" then
+                    add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp", host)
+                else
+                    add_files("RayTracing/editor/tests/DisplayTests.cpp", host)
+                end
+                add_files("RayTracing/editor/Display.cpp", "RayTracing/src/VkCUDAInterop.cpp",
+                          "RayTracing/src/OptiXDenoiser.cpp", host)
+                add_files("RayTracing/editor/DisplayKernel.cu", {languages = "c++20"})
+                for _, arch in ipairs({"75", "86", "89", "120"}) do
+                    add_cugencodes("compute_" .. arch, "sm_" .. arch)
+                end
+                add_defines("PN_OPTIX", "PN_SHARED_OPTIX_TABLE")
+                add_includedirs(optix, path.join(cuda, "include"))
+                add_links("cudart")
                 add_packages("glfw")
                 add_includedirs("Peanut/Peanut/src", "Peanut/vendor/imgui", path.join(vulkan_sdk, "Include"))
                 add_linkdirs(path.join(vulkan_sdk, "Lib"))
                 add_links("vulkan-1", "Dwmapi", "opengl32", "gdi32", "shell32")
                 add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE")
             else
-                add_files("RayTracing/editor/tests/EditorTests.cpp")
+                add_files("RayTracing/editor/tests/EditorTests.cpp", host)
             end
             after_build(function (target)
                 os.cp("tools/peanut-assets/target/release/peanut-assets.exe", target:targetdir())

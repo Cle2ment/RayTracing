@@ -628,6 +628,17 @@ namespace studio
 			ImGui::PopFont();
 		}
 
+		void OptionHint(const Metrics& ui, const char* text)
+		{
+			ui.PushFont(12);
+			ImGui::PushStyleColor(ImGuiCol_Text, Color(kMuted));
+			ImGui::PushTextWrapPos(0);
+			ImGui::TextUnformatted(text);
+			ImGui::PopTextWrapPos();
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
+
 		int ResizeName(ImGuiInputTextCallbackData* data)
 		{
 			auto& value = *static_cast<std::string*>(data->UserData);
@@ -900,6 +911,17 @@ namespace studio
 			actions.display |= FloatField("Exposure (EV)", state.exposure, .025f, -8, 8, "%+.2f").changed;
 			actions.render |= IntField("Samples per pixel", state.samples, 1, 64);
 			actions.render |= IntField("Max bounces", state.bounces, 1, 12);
+
+			Section(ui, "Display");
+			actions.display |= ImGui::Checkbox("Denoise", &state.denoise);
+			OptionHint(ui, "Denoises the full-resolution image when the view is still. Fast previews use the raw image.");
+
+			const float labelWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+				ImGui::CalcTextSize("CUDA/Vulkan interop").x;
+			const bool fits = ImGui::GetContentRegionAvail().x >= labelWidth;
+			actions.display |= ImGui::Checkbox(fits ? "CUDA/Vulkan interop###Interop" : "GPU interop###Interop",
+				&state.interop);
+			OptionHint(ui, "Shares the preview image directly between CUDA and Vulkan when supported.");
 		}
 
 		void Inspector(const Metrics& ui, PanelState& state, Actions& actions)

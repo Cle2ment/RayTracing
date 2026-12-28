@@ -6,7 +6,9 @@
 #include "../tools/View.h"
 #include "../optix/EnvironmentMap.h"
 
+#include <array>
 #include <chrono>
+#include <functional>
 #include <future>
 #include <stop_token>
 #include <memory>
@@ -14,10 +16,17 @@
 
 namespace studio
 {
+    struct DisplayTargets
+    {
+        std::array<std::uint64_t, 2> slots{};
+        std::uint64_t capacity{}; // pixels per slot, zero for host-only rendering
+    };
+
     struct PreviewSettings
     {
         rt::RenderSettings render;
         float yaw{}, pitch{}, zoom = 1;
+        DisplayTargets targets;
     };
 
     // Only the worker touches the heavy packet. The UI edits a separate, lightweight
@@ -34,7 +43,10 @@ namespace studio
         unsigned Width() const { return m_Width; }
         unsigned Height() const { return m_Height; }
         const rt::TraceMetrics& Metrics() const { return m_Metrics; }
-        bool Update(const PreviewSettings& settings);
+        // Present a current candidate before replacing the document, film and picks.
+        // A throwing callback rejects the candidate and keeps the previous image.
+        using Present = std::function<void(const rt::Frame&, unsigned, unsigned)>;
+        bool Update(const PreviewSettings& settings, const Present& present = {});
         bool Busy() const { return m_Interactive || m_Queued || m_Work.valid(); }
         bool Pickable() const { return !m_Dirty && m_Presented == m_Requested && !m_Frame.layers.empty(); }
         uint64_t Pick(unsigned x, unsigned y) const;

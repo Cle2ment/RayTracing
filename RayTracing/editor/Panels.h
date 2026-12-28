@@ -17,6 +17,7 @@ namespace studio
 		float exposure{}, intensity = 1, rotation{}, yaw{}, pitch{}, zoom = 1;
 		std::uint64_t camera{}, document{};
 		int samples = 8, bounces = 4;
+		bool denoise = false, interop = true;
 	};
 
 	struct Actions

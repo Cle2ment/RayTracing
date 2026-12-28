@@ -125,7 +125,7 @@ namespace
 
         rt::Frame Render(const rt::ScenePacket& packet, const rt::View& view,
                          const std::shared_ptr<const rt::EnvironmentMap>& sky, const rt::RenderSettings& options,
-                         uint64_t identity, Changes dirty, std::stop_token stop)
+                         uint64_t identity, Changes dirty, std::stop_token stop, uint64_t output)
         {
             const auto path = rt::MakePathSettings(view, options);
             if (identity != document)
@@ -150,7 +150,7 @@ namespace
             if (dirty.instances || dirty.materials || dirty.lights)
                 session->UpdateScene(packet, dirty.instances, dirty.materials, dirty.lights);
             session->SetPath(path);
-            return rt::RenderPass(*session, view, options, stop);
+            return rt::RenderPass(*session, view, options, stop, output);
         }
     };
 }
@@ -272,6 +272,16 @@ void Preview::Start(PreviewSettings settings)
     }
     m_LaunchWidth = settings.render.width;
     m_LaunchHeight = settings.render.height;
+    // A cancelled render may have written any prefix of its destination.
+    // Never let the worker write the frame used for display-only edits.
+    uint64_t output = 0;
+    if (settings.targets.capacity)
+    {
+        const auto [a, b] = settings.targets.slots;
+        if (!a || !b || a == b || uint64_t{m_LaunchWidth} * m_LaunchHeight > settings.targets.capacity)
+            throw std::invalid_argument("Invalid device display targets");
+        output = m_Frame.deviceOutput == a ? b : a;
+    }
     // The previous future is consumed before Start. Recreate absolute transforms
     // on a camera switch rather than undoing a lossy floating-point translation.
     const bool edit = m_OpenScene.empty() && m_Document
@@ -279,7 +289,7 @@ void Preview::Start(PreviewSettings settings)
     auto objects = edit ? m_Document->Objects() : std::vector<rt::Object>{};
     auto materials = edit ? m_Document->materials : std::vector<rt::Material>{};
     m_Work = m_Worker->Submit(Worker::Task{
-        [settings, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
+        [settings, output, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
          objects = std::move(objects), materials = std::move(materials), identity = m_Running.document,
          stop = m_Stop.get_token()](Renderer& renderer) mutable {
             Result out;
@@ -324,7 +334,7 @@ void Preview::Start(PreviewSettings settings)
                 }
                 try
                 {
-                    out.frame = renderer.Render(packet, view, out.sky, options, identity, dirty, stop);
+                    out.frame = renderer.Render(packet, view, out.sky, options, identity, dirty, stop, output);
                     out.metrics = renderer.session->Metrics();
                 }
                 catch (...)
@@ -339,7 +349,7 @@ void Preview::Start(PreviewSettings settings)
         }});
 }
 
-bool Preview::Update(const PreviewSettings& settings)
+bool Preview::Update(const PreviewSettings& settings, const Present& present)
 {
     using namespace std::chrono_literals;
     if (m_Interactive && !m_Work.valid() && !m_Queued && std::chrono::steady_clock::now() >= m_RefineAt)
@@ -355,6 +365,8 @@ bool Preview::Update(const PreviewSettings& settings)
             auto result = m_Work.get();
             if (m_Running == m_Requested)
             {
+                if (present && result.frame.deviceOutput)
+                    present(result.frame, m_LaunchWidth, m_LaunchHeight);
                 if (result.replacement)
                 {
                     m_Document = std::move(result.replacement);
@@ -399,8 +411,10 @@ bool Preview::Update(const PreviewSettings& settings)
                 if (m_Dirty && m_Document)
                     Request(false);
             }
-            throw;
         }
+        // Cancellation returns an empty result. An actual failure, even from
+        // superseded work, must reach the caller without losing the new request.
+        throw;
     }
     return presented;
 }

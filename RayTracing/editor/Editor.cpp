@@ -1,17 +1,16 @@
 #include "Import.h"
 #include "Panels.h"
 #include "Preview.h"
-#include "../tools/ImageOutput.h"
+#include "Display.h"
 
 #include <Peanut/Application.h>
-#include <Peanut/Image.h>
 #include <Windows.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
-#include <array>
-#include <cmath>
+#include <chrono>
 #include <iostream>
+#include <string_view>
 #include <stdexcept>
 #include <utility>
 
@@ -28,6 +27,10 @@ static std::string Utf8(const fs::path& file)
 class Editor final : public Peanut::Layer
 {
 public:
+    using Clock = std::chrono::steady_clock;
+
+    explicit Editor(Clock::time_point start) : m_TimingStart(start) {}
+
     void OnAttach() override
     {
         auto& io = ImGui::GetIO();
@@ -70,7 +73,7 @@ public:
         auto* window = Peanut::Application::Get().GetWindowHandle();
         glfwSetDropCallback(window, nullptr);
         glfwSetWindowUserPointer(window, nullptr);
-        m_Images = {};
+        m_UI.texture = nullptr;
     }
 
     void Open(const std::vector<fs::path>& files)
@@ -92,15 +95,27 @@ public:
     {
         try
         {
+            // OnUpdate runs after the previous GUI iteration submitted its swapchain image.
+            // This measures application delivery, not physical scan-out.
+            if (m_LogFrame)
+            {
+                const auto elapsed = Clock::now() - m_TimingStart;
+                std::cout << "window_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
+                          << " width=" << m_UI.width << " interop=" << m_UsedInterop << '\n';
+                m_LogFrame = false;
+            }
             if (!m_Preview.Busy())
                 return;
             PreviewSettings settings;
             settings.render = {kWidth, kHeight, static_cast<unsigned>(m_UI.samples), 42,
                 static_cast<unsigned>(m_UI.bounces), 64, m_UI.camera, m_UI.intensity, m_UI.rotation, true};
+            settings.targets = m_Display.Targets();
             settings.yaw = m_UI.yaw;
             settings.pitch = m_UI.pitch;
             settings.zoom = m_UI.zoom;
-            if (!m_Preview.Update(settings))
+            if (!m_Preview.Update(settings, [this](const rt::Frame& frame, unsigned width, unsigned height) {
+                Present(frame, width, height);
+            }))
                 return;
             if (m_UI.document != m_Preview.Identity())
             {
@@ -115,9 +130,6 @@ public:
                 m_UI.environmentName = Utf8(m_Preview.SkyFile().filename());
             if (m_UI.scene)
             {
-                m_UI.width = m_Preview.Width();
-                m_UI.height = m_Preview.Height();
-                Present();
                 if (m_Preview.Interactive())
                     return;
                 std::cout << "Presented document " << m_UI.document << ": " << m_UI.sceneName
@@ -134,13 +146,24 @@ public:
     void OnUIRender() override
     {
         m_UI.busy = m_Preview.Busy();
-        m_UI.pickable = m_Preview.Pickable();
+        m_UI.pickable = m_UI.texture && m_Preview.Pickable();
         m_UI.status = m_Preview.Interactive() ? "Interactive preview  /  1 spp"
             : m_UI.busy ? "Updating preview..."
-            : (m_UI.scene ? "Preview ready  /  GPU readback" : "Drop a scene or open a file");
+            : !m_UI.scene ? "Drop a scene or open a file"
+            : !m_UI.texture ? "Preview unavailable"
+            : m_UsedInterop ? "Preview ready  /  CUDA-Vulkan" : "Preview ready  /  GPU readback";
         try
         {
             const auto actions = Draw(m_UI);
+            if (m_TimingStart != Clock::time_point{} && (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
+                || ImGui::IsMouseReleased(ImGuiMouseButton_Right)))
+            {
+                const auto& io = ImGui::GetIO();
+                const auto elapsed = Clock::now() - m_TimingStart;
+                std::cout << "pointer_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
+                          << " down=" << io.MouseDown[ImGuiMouseButton_Right] << " x=" << io.MousePos.x
+                          << " y=" << io.MousePos.y << " yaw=" << m_UI.yaw << " pitch=" << m_UI.pitch << '\n';
+            }
             if (actions.dismiss)
                 m_UI.error.clear();
             if (actions.pickX >= 0 && actions.pickY >= 0 && m_UI.pickable)
@@ -149,8 +172,8 @@ public:
                                                static_cast<unsigned>(actions.pickY));
                 m_UI.scene->Select(id);
             }
-            if (actions.display && m_UI.texture)
-                Present();
+            if (actions.display && m_Preview.Frame().deviceOutput)
+                Present(m_Preview.Frame(), m_Preview.Width(), m_Preview.Height());
             if (actions.render && m_UI.scene)
             {
                 m_UI.error.clear();
@@ -178,22 +201,19 @@ public:
 private:
     static constexpr unsigned kWidth = 800, kHeight = 600;
 
-    void Present()
+    void Present(const rt::Frame& frame, unsigned width, unsigned height)
     {
-        const auto& linear = m_Preview.Frame().beauty;
-        const double gain = std::exp2(static_cast<double>(m_UI.exposure));
-        m_Pixels.resize(linear.size());
-        for (size_t i = 0; i < linear.size(); ++i)
+        const auto presented = m_Display.Present(frame, width, height, m_UI.exposure, m_UI.denoise, m_UI.interop);
+        m_UI.width = width;
+        m_UI.height = height;
+        m_UI.texture = presented.texture;
+        m_UsedInterop = presented.interop;
+        m_LogFrame = m_TimingStart != Clock::time_point{};
+        if (!presented.warning.empty())
         {
-            const auto rgb = Peanut::CLI::PreviewColor(linear[i], gain);
-            m_Pixels[i] = {rgb[0], rgb[1], rgb[2], 255};
+            m_UI.interop = false;
+            m_UI.error = presented.warning;
         }
-        // Keep both display textures alive across drag/release transitions.
-        auto& image = m_Images[m_UI.width == kWidth ? 0 : 1];
-        if (!image)
-            image = std::make_unique<Peanut::Image>(m_UI.width, m_UI.height, Peanut::ImageFormat::RGBA);
-        image->SetData(m_Pixels.data());
-        m_UI.texture = image->GetDescriptorSet();
     }
 
     void Fail(const std::exception& error)
@@ -202,10 +222,12 @@ private:
         std::cerr << "Editor: " << error.what() << '\n';
     }
 
+    Clock::time_point m_TimingStart;
+    bool m_LogFrame{};
     PanelState m_UI;
-    Preview m_Preview;
-    std::array<std::unique_ptr<Peanut::Image>, 2> m_Images;
-    std::vector<std::array<unsigned char, 4>> m_Pixels;
+    Display m_Display{kWidth, kHeight};
+    Preview m_Preview; // Joins the worker before Display releases the linear slots.
+    bool m_UsedInterop{};
 };
 }
 
@@ -213,11 +235,14 @@ int wmain(int argc, wchar_t** argv)
 {
     try
     {
+        const bool timings = argc > 1 && std::wstring_view(argv[1]) == L"--timings";
+        const auto start = timings ? studio::Editor::Clock::now() : studio::Editor::Clock::time_point{};
         Peanut::Application app({"Peanut Studio", 1440, 860});
-        auto editor = std::make_shared<studio::Editor>();
+        auto editor = std::make_shared<studio::Editor>(start);
         app.PushLayer(editor);
-        if (argc > 1)
-            editor->Open(std::vector<std::filesystem::path>(argv + 1, argv + argc));
+        const int first = timings ? 2 : 1;
+        if (argc > first)
+            editor->Open(std::vector<std::filesystem::path>(argv + first, argv + argc));
         app.Run();
         return 0;
     }
