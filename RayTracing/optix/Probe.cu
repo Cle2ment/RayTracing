@@ -1,4 +1,5 @@
 #include "LaunchParams.h"
+#include "PathTrace.cuh"
 #include "Integrator.cuh"
 #include "Materials.cuh"
 #include "PixelIndex.h"
@@ -20,6 +21,11 @@ extern "C" __global__ void __raygen__probe()
 		return;
 	}
 	const rt::ProbeRay ray = params.rays[index];
+	if (params.path.bounces)
+	{
+		rt::path::RenderPixel(params, ray, index);
+		return;
+	}
 	rt::integrator::TraceSurface(params, ray, index);
 	if (params.environment.output)
 		params.environment.output[index] = rt::integrator::DirectEnvironment(params.environment, params.scene, ray,
@@ -29,7 +35,7 @@ extern "C" __global__ void __raygen__probe()
 extern "C" __global__ void __miss__probe()
 {
 	const unsigned index = optixGetPayload_0();
-	if (index == rt::integrator::kShadowPayload)
+	if (rt::integrator::IsShadow(index, params.path))
 	{
 		optixSetPayload_0(0);
 		return;
@@ -65,12 +71,17 @@ extern "C" __global__ void __anyhit__material()
 		return;
 	const unsigned instance = optixGetInstanceIndex();
 	const unsigned primitive = optixGetPrimitiveIndex();
-	if (optixGetPayload_0() == rt::integrator::kShadowPayload)
+	const unsigned payload = optixGetPayload_0();
+	if (params.path.bounces || payload == rt::integrator::kShadowPayload)
 	{
 		const auto pixel = optixGetLaunchIndex();
 		const auto& source = params.hits[rt::PixelIndex(pixel.x, pixel.y, optixGetLaunchDimensions().x)];
 		// A ray leaving a planar triangle cannot hit that same triangle again.
-		if (source.instanceId == optixGetInstanceId() && source.primitiveIndex == primitive)
+		const unsigned target = payload & ~rt::integrator::kShadowBit;
+		const auto& path = params.path;
+		const bool endpoint = (payload & rt::integrator::kShadowBit) && target < path.lightCount
+			&& path.lights[target].instance == instance && path.lights[target].primitive == primitive;
+		if (endpoint || (source.hit && source.instanceId == optixGetInstanceId() && source.primitiveIndex == primitive))
 		{
 			optixIgnoreIntersection();
 			return;

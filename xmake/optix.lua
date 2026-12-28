@@ -9,10 +9,11 @@ rule("rt.optix_ptx")
         local output = path.join(target:targetdir(), "Probe.ptx")
         local args = {"--ptx", "--std=c++17", "--gpu-architecture=compute_75",
                       "-I" .. include, source, "-o", output}
-        local files = {source, "RayTracing/optix/Probe.h", "RayTracing/optix/LaunchParams.h",
-                       "RayTracing/optix/Materials.h", "RayTracing/optix/Materials.cuh",
-                       "RayTracing/optix/Environment.h", "RayTracing/optix/Environment.cuh",
-                       "RayTracing/optix/Integrator.cuh", "RayTracing/optix/PixelIndex.h", "xmake/optix.lua", nvcc}
+        -- Track device code and its shared layouts, including newly added integrator headers.
+        local files = {source, "xmake/optix.lua", nvcc}
+        for _, pattern in ipairs({"*.h", "*.cuh"}) do
+            table.join2(files, os.files(path.join(path.directory(source), pattern)))
+        end
         table.join2(files, os.files(path.join(include, "**.h")))
         table.sort(files)
         depend.on_changed(function ()

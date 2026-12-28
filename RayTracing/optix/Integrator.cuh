@@ -13,6 +13,14 @@ namespace rt::integrator
 	// A valid launch can have at most ~0u pixels, so this is not a pixel index.
 	inline constexpr unsigned kShadowPayload = ~0u;
 
+	// Only path launches encode a sampled emitter in the high-bit shadow range.
+	// Probe launches keep all 32 index bits except the original miss sentinel.
+	inline constexpr unsigned kShadowBit = 1u << 31;
+	__device__ inline bool IsShadow(unsigned payload, const PathLaunch& path)
+	{
+		return payload == kShadowPayload || (path.bounces && (payload & kShadowBit));
+	}
+
 	__device__ inline void TraceSurface(const LaunchParams& launch, const ProbeRay& ray, unsigned index)
 	{
 		unsigned payload = index;
@@ -44,10 +52,16 @@ namespace rt::integrator
 		return n == 0 || !isfinite(p) ? p : nextafterf(p, n > 0 ? FLT_MAX : -FLT_MAX);
 	}
 
-	__device__ inline bool Visible(OptixTraversableHandle scene, Vec3 origin, Vec3 direction)
+	__device__ inline Vec3 OffsetOrigin(Vec3 p, Vec3 ng)
 	{
-		unsigned payload = kShadowPayload; // Occluded unless miss writes zero.
-		optixTrace(scene, ToFloat3(origin), ToFloat3(direction), 0.0f, FLT_MAX, 0.0f, 0xff,
+		return {OffsetCoordinate(p.x, ng.x), OffsetCoordinate(p.y, ng.y), OffsetCoordinate(p.z, ng.z)};
+	}
+
+	__device__ inline bool Visible(OptixTraversableHandle scene, Vec3 origin, Vec3 direction,
+		float limit = FLT_MAX, unsigned target = kShadowPayload)
+	{
+		unsigned payload = kShadowBit | target; // Occluded unless miss writes zero.
+		optixTrace(scene, ToFloat3(origin), ToFloat3(direction), 0.0f, limit, 0.0f, 0xff,
 			OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT | OPTIX_RAY_FLAG_DISABLE_CLOSESTHIT,
 			0, 1, 0, payload);
 		return payload == 0;
@@ -83,7 +97,7 @@ namespace rt::integrator
 		// Closest-hit stored the surface point in this pixel's slot before
 		// raygen replaces it with the final radiance.
 		const Vec3 p = env.output[index];
-		const Vec3 origin{OffsetCoordinate(p.x, ng.x), OffsetCoordinate(p.y, ng.y), OffsetCoordinate(p.z, ng.z)};
+		const Vec3 origin = OffsetOrigin(p, ng);
 		if (!Finite(origin))
 			return InvalidLighting();
 

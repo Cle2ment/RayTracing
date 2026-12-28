@@ -1,5 +1,6 @@
 #include "TraceSession.h"
 #include "EnvironmentMap.h"
+#include "TriangleLights.h"
 #include "LaunchParams.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
@@ -293,7 +294,9 @@ namespace rt
 		OptixShaderBindingTable sbt{};
 		std::unordered_map<unsigned, MeshGas> meshGas;
 		MaterialResources shading;
-		Buffer sky, radiance;
+		Buffer sky, radiance, emitters, accumulation;
+		unsigned batchSamples{};
+		PathLaunch path{};
 		EnvironmentLaunch environment{};
 		Buffer records, geometries, ias, rays, hits, params;
 		OptixTraversableHandle scene{};
@@ -307,7 +310,7 @@ namespace rt
 				reinterpret_cast<const ProbeRay*>(rays.data), reinterpret_cast<ProbeHit*>(hits.data),
 				instanceCount, indicesOnly, shading.table,
 				sample ? reinterpret_cast<MaterialSample*>(shading.samples.data) : nullptr,
-				lighting
+				lighting, lighting.output ? path : PathLaunch{}
 			};
 			params.Upload(&launch, sizeof(launch));
 			OPTIX(optixLaunch(pipeline, nullptr, params.data, sizeof(launch), &sbt, width, height, 1));
@@ -499,7 +502,7 @@ namespace rt
 	}
 
 	TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
-		const EnvironmentMap& map) : TraceSession(scene, ptxFile, true)
+		const EnvironmentMap& map, PathSettings settings) : TraceSession(scene, ptxFile, true)
 	{
 		if (!ValidLaunch(map.width, map.height, map.texels.size()))
 			throw std::invalid_argument("Invalid environment dimensions");
@@ -507,6 +510,17 @@ namespace rt
 		state.environment.texels = UploadTable(state.sky, map.texels);
 		state.environment.width = map.width;
 		state.environment.height = map.height;
+		if (settings.bounces)
+		{
+			if (settings.bounces > 32)
+				throw std::invalid_argument("Path bounces must be in 1..32");
+			if (!settings.batchSamples || settings.batchSamples > 512)
+				throw std::invalid_argument("Path batch samples must be in 1..512");
+			const auto lights = BuildTriangleLights(scene);
+			state.batchSamples = settings.batchSamples;
+			state.path = {UploadTable(state.emitters, lights), static_cast<unsigned>(lights.size()),
+				settings.bounces, nullptr, settings.dx, settings.dy, 0};
+		}
 	}
 
 	void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
@@ -514,7 +528,7 @@ namespace rt
 	{
 		auto& state = *m_State;
 		auto lighting = state.environment;
-		if (!lighting.texels || rays.empty() || rays.size() != output.size()
+		if (!lighting.texels || rays.empty() || rays.size() >= (1u << 31) || rays.size() != output.size()
 			|| rays.size() > 0xffffffffu - firstPixel || !samples || samples > 65536
 			|| !std::isfinite(maxDistance) || maxDistance < 0)
 			throw std::invalid_argument("Invalid environment launch");
@@ -528,7 +542,20 @@ namespace rt
 		lighting.seed = seed;
 		lighting.firstPixel = firstPixel;
 		lighting.maxDistance = maxDistance;
-		state.Launch(static_cast<unsigned>(rays.size()), 1, false, true, lighting);
+		const auto count = static_cast<unsigned>(rays.size());
+		if (state.path.bounces)
+		{
+			state.accumulation.Reserve(rays.size() * 3 * sizeof(double));
+			state.path.accumulation = reinterpret_cast<double*>(state.accumulation.data);
+			for (unsigned first = 0; first < samples; first += state.batchSamples)
+			{
+				state.path.firstSample = first;
+				lighting.samples = std::min(state.batchSamples, samples - first);
+				state.Launch(count, 1, false, true, lighting);
+			}
+		}
+		else
+			state.Launch(count, 1, false, true, lighting);
 		CUDA(cuMemcpyDtoH(output.data(), state.radiance.data, output.size_bytes()));
 		for (const auto& c : output)
 			if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)

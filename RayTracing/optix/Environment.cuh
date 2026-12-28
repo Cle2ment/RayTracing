@@ -44,7 +44,7 @@ namespace rt::env
 		return {invalid, invalid, invalid};
 	}
 
-	__device__ inline Vec3 Background(const EnvironmentLaunch& env, Vec3 direction, double length)
+	__device__ inline const EnvironmentTexel& Lookup(const EnvironmentLaunch& env, Vec3 direction, double length)
 	{
 		double u = atan2(static_cast<double>(direction.z), static_cast<double>(direction.x)) / (2 * kPi);
 		u -= floor(u);
@@ -52,7 +52,12 @@ namespace rt::env
 		const double v = acos(fmax(-1.0, fmin(1.0, y))) / kPi;
 		const unsigned col = min(static_cast<unsigned>(u * env.width), env.width - 1);
 		const unsigned row = min(static_cast<unsigned>(v * env.height), env.height - 1);
-		return env.texels[row * env.width + col].radiance;
+		return env.texels[row * env.width + col];
+	}
+
+	__device__ inline Vec3 Background(const EnvironmentLaunch& env, Vec3 direction, double length)
+	{
+		return Lookup(env, direction, length).radiance;
 	}
 
 	__device__ inline Vec3 SampleDirection(const EnvironmentLaunch& env, unsigned texel, Random& rng)

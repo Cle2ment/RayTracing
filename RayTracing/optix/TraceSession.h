@@ -18,6 +18,13 @@ namespace rt
 		std::vector<Triangle> triangles;
 	};
 
+	struct PathSettings
+	{
+		unsigned bounces = 0; // Zero selects the direct HDR reference.
+		unsigned batchSamples = 64;
+		ProbeRay dx{}, dy{}; // One pixel step in camera ray space.
+	};
+
 	// One or more instances of the supplied meshes. Trace returns pixels in launch order.
 	// Create, trace and destroy on one thread; the session keeps its CUDA context current.
 	class TraceSession
@@ -28,7 +35,8 @@ namespace rt
 		TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
 			const std::filesystem::path& ptxFile);
 		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, bool materials);
-		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, const EnvironmentMap& map);
+		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
+			const EnvironmentMap& map, PathSettings settings = {});
 		~TraceSession();
 
 		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
