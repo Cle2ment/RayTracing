@@ -300,26 +300,35 @@ int Run(int argc, char** argv)
     const bool trace = argc == 3 && (command == "trace" || sample);
     const bool diagnose = (argc == 6 || argc == 7) && (command == "diagnose" || materials);
     const bool environment = (argc == 9 || argc == 10) && command == "environment";
+    constexpr std::string_view batchFlag = "--batch-spp=";
+    const std::string_view last = argc > 1 ? argv[argc - 1] : "";
+    const bool hasBatch = command == "path" && last.starts_with(batchFlag);
+    const int positional = argc - (hasBatch ? 1 : 0);
+    const bool path = (positional == 10 || positional == 11) && command == "path";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (!trace && !diagnose && !environment && (argc < 2 || std::string_view(argv[1]) != "--probe"
+    if (!trace && !diagnose && !environment && !path && (argc < 2 || std::string_view(argv[1]) != "--probe"
         || (argc != 2 && !stress && !indices)))
     {
         std::cerr << "Usage: peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
                      "       peanut trace|sample FILE.rayscene\n"
                      "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n"
-                     "       peanut environment FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED [CAMERA_ID]\n";
+                     "       peanut environment FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED [CAMERA_ID]\n"
+                     "       peanut path FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED BOUNCES [CAMERA_ID] [--batch-spp=N]\n";
         return 1;
     }
     try
     {
-        if (environment)
+        if (environment || path)
         {
-            const auto camera = argc == 10 ? ReadUnsigned<uint64_t>(argv[9], "camera ID") : 0;
-            RenderEnvironment(argv[2], argv[3], argv[4], ReadUnsigned(argv[5], "width"),
+            const auto bounces = path ? ReadUnsigned(argv[9], "bounces") : 0;
+            const int cameraArg = path ? 10 : 9;
+            const unsigned batch = hasBatch ? ReadUnsigned(last.substr(batchFlag.size()), "batch samples") : 64;
+            const auto camera = positional > cameraArg ? ReadUnsigned<uint64_t>(argv[cameraArg], "camera ID") : 0;
+            RenderLighting(argv[2], argv[3], argv[4], ReadUnsigned(argv[5], "width"),
                 ReadUnsigned(argv[6], "height"), ReadUnsigned(argv[7], "samples"),
-                ReadUnsigned(argv[8], "seed", true), camera, ProbePtx());
+                ReadUnsigned(argv[8], "seed", true), bounces, batch, camera, ProbePtx());
         }
         else if (diagnose)
         {

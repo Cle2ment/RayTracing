@@ -127,6 +127,32 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
 这里不叠乘 AO，不计算镜面反射、间接光或发光三角形对其他物体的照明。
 因此纯金属在这个阶段只显示自身发光，不能以此判断最终的金属外观。
 
+## 多次反弹路径追踪
+
+```powershell
+& $peanut path "$run/double.rayscene" "$run/environment.hdr" "$run/path" 960 800 128 42 6
+```
+
+`path` 在 `environment` 的种子之后增加反弹上限（1–32），然后可选相机 ID。
+末尾还可加 `--batch-spp=N`（1–512，默认 64）控制一次提交的每像素样本数，不改变总采样数。
+同一设备和构建中，固定相同输入和种子，改变分批大小应得到相同线性结果。
+有指定相机时，`path` 将实例平移到相机相对坐标；自动取景则先以首个实例为原点计算包围盒。
+这能减少整体平移造成的精度损失，但不能恢复导入前已丢失的顶点或变换精度。
+每个样本重新在像素内取点。GPU 在当前像素块内跨批保留双精度和，最终输出与 `environment`
+格式相同的 `linear.pfm` 和 `preview.png`。累积不跨进程保存。
+
+- `1` 表示在相机首次命中处散射一次，仍计算下一段命中的发光或环境。第 3 次散射后开始用
+  Russian Roulette 终止路径，存活路径按存活概率补偿。相机的近远裁剪不限制后续光路。
+- 每次散射分别对环境和发光三角形进行直接光采样（NEE）。每个候选三角形按世界面积、发光因子亮度
+  和发光面数加权，并混入 1/1024 的均匀离散概率。贴图、实例覆盖和透明遮罩决定采样点实际发光量。
+  同一网格的不同实例分别计入；超过 1,048,576 个候选发光三角形时报错。
+- 光源采样和材质采样以立体角为共同度量，使用平方权重的多重重要性采样（MIS）。
+  命中三角形时只与该三角形的采样密度比较，逃逸时只与环境密度比较，相机直接看到的发光不降权。
+- 材质混合 GGX 可见法线采样和余弦漫反射。金属度控制基础反射率和漫反射占比。
+  粗糙度下限为 0.05，零粗糙度也按有限宽度高光计算。当前不支持理想镜面、玻璃透射、体积或 `BLEND`。
+
+`environment` 保留为直接漫反射参考，不含 GGX，采样也不抖动。不要把两种命令的亮度差直接当作渲染误差。
+
 ## 回归
 
 ```powershell
@@ -134,6 +160,7 @@ python -B scripts/test_scene_trace.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_diagnostics.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_gpu_materials.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_environment.py $assets $peanut
+uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py $assets $peanut
 python -B scripts/test_optix.py $peanut
 python -B scripts/verify_pixel_index.py --gpu $peanut
 ```
@@ -141,11 +168,15 @@ python -B scripts/verify_pixel_index.py --gpu $peanut
 第一项还构造一份含三份网格的场景，检查三个实例只引用两份 GAS。第二项读取实际 PNG，
 核对双实例、镜像法线、颜色、材质、深度、投影和裁剪。第三项用已知射线检查五个纹理槽、遮罩、双面、镜像和实例覆盖。
 第四项用常量环境和单个高亮纹素的解析积分核对线性输出，并检查阴影、随机种子和错误输入。
-最后两项验证旧探针与像素索引。
+第五项检查发光面、遮挡、间接光、镜面反射、路径终止与分批一致性。最后两项验证旧探针与像素索引。
 
-不依赖 GPU 的环境表校验可单独运行，使用上文生成的 P0 样本：
+不依赖 GPU 的环境表、发光三角形和 GGX 校验可单独运行，第一项使用上文生成的 P0 样本：
 
 ```powershell
 g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp RayTracing/optix/EnvironmentMap.cpp -o "$run/check-environment.exe"
 & "$run/check-environment.exe" "$run/environment.hdr"
+g++ -std=c++20 -Wall -Wextra -Werror verification/triangle_lights.cpp RayTracing/optix/TriangleLights.cpp RayTracing/optix/ScenePacket.cpp -o "$run/check-lights.exe"
+& "$run/check-lights.exe"
+g++ -std=c++20 -Wall -Wextra -Werror verification/bsdf.cpp -o "$run/check-bsdf.exe"
+& "$run/check-bsdf.exe"
 ```

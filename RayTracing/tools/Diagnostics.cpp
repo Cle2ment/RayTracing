@@ -121,6 +121,32 @@ View SelectView(const rt::ScenePacket& scene, float aspect, uint64_t camera)
     throw std::invalid_argument("Camera object ID not present in scene");
 }
 
+// Keep the path launch near its camera so float ray origins retain subpixel
+// jitter and a one-ULP shadow offset stays small relative to the geometry.
+// For automatic framing, rebase before measuring bounds, not afterwards.
+View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
+{
+    View view;
+    if (camera)
+        view = SelectView(scene, aspect, camera);
+    else if (scene.objects.empty())
+        throw std::invalid_argument("Cannot frame empty scene");
+
+    const vec3 anchor = camera ? view.origin : Column(scene.objects.front().world, 3);
+    for (auto& obj : scene.objects)
+    {
+        auto& m = obj.world;
+        m[3] -= anchor.x;
+        m[7] -= anchor.y;
+        m[11] -= anchor.z;
+        CheckFinite(Column(m, 3));
+    }
+    if (!camera)
+        return FrameScene(scene, aspect);
+    view.origin = vec3(0);
+    return view;
+}
+
 unsigned Texel(float u, unsigned wrap, unsigned size)
 {
     if (wrap == 33071)
@@ -309,21 +335,33 @@ void SaveLighting(const std::filesystem::path& output, unsigned width, unsigned 
 }
 }
 
-void RenderEnvironment(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
+void RenderLighting(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
     const std::filesystem::path& output, unsigned width, unsigned height, unsigned samples,
-    unsigned seed, uint64_t camera, const std::filesystem::path& ptx)
+    unsigned seed, unsigned bounces, unsigned batchSamples, uint64_t camera, const std::filesystem::path& ptx)
 {
     ValidateOutput(output, width, height);
     if (!samples || samples > 65536)
         throw std::invalid_argument("Environment samples must be in 1..65536");
-    const auto scene = rt::LoadScene(sceneFile);
-    const auto view = SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
+    auto scene = rt::LoadScene(sceneFile);
+    const float aspect = static_cast<float>(width) / static_cast<float>(height);
+    const auto view = bounces ? PathView(scene, aspect, camera) : SelectView(scene, aspect, camera);
     const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
-    rt::TraceSession session(scene, ptx, rt::LoadEnvironment(hdr));
+    const auto delta = [&](vec3 step) -> rt::ProbeRay {
+        const vec3 direction = view.orthographic ? vec3(0) : step;
+        const vec3 origin = view.orthographic ? step : step * view.nearClip;
+        CheckFinite(direction);
+        CheckFinite(origin);
+        return {Packed(origin), Packed(direction)};
+    };
+    const rt::PathSettings settings{bounces, batchSamples,
+        delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
+        delta(view.up * (-2 * view.halfHeight / static_cast<float>(height)))};
+    rt::TraceSession session(scene, ptx, rt::LoadEnvironment(hdr), settings);
     const unsigned count = width * height;
     std::vector<rt::Vec3> pixels(count);
     // Limit both live ray storage and the number of shadow rays in one launch.
-    const unsigned batch = std::min(262144u, 4'194'304u / samples);
+    const unsigned work = bounces ? std::min(batchSamples, samples) * bounces : samples;
+    const unsigned batch = std::min(262144u, 4'194'304u / work);
     std::vector<rt::ProbeRay> rays;
     for (unsigned first = 0; first < count; first += batch)
     {
@@ -333,7 +371,7 @@ void RenderEnvironment(const std::filesystem::path& sceneFile, const std::filesy
                            first, samples, seed, farDistance);
     }
     SaveLighting(output, width, height, pixels);
-    std::cout << "Environment: " << width << 'x' << height << ", spp=" << samples
+    std::cout << (bounces ? "Path: " : "Environment: ") << width << 'x' << height << ", spp=" << samples
               << ", seed=" << seed << '\n';
 }
 
