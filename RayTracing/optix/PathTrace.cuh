@@ -6,6 +6,7 @@
 #include "LaunchParams.h"
 #include "Lighting.cuh"
 #include "Materials.cuh"
+#include "Transport.h"
 
 namespace rt::path
 {
@@ -15,32 +16,6 @@ namespace rt::path
 	{
 		return static_cast<float>(rng.Next() >> 8) * 0x1p-24f;
 	}
-
-	// Power heuristic for one NEE proposal and one BSDF proposal.
-	__device__ inline double Power(double a, double b)
-	{
-		if (a <= 0)
-			return 0;
-		const double ratio = b / a;
-		return 1.0 / (1.0 + ratio * ratio);
-	}
-
-	struct Spectrum
-	{
-		double x, y, z;
-
-		__device__ Spectrum Product(Vec3 c, double w) const
-		{
-			return {x * c.x * w, y * c.y * w, z * c.z * w};
-		}
-
-		__device__ void Accumulate(Spectrum value)
-		{
-			x += value.x;
-			y += value.y;
-			z += value.z;
-		}
-	};
 
 	__device__ inline Spectrum Direct(const MaterialSample& m, Vec3 wo, Vec3 ng, Spectrum throughput,
 		LightSample light)
@@ -134,7 +109,7 @@ namespace rt::path
 				const double survival = fmin(0.95, fmax(beta.x, fmax(beta.y, beta.z)));
 				if (rng.UnitOpen() >= survival)
 					break;
-				beta = beta.Product({1, 1, 1}, 1 / survival);
+				beta = beta.Compensate(survival);
 			}
 		}
 		return result;
@@ -171,7 +146,6 @@ namespace rt::path
 		rgb[0] = sum.x;
 		rgb[1] = sum.y;
 		rgb[2] = sum.z;
-		sky.output[index] = {static_cast<float>(sum.x / end), static_cast<float>(sum.y / end),
-			static_cast<float>(sum.z / end)};
+		sky.output[index] = sum.Mean(end);
 	}
 }
