@@ -60,3 +60,30 @@ cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
   Rust 使用根遍历计数、检查过的整数加法和候选快照；数学模型不等于对这些实现或浮点误差的证明。
 - `AssetAudit.lean` 固定验收类型，对 `Assets` 的全部声明执行与像素证明相同的公理白名单检查。
   具体支持范围见[资产检查工具](../tools/peanut-assets/README.md)。
+
+## 光照积分与采样
+
+从仓库根目录运行：
+
+```powershell
+python -B scripts/verify_transport.py
+uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py tools/peanut-assets/target/release/peanut-assets.exe build/windows/x64/release/peanut.exe
+```
+
+第一条只需要 Lean、Python 和兼容 GCC 的 C++17 编译器。第二条需要已构建的资产工具与 RTX 可执行文件。
+[三角灯与 GGX 独立积分](../docs/rtx-diagnostics.md#回归)不需要 GPU。
+
+- 精确模型以自然数表示非负有理数的分子、分母，不把整数除法当作实数除法。对样本列表验证分批求和与计数；
+  对不同时为零的采样密度验证平方权重归一；在存活概率大于零且不超过 1 时验证单次存活补偿的期望；
+  验证合法输入下 Schlick 反射率的范围，以及给定正的面积到立体角雅可比时，转换后可恢复原密度。
+  这里不证明几何雅可比公式本身。验收类型与公理检查见 `TransportAudit.lean`。
+- 差分输入为 `a b p q f m`。比较两项 MIS 权重、存活概率为 `p/q` 时的补偿值、
+  基础反射率为 `f/q`、余弦为 `m/q` 时的 Schlick 值及前两项、全部六项的平均值。前两类使用双精度，相对误差上限
+  2e-15；Schlick 使用单精度，绝对误差上限 5e-7；平均值转单精度，相对误差上限 6e-8。
+  负控分别替换成一次权重、漏补偿、线性插值、错误样本数和固定除以六。
+- RTX 用正视粗糙白色非金属平面，积分其上方单位距离、边长 2 的发光方形。对 8 个固定种子
+  （1–8）分别取 256、16,384 SPP，比对红通道与 128×128 象限中点求积结果。
+  高采样时要求 RMSE 下降且不超过 0.01，平均有符号误差绝对值不超过 0.005。
+
+这些证明不覆盖实际浮点舍入、完整 GGX 的能量守恒、随机源独立性或驱动。
+有限反弹上限会截断光路；单个场景通过误差阈值不表示整个渲染器无偏。

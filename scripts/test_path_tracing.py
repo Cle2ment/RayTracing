@@ -219,6 +219,28 @@ def make_fixtures(directory: Path) -> dict[str, Path]:
     return fixtures
 
 
+def check_convergence(
+    exe: Path, packet: Path, hdr: Path, directory: Path, reference: float
+) -> None:
+    # Preselected, paired seeds on a fixed one-pixel fixture. A convergence
+    # regression test, not a confidence interval or a proof of unbiasedness.
+    rms = []
+    for spp in (256, 16_384):
+        errors = []
+        for seed in range(1, 9):
+            value = render(
+                exe, packet, hdr, directory / f"mis-{seed}-{spp}", spp=spp, seed=seed
+            )
+            errors.append(value[0] - reference)
+        bias = math.fsum(errors) / len(errors)
+        rms.append(math.sqrt(math.fsum(e * e for e in errors) / len(errors)))
+        print(f"MIS 8 seeds at {spp} SPP: mean error={bias:.7f}, RMSE={rms[-1]:.7f}")
+        if spp == 16_384 and (abs(bias) > 0.005 or rms[-1] > 0.01):
+            raise ValueError(f"high-SPP errors exceed analytic tolerance: {errors}")
+    if rms[1] >= rms[0]:
+        raise ValueError(f"higher SPP did not reduce the multi-seed error: {rms}")
+
+
 def verify(compiler: Path, exe: Path, directory: Path) -> None:
     packets = {}
     for name, source in make_fixtures(directory).items():
@@ -246,6 +268,7 @@ def verify(compiler: Path, exe: Path, directory: Path) -> None:
     expect_rgb(
         "front emitter (GGX reference)", lit, tuple(reference * c for c in LIGHT), 0.01
     )
+    check_convergence(exe, packets["direct"], black, directory, reference)
     edge_shift = render(
         exe, packets["edge-shift"], black, directory / "edge-shift", spp=4096
     )
