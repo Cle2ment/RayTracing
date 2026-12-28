@@ -153,6 +153,41 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
 
 `environment` 保留为直接漫反射参考，不含 GGX，采样也不抖动。不要把两种命令的亮度差直接当作渲染误差。
 
+## 离线渲染
+
+```powershell
+& $peanut render "$run/double.rayscene" --environment "$run/environment.hdr" `
+    --width 960 --height 800 --samples 128 --bounces 6 --seed 42 `
+    --output "$run/beauty.exr" --aovs --preview "$run/display.png" --exposure 1
+```
+
+`render` 与 `path` 使用同一个积分器。必填场景、`--environment` 和 `--output`。
+输出目录须已存在，文件名以小写 `.exr`、`.png` 结尾，已有文件不会被覆盖。
+默认 1280×720、64 SPP、6 次反弹、种子 0、每批 64 SPP。采样与分辨率限制同上。
+用 `--camera ID` 选择相机，否则自动取景；批大小用 `--batch-spp N`，选项和值以空格分隔。
+`--rotation` 按度旋转环境，正 90° 把 +X 的光转到 +Z；`--intensity` 为非负线性倍率，
+默认分别为 0 和 1，不改变发光材质。进度写入标准错误，100% 表示像素计算完成，写盘成功以退出码为准。
+
+EXR 保存未降噪的线性 RGB，单部件、无压缩、从上往下逐行写入，不截断大于 1 的值。
+`--preview` 另写 8 位 PNG；`--exposure` 仅在指定预览时有效，范围 −32 到 32 EV，默认 0。
+每个通道先乘以 2 的 EV 次幂，再做 Reinhard 映射和 sRGB 编码。预览参数不影响 EXR 或采样。
+
+加上 `--aovs` 时，除顶层 `R/G/B` 外还写入以下通道。除三个 UINT32 标识外均为 FLOAT32。
+
+| 通道 | 含义 |
+| --- | --- |
+| `albedo.R/G/B`、`normal.X/Y/Z` | 线性基色、带法线贴图的世界空间着色法线 |
+| `Z` | 沿相机前向轴的深度（米），从相机平面起算，不是到相机的欧氏距离 |
+| `material.ID` | 覆盖后的零基材质下标，无显式材质或未命中为 0xffffffff |
+| `object.high`、`object.low` | 稳定对象 ID 的高、低 32 位，先转为 uint64 再左移高位 32 位并按位或 |
+| `emission.R/G/B` | 相机直接看到的发光表面或环境 |
+| `direct.R/G/B` | 一次散射，包括首表面直接采样和一次散射后命中光源或环境 |
+| `indirect.R/G/B` | 两次及以上散射 |
+
+几何与标识取像素中心一条无抖动射线，未命中时除材质外都为零。
+光照分项使用与主图相同的抖动路径，三项之和在浮点舍入范围内等于主图。
+边缘像素的中心标识不代表全部样本的覆盖率。
+
 ## 回归
 
 ```powershell
@@ -161,6 +196,7 @@ uv run --frozen --project scripts/golden python -B scripts/test_diagnostics.py $
 uv run --frozen --project scripts/golden python -B scripts/test_gpu_materials.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_environment.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py $assets $peanut
+uv run --frozen --project scripts/golden python -B scripts/test_render.py $assets $peanut
 python -B scripts/test_optix.py $peanut
 python -B scripts/verify_pixel_index.py --gpu $peanut
 ```
@@ -168,7 +204,8 @@ python -B scripts/verify_pixel_index.py --gpu $peanut
 第一项还构造一份含三份网格的场景，检查三个实例只引用两份 GAS。第二项读取实际 PNG，
 核对双实例、镜像法线、颜色、材质、深度、投影和裁剪。第三项用已知射线检查五个纹理槽、遮罩、双面、镜像和实例覆盖。
 第四项用常量环境和单个高亮纹素的解析积分核对线性输出，并检查阴影、随机种子和错误输入。
-第五项检查发光面、遮挡、间接光、镜面反射、路径终止与分批一致性。最后两项验证旧探针与像素索引。
+第五项检查发光面、遮挡、间接光、镜面反射、路径终止与分批一致性。
+第六项用 OpenEXR 独立读取通道，校验线性图、分项光照、整数 ID、曝光和环境旋转。最后两项验证旧探针与像素索引。
 
 不依赖 GPU 的环境表、发光三角形和 GGX 校验可单独运行，第一项使用上文生成的 P0 样本：
 

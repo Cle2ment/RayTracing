@@ -7,4 +7,5 @@ dependencies = [
     "numpy>=1.24",
     "scikit-image>=0.21",
     "Pillow>=10.0",
+    "OpenEXR>=3.3.3,<4",
 ]
