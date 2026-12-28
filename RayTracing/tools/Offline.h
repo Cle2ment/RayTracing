@@ -32,6 +32,12 @@ namespace rt
         std::vector<FilmAov> layers;
     };
 
+    struct View;
+    // Both the scene transforms and the view must be in the same coordinate frame.
+    Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
+        const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark = nullptr,
+        void (*progress)(unsigned) = nullptr);
+
     // Zero bounces is reserved for the legacy direct environment reference.
     Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
         const std::filesystem::path& ptx, const RenderSettings& settings, Benchmark* benchmark = nullptr,

@@ -39,20 +39,25 @@ void Save(const std::filesystem::path& file, unsigned width, unsigned height, st
         throw std::runtime_error("Incomplete output: " + file.string());
 }
 
-void SavePreview(const std::filesystem::path& file, unsigned width, unsigned height,
-    std::span<const rt::Vec3> pixels, float exposure)
+RGB PreviewColor(rt::Vec3 c, double gain)
 {
-    const double gain = std::exp2(static_cast<double>(exposure));
     const auto display = [gain](float c) {
         if (gain == 1)
             return Encode(c / (1.0f + c));
         const double exposed = gain * c;
         return Encode(static_cast<float>(exposed / (1.0 + exposed)));
     };
+    return Color({display(c.x), display(c.y), display(c.z)});
+}
+
+void SavePreview(const std::filesystem::path& file, unsigned width, unsigned height,
+    std::span<const rt::Vec3> pixels, float exposure)
+{
+    const double gain = std::exp2(static_cast<double>(exposure));
     std::vector<RGB> preview;
     preview.reserve(pixels.size());
     for (const auto& c : pixels)
-        preview.push_back(Color({display(c.x), display(c.y), display(c.z)}));
+        preview.push_back(PreviewColor(c, gain));
     Save(file, width, height, preview);
 }
 }

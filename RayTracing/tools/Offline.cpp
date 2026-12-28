@@ -83,7 +83,8 @@ static View FrameScene(const rt::ScenePacket& scene, float aspect)
     if (!(size > 0) || !std::isfinite(size))
         throw std::runtime_error("Cannot frame degenerate scene");
     View view;
-    view.origin = world.low + 0.5f * extent;
+    view.pivot = world.low + 0.5f * extent;
+    view.origin = view.pivot;
     view.origin.z = world.high.z + size;
     view.halfHeight = 0.55f * size;
     view.halfWidth = aspect * view.halfHeight;
@@ -116,7 +117,7 @@ View SelectView(const rt::ScenePacket& scene, float aspect, uint64_t camera)
 // Keep the path launch near its camera so float ray origins retain subpixel
 // jitter and a one-ULP shadow offset stays small relative to the geometry.
 // For automatic framing, rebase before measuring bounds, not afterwards.
-static View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
+View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
 {
     View view;
     if (camera)
@@ -152,18 +153,11 @@ void CameraRays(const View& view, unsigned width, unsigned height, unsigned firs
     }
 }
 
-Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
-    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
-    void (*progress)(unsigned))
+static void Validate(const RenderSettings& options, const Benchmark* benchmark)
 {
-    using Clock = std::chrono::steady_clock;
-    const auto elapsed = [](Clock::time_point start) {
-        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    };
-    const auto start = Clock::now();
+    const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     if (benchmark && (!benchmark->warmFrames || benchmark->warmFrames > 100 || !options.bounces))
         throw std::invalid_argument("--benchmark requires 1..100 warm frames and path tracing");
-    const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     ValidateResolution(width, height);
     if (bounces > 32 || !batchSamples || batchSamples > 512 || (!bounces && aovs))
         throw std::invalid_argument("Invalid bounces or batch samples");
@@ -171,9 +165,37 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
         throw std::invalid_argument("Invalid environment intensity");
     if (!samples || samples > 65536)
         throw std::invalid_argument("Environment samples must be in 1..65536");
+}
+
+Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
+    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+    void (*progress)(unsigned))
+{
+    Validate(options, benchmark);
+    const auto start = std::chrono::steady_clock::now();
+    const auto width = options.width, height = options.height;
     auto scene = rt::LoadScene(sceneFile);
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
-    const auto view = bounces ? PathView(scene, aspect, camera) : SelectView(scene, aspect, camera);
+    const auto view = options.bounces ? PathView(scene, aspect, options.camera)
+                                      : SelectView(scene, aspect, options.camera);
+    const auto sky = LoadEnvironment(hdr);
+    if (benchmark)
+        benchmark->loadMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+    return RenderFrame(scene, view, sky, ptx, options, benchmark, progress);
+}
+
+Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
+    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+    void (*progress)(unsigned))
+{
+    Validate(options, benchmark);
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = [](Clock::time_point start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    const auto start = Clock::now();
+    const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
     const auto delta = [&](vec3 step) -> rt::ProbeRay {
         const vec3 direction = view.orthographic ? vec3(0) : step;
@@ -186,9 +208,11 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
         delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
         delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
         rotation, view.nearClip, benchmark != nullptr};
-    auto environment = LoadEnvironment(hdr);
+    EnvironmentMap scaled;
     if (intensity != 1)
-        for (auto& texel : environment.texels)
+    {
+        scaled = sky;
+        for (auto& texel : scaled.texels)
         {
             // Constant scaling does not change the normalized sampling distribution.
             const auto rgb = Vector(texel.radiance) * intensity;
@@ -196,13 +220,14 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
                 throw std::invalid_argument("Environment intensity overflow");
             texel.radiance = Packed(rgb);
         }
+    }
     const auto setup = Clock::now();
     if (benchmark)
     {
-        benchmark->loadMs = elapsed(start);
+        benchmark->loadMs += elapsed(start);
         benchmark->framesMs.clear();
     }
-    TraceSession session(scene, ptx, environment, settings);
+    TraceSession session(scene, ptx, intensity == 1 ? sky : scaled, settings);
     if (benchmark)
         benchmark->setupMs = elapsed(setup);
     const unsigned count = width * height;
@@ -241,7 +266,7 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
         {
             benchmark->framesMs.push_back(elapsed(begin));
             if (!pass)
-                benchmark->firstMs = elapsed(start);
+                benchmark->firstMs = benchmark->loadMs + elapsed(setup);
             const auto metrics = session.Metrics();
             const auto raysThisFrame = metrics.rays - previousRays;
             if (pass && raysThisFrame != benchmark->trace.rays)
