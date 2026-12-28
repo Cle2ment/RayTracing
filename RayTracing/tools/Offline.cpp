@@ -1,0 +1,220 @@
+#include "Offline.h"
+#include "View.h"
+#include "EnvironmentMap.h"
+
+#include <glm/glm.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace rt
+{
+using glm::vec3;
+
+void ValidateResolution(unsigned width, unsigned height)
+{
+    if (!width || !height || width > 8192 || height > 8192 || size_t(width) * height > 16'777'216)
+        throw std::invalid_argument("Invalid render resolution");
+}
+
+namespace
+{
+vec3 Vector(rt::Vec3 v) { return {v.x, v.y, v.z}; }
+rt::Vec3 Packed(vec3 v) { return {v.x, v.y, v.z}; }
+vec3 Column(const rt::Transform& m, unsigned i) { return {m[i], m[i + 4], m[i + 8]}; }
+
+void CheckFinite(vec3 v)
+{
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+        throw std::runtime_error("Non-finite camera or world bounds");
+}
+
+struct Bounds
+{
+    vec3 low{std::numeric_limits<float>::max()};
+    vec3 high{-std::numeric_limits<float>::max()};
+
+    void Add(vec3 p)
+    {
+        CheckFinite(p);
+        low = glm::min(low, p);
+        high = glm::max(high, p);
+    }
+};
+
+}
+
+ProbeRay View::Ray(float x, float y) const
+{
+    const vec3 offset = right * (x * halfWidth) + up * (y * halfHeight);
+    const vec3 direction = orthographic ? forward : forward + offset;
+    const vec3 start = origin + (orthographic ? offset : vec3(0)) + direction * nearClip;
+    CheckFinite(start);
+    CheckFinite(direction);
+    return {Packed(start), Packed(direction)};
+}
+
+static View FrameScene(const rt::ScenePacket& scene, float aspect)
+{
+    // Transform only the eight corners per instance, not the whole shared mesh.
+    std::vector<Bounds> local(scene.meshes.size());
+    for (size_t i = 0; i < local.size(); ++i)
+        for (auto p : scene.meshes[i].positions)
+            local[i].Add(Vector(p));
+
+    Bounds world;
+    for (const auto& obj : scene.objects)
+    {
+        const auto& box = local[obj.mesh];
+        const auto& m = obj.world;
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            const float x = i & 1 ? box.high.x : box.low.x;
+            const float y = i & 2 ? box.high.y : box.low.y;
+            const float z = i & 4 ? box.high.z : box.low.z;
+            world.Add(Column(m, 3) + x * Column(m, 0) + y * Column(m, 1) + z * Column(m, 2));
+        }
+    }
+    const vec3 extent = world.high - world.low;
+    const float size = std::max(extent.x / aspect, extent.y);
+    if (!(size > 0) || !std::isfinite(size))
+        throw std::runtime_error("Cannot frame degenerate scene");
+    View view;
+    view.origin = world.low + 0.5f * extent;
+    view.origin.z = world.high.z + size;
+    view.halfHeight = 0.55f * size;
+    view.halfWidth = aspect * view.halfHeight;
+    return view;
+}
+
+View SelectView(const rt::ScenePacket& scene, float aspect, uint64_t camera)
+{
+    if (!camera)
+        return FrameScene(scene, aspect);
+    for (const auto& c : scene.cameras)
+    {
+        if (c.id != camera)
+            continue;
+        View view;
+        view.orthographic = c.orthographic;
+        view.origin = Column(c.world, 3);
+        view.forward = glm::normalize(-Column(c.world, 2));
+        view.right = glm::normalize(glm::cross(view.forward, Column(c.world, 1)));
+        view.up = glm::cross(view.right, view.forward);
+        view.nearClip = c.nearClip;
+        view.farClip = c.farClip;
+        view.halfHeight = c.orthographic ? c.y : std::tan(c.x * 0.5f);
+        view.halfWidth = c.orthographic ? c.x : view.halfHeight * (c.y > 0 ? c.y : aspect);
+        return view;
+    }
+    throw std::invalid_argument("Camera object ID not present in scene");
+}
+
+// Keep the path launch near its camera so float ray origins retain subpixel
+// jitter and a one-ULP shadow offset stays small relative to the geometry.
+// For automatic framing, rebase before measuring bounds, not afterwards.
+static View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
+{
+    View view;
+    if (camera)
+        view = SelectView(scene, aspect, camera);
+    else if (scene.objects.empty())
+        throw std::invalid_argument("Cannot frame empty scene");
+
+    const vec3 anchor = camera ? view.origin : Column(scene.objects.front().world, 3);
+    for (auto& obj : scene.objects)
+    {
+        auto& m = obj.world;
+        m[3] -= anchor.x;
+        m[7] -= anchor.y;
+        m[11] -= anchor.z;
+        CheckFinite(Column(m, 3));
+    }
+    if (!camera)
+        return FrameScene(scene, aspect);
+    view.origin = vec3(0);
+    return view;
+}
+
+void CameraRays(const View& view, unsigned width, unsigned height, unsigned first,
+                std::span<rt::ProbeRay> rays)
+{
+    for (auto& ray : rays)
+    {
+        const unsigned row = first / width;
+        const float u = (2 * static_cast<float>(first % width) + 1) / static_cast<float>(width) - 1;
+        const float v = 1 - (2 * static_cast<float>(row) + 1) / static_cast<float>(height);
+        ray = view.Ray(u, v);
+        ++first;
+    }
+}
+
+Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
+    const std::filesystem::path& ptx, const RenderSettings& options, void (*progress)(unsigned))
+{
+    const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
+    ValidateResolution(width, height);
+    if (bounces > 32 || !batchSamples || batchSamples > 512 || (!bounces && aovs))
+        throw std::invalid_argument("Invalid bounces or batch samples");
+    if (!(intensity >= 0) || !std::isfinite(intensity))
+        throw std::invalid_argument("Invalid environment intensity");
+    if (!samples || samples > 65536)
+        throw std::invalid_argument("Environment samples must be in 1..65536");
+    auto scene = rt::LoadScene(sceneFile);
+    const float aspect = static_cast<float>(width) / static_cast<float>(height);
+    const auto view = bounces ? PathView(scene, aspect, camera) : SelectView(scene, aspect, camera);
+    const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
+    const auto delta = [&](vec3 step) -> rt::ProbeRay {
+        const vec3 direction = view.orthographic ? vec3(0) : step;
+        const vec3 origin = view.orthographic ? step : step * view.nearClip;
+        CheckFinite(direction);
+        CheckFinite(origin);
+        return {Packed(origin), Packed(direction)};
+    };
+    const rt::PathSettings settings{bounces, batchSamples,
+        delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
+        delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
+        rotation, view.nearClip};
+    auto environment = LoadEnvironment(hdr);
+    if (intensity != 1)
+        for (auto& texel : environment.texels)
+        {
+            // Constant scaling does not change the normalized sampling distribution.
+            const auto rgb = Vector(texel.radiance) * intensity;
+            if (!std::isfinite(rgb.x) || !std::isfinite(rgb.y) || !std::isfinite(rgb.z))
+                throw std::invalid_argument("Environment intensity overflow");
+            texel.radiance = Packed(rgb);
+        }
+    TraceSession session(scene, ptx, environment, settings);
+    const unsigned count = width * height;
+    Frame frame;
+    frame.beauty.resize(count);
+    if (aovs)
+        frame.layers.resize(count);
+    // Bound temporary GPU storage and path work per launch.
+    const unsigned work = bounces ? std::min(batchSamples, samples) * bounces : samples;
+    const unsigned batch = std::min(262144u, 4'194'304u / work);
+    std::vector<ProbeRay> rays;
+    unsigned nextProgress = 10;
+    for (unsigned first = 0; first < count; first += batch)
+    {
+        rays.resize(std::min(batch, count - first));
+        CameraRays(view, width, height, first, rays);
+        auto layers = aovs ? std::span(frame.layers).subspan(first, rays.size()) : std::span<FilmAov>{};
+        session.Illuminate(rays, std::span(frame.beauty).subspan(first, rays.size()),
+                           first, samples, seed, farDistance, layers);
+        if (progress)
+        {
+            const unsigned percent = static_cast<unsigned>((first + rays.size()) * 100 / count);
+            if (percent >= nextProgress)
+            {
+                progress(percent);
+                nextProgress = (percent / 10 + 1) * 10;
+            }
+        }
+    }
+    return frame;
+}
+}

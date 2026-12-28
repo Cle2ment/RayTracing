@@ -1,11 +1,8 @@
 #include "Diagnostics.h"
-#include "EnvironmentMap.h"
+#include "ImageOutput.h"
+#include "Offline.h"
 #include "SceneTrace.h"
-
-#include <glm/glm.hpp>
-
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
+#include "View.h"
 
 #include <algorithm>
 #include <array>
@@ -23,129 +20,8 @@ namespace Peanut::CLI
 namespace
 {
 using glm::vec3;
-using RGB = std::array<unsigned char, 3>;
 
 vec3 Vector(rt::Vec3 v) { return {v.x, v.y, v.z}; }
-rt::Vec3 Packed(vec3 v) { return {v.x, v.y, v.z}; }
-vec3 Column(const rt::Transform& m, unsigned i) { return {m[i], m[i + 4], m[i + 8]}; }
-
-void CheckFinite(vec3 v)
-{
-    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
-        throw std::runtime_error("Non-finite camera or world bounds");
-}
-
-struct Bounds
-{
-    vec3 low{std::numeric_limits<float>::max()};
-    vec3 high{-std::numeric_limits<float>::max()};
-
-    void Add(vec3 p)
-    {
-        CheckFinite(p);
-        low = glm::min(low, p);
-        high = glm::max(high, p);
-    }
-};
-
-struct View
-{
-    vec3 origin{}, right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, -1};
-    float halfWidth{}, halfHeight{}, nearClip{}, farClip{};
-    bool orthographic = true;
-
-    rt::ProbeRay Ray(float x, float y) const
-    {
-        const vec3 offset = right * (x * halfWidth) + up * (y * halfHeight);
-        const vec3 direction = orthographic ? forward : forward + offset;
-        const vec3 start = origin + (orthographic ? offset : vec3(0)) + direction * nearClip;
-        CheckFinite(start);
-        CheckFinite(direction);
-        return {Packed(start), Packed(direction)};
-    }
-};
-
-View FrameScene(const rt::ScenePacket& scene, float aspect)
-{
-    // Transform only the eight corners per instance, not the whole shared mesh.
-    std::vector<Bounds> local(scene.meshes.size());
-    for (size_t i = 0; i < local.size(); ++i)
-        for (auto p : scene.meshes[i].positions)
-            local[i].Add(Vector(p));
-
-    Bounds world;
-    for (const auto& obj : scene.objects)
-    {
-        const auto& box = local[obj.mesh];
-        const auto& m = obj.world;
-        for (unsigned i = 0; i < 8; ++i)
-        {
-            const float x = i & 1 ? box.high.x : box.low.x;
-            const float y = i & 2 ? box.high.y : box.low.y;
-            const float z = i & 4 ? box.high.z : box.low.z;
-            world.Add(Column(m, 3) + x * Column(m, 0) + y * Column(m, 1) + z * Column(m, 2));
-        }
-    }
-    const vec3 extent = world.high - world.low;
-    const float size = std::max(extent.x / aspect, extent.y);
-    if (!(size > 0) || !std::isfinite(size))
-        throw std::runtime_error("Cannot frame degenerate scene");
-    View view;
-    view.origin = world.low + 0.5f * extent;
-    view.origin.z = world.high.z + size;
-    view.halfHeight = 0.55f * size;
-    view.halfWidth = aspect * view.halfHeight;
-    return view;
-}
-
-View SelectView(const rt::ScenePacket& scene, float aspect, uint64_t camera)
-{
-    if (!camera)
-        return FrameScene(scene, aspect);
-    for (const auto& c : scene.cameras)
-    {
-        if (c.id != camera)
-            continue;
-        View view;
-        view.orthographic = c.orthographic;
-        view.origin = Column(c.world, 3);
-        view.forward = glm::normalize(-Column(c.world, 2));
-        view.right = glm::normalize(glm::cross(view.forward, Column(c.world, 1)));
-        view.up = glm::cross(view.right, view.forward);
-        view.nearClip = c.nearClip;
-        view.farClip = c.farClip;
-        view.halfHeight = c.orthographic ? c.y : std::tan(c.x * 0.5f);
-        view.halfWidth = c.orthographic ? c.x : view.halfHeight * (c.y > 0 ? c.y : aspect);
-        return view;
-    }
-    throw std::invalid_argument("Camera object ID not present in scene");
-}
-
-// Keep the path launch near its camera so float ray origins retain subpixel
-// jitter and a one-ULP shadow offset stays small relative to the geometry.
-// For automatic framing, rebase before measuring bounds, not afterwards.
-View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
-{
-    View view;
-    if (camera)
-        view = SelectView(scene, aspect, camera);
-    else if (scene.objects.empty())
-        throw std::invalid_argument("Cannot frame empty scene");
-
-    const vec3 anchor = camera ? view.origin : Column(scene.objects.front().world, 3);
-    for (auto& obj : scene.objects)
-    {
-        auto& m = obj.world;
-        m[3] -= anchor.x;
-        m[7] -= anchor.y;
-        m[11] -= anchor.z;
-        CheckFinite(Column(m, 3));
-    }
-    if (!camera)
-        return FrameScene(scene, aspect);
-    view.origin = vec3(0);
-    return view;
-}
 
 unsigned Texel(float u, unsigned wrap, unsigned size)
 {
@@ -161,11 +37,6 @@ unsigned Texel(float u, unsigned wrap, unsigned size)
 float Decode(float c)
 {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-
-float Encode(float c)
-{
-    return c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
 }
 
 // Diagnostic reference: nearest texel at mip 0, no lighting or alpha masking.
@@ -192,35 +63,12 @@ vec3 Albedo(const rt::ScenePacket& scene, const rt::SurfaceHit& surface)
     return {Encode(color.x), Encode(color.y), Encode(color.z)};
 }
 
-RGB Color(vec3 v)
-{
-    const auto byte = [](float f) {
-        return static_cast<unsigned char>(std::lround(255.0f * std::clamp(f, 0.0f, 1.0f)));
-    };
-    return {byte(v.x), byte(v.y), byte(v.z)};
-}
-
 RGB Label(unsigned index)
 {
     // Odd multiplier gives distinct nonblack labels below 2^24 - 1.
     const unsigned code = (index + 1) * 0x9e3779u;
     return {static_cast<unsigned char>(code >> 16), static_cast<unsigned char>(code >> 8),
         static_cast<unsigned char>(code)};
-}
-
-void Save(const std::filesystem::path& file, unsigned width, unsigned height, const std::vector<RGB>& pixels)
-{
-    static_assert(sizeof(RGB) == 3);
-    std::ofstream stream(file, std::ios::binary);
-    const auto write = [](void* ctx, void* data, int size) {
-        static_cast<std::ofstream*>(ctx)->write(static_cast<const char*>(data), size);
-    };
-    if (!stream || !stbi_write_png_to_func(write, &stream, static_cast<int>(width),
-        static_cast<int>(height), 3, pixels.data(), static_cast<int>(width * 3)))
-        throw std::runtime_error("Cannot write " + file.string());
-    stream.close();
-    if (!stream)
-        throw std::runtime_error("Incomplete output: " + file.string());
 }
 
 enum Channel { Geometric, Shading, Coordinates, Depth, Materials, Objects, BaseColor, Barycentric, Orm, Emission, Alpha, Count };
@@ -289,23 +137,9 @@ struct Images
 
 void ValidateOutput(const std::filesystem::path& output, unsigned width, unsigned height)
 {
-    if (!width || !height || width > 8192 || height > 8192 || size_t(width) * height > 16'777'216)
-        throw std::invalid_argument("Invalid diagnostic resolution");
+    rt::ValidateResolution(width, height);
     if (std::filesystem::exists(output))
         throw std::invalid_argument("Output directory already exists");
-}
-
-void CameraRays(const View& view, unsigned width, unsigned height, unsigned first,
-                std::span<rt::ProbeRay> rays)
-{
-    for (auto& ray : rays)
-    {
-        const unsigned row = first / width;
-        const float u = (2 * static_cast<float>(first % width) + 1) / static_cast<float>(width) - 1;
-        const float v = 1 - (2 * static_cast<float>(row) + 1) / static_cast<float>(height);
-        ray = view.Ray(u, v);
-        ++first;
-    }
 }
 
 // PFM is the linear test oracle. The display transform never touches its values.
@@ -315,7 +149,7 @@ void SaveLighting(const std::filesystem::path& output, unsigned width, unsigned 
     static_assert(std::endian::native == std::endian::little && sizeof(rt::Vec3) == 12);
     if (!std::filesystem::create_directories(output))
         throw std::runtime_error("Expected a new output directory");
-    std::ofstream stream(output / "linear.pfm", std::ios::binary);
+    std::ofstream stream(output / "linear.pfm", std::ios::binary | std::ios::noreplace);
     stream << "PF\n" << width << ' ' << height << "\n-1.0\n";
     for (unsigned y = height; y > 0; --y)
     {
@@ -325,13 +159,7 @@ void SaveLighting(const std::filesystem::path& output, unsigned width, unsigned 
     stream.close();
     if (!stream)
         throw std::runtime_error("Cannot write linear.pfm");
-
-    const auto display = [](float c) { return Encode(c / (1.0f + c)); };
-    std::vector<RGB> preview;
-    preview.reserve(pixels.size());
-    for (const auto& c : pixels)
-        preview.push_back(Color({display(c.x), display(c.y), display(c.z)}));
-    Save(output / "preview.png", width, height, preview);
+    SavePreview(output / "preview.png", width, height, pixels);
 }
 }
 
@@ -340,37 +168,9 @@ void RenderLighting(const std::filesystem::path& sceneFile, const std::filesyste
     unsigned seed, unsigned bounces, unsigned batchSamples, uint64_t camera, const std::filesystem::path& ptx)
 {
     ValidateOutput(output, width, height);
-    if (!samples || samples > 65536)
-        throw std::invalid_argument("Environment samples must be in 1..65536");
-    auto scene = rt::LoadScene(sceneFile);
-    const float aspect = static_cast<float>(width) / static_cast<float>(height);
-    const auto view = bounces ? PathView(scene, aspect, camera) : SelectView(scene, aspect, camera);
-    const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
-    const auto delta = [&](vec3 step) -> rt::ProbeRay {
-        const vec3 direction = view.orthographic ? vec3(0) : step;
-        const vec3 origin = view.orthographic ? step : step * view.nearClip;
-        CheckFinite(direction);
-        CheckFinite(origin);
-        return {Packed(origin), Packed(direction)};
-    };
-    const rt::PathSettings settings{bounces, batchSamples,
-        delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
-        delta(view.up * (-2 * view.halfHeight / static_cast<float>(height)))};
-    rt::TraceSession session(scene, ptx, rt::LoadEnvironment(hdr), settings);
-    const unsigned count = width * height;
-    std::vector<rt::Vec3> pixels(count);
-    // Limit both live ray storage and the number of shadow rays in one launch.
-    const unsigned work = bounces ? std::min(batchSamples, samples) * bounces : samples;
-    const unsigned batch = std::min(262144u, 4'194'304u / work);
-    std::vector<rt::ProbeRay> rays;
-    for (unsigned first = 0; first < count; first += batch)
-    {
-        rays.resize(std::min(batch, count - first));
-        CameraRays(view, width, height, first, rays);
-        session.Illuminate(rays, std::span(pixels).subspan(first, rays.size()),
-                           first, samples, seed, farDistance);
-    }
-    SaveLighting(output, width, height, pixels);
+    const rt::RenderSettings settings{width, height, samples, seed, bounces, batchSamples, camera};
+    const auto frame = rt::RenderOffline(sceneFile, hdr, ptx, settings);
+    SaveLighting(output, width, height, frame.beauty);
     std::cout << (bounces ? "Path: " : "Environment: ") << width << 'x' << height << ", spp=" << samples
               << ", seed=" << seed << '\n';
 }
@@ -380,7 +180,7 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
 {
     ValidateOutput(output, width, height);
     const auto scene = rt::LoadScene(sceneFile);
-    const auto view = SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
+    const auto view = rt::SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
     rt::TraceSession session(scene, ptx, materials);
     Images images(size_t(width) * height, materials);
     std::vector<rt::MaterialSample> samples;

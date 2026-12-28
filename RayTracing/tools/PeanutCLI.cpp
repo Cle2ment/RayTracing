@@ -1,4 +1,7 @@
 #include "Diagnostics.h"
+#include "Exr.h"
+#include "ImageOutput.h"
+#include "Offline.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
 #include "TraceSession.h"
@@ -14,7 +17,9 @@
 #include <cstddef>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <set>
 #include <iostream>
 #include <limits>
 #include <locale>
@@ -60,6 +65,16 @@ T ReadUnsigned(std::string_view text, const char* field, bool allowZero = false)
     const auto end = text.data() + text.size();
     const auto [ptr, ec] = std::from_chars(text.data(), end, value);
     if (ec != std::errc{} || ptr != end || (!allowZero && value == 0))
+        throw std::invalid_argument(std::string("invalid ") + field);
+    return value;
+}
+
+float ReadFloat(std::string_view text, const char* field)
+{
+    float value{};
+    const auto end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || ptr != end || !std::isfinite(value))
         throw std::invalid_argument(std::string("invalid ") + field);
     return value;
 }
@@ -290,11 +305,91 @@ void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
     if (!std::cout.flush())
         throw std::runtime_error("failed to write probe indices");
 }
+
+constexpr std::string_view kRenderUsage =
+    "Usage: peanut render FILE.rayscene --environment FILE.hdr --output NEW.exr\n"
+    "       [--preview NEW.png] [--exposure EV] [--aovs] [--camera ID]\n"
+    "       [--width W] [--height H] [--samples N] [--bounces N] [--seed N]\n"
+    "       [--batch-spp N] [--intensity SCALE] [--rotation DEGREES]\n";
+
+void CheckDestination(const std::filesystem::path& file, const char* extension)
+{
+    if (file.extension() != extension)
+        throw std::invalid_argument(std::string("Expected output extension ") + extension);
+    if (std::filesystem::exists(file))
+        throw std::invalid_argument("Output already exists: " + file.string());
+    if (file.has_parent_path() && !std::filesystem::is_directory(file.parent_path()))
+        throw std::invalid_argument("Output directory does not exist: " + file.parent_path().string());
+}
+
+void Render(int argc, char** argv)
+{
+    if (argc < 3)
+        throw std::invalid_argument(std::string(kRenderUsage));
+    rt::RenderSettings options;
+    std::filesystem::path environment, output, preview;
+    float exposure = 0;
+    std::set<std::string_view> seen;
+    for (int i = 3; i < argc; ++i)
+    {
+        const std::string_view key = argv[i];
+        if (!seen.insert(key).second)
+            throw std::invalid_argument("Duplicate option: " + std::string(key));
+        if (key == "--aovs")
+        {
+            options.aovs = true;
+            continue;
+        }
+        if (++i == argc || std::string_view(argv[i]).starts_with("--"))
+            throw std::invalid_argument("Missing value for " + std::string(key));
+        const std::string_view value = argv[i];
+        if (key == "--environment") environment = value;
+        else if (key == "--output") output = value;
+        else if (key == "--preview") preview = value;
+        else if (key == "--width") options.width = ReadUnsigned(value, "width");
+        else if (key == "--height") options.height = ReadUnsigned(value, "height");
+        else if (key == "--samples") options.samples = ReadUnsigned(value, "samples");
+        else if (key == "--seed") options.seed = ReadUnsigned(value, "seed", true);
+        else if (key == "--bounces") options.bounces = ReadUnsigned(value, "bounces");
+        else if (key == "--batch-spp") options.batchSamples = ReadUnsigned(value, "batch samples");
+        else if (key == "--camera") options.camera = ReadUnsigned<uint64_t>(value, "camera ID");
+        else if (key == "--intensity") options.intensity = ReadFloat(value, "intensity");
+        else if (key == "--rotation") options.rotationDegrees = ReadFloat(value, "rotation");
+        else if (key == "--exposure") exposure = ReadFloat(value, "exposure");
+        else throw std::invalid_argument("Unknown render option: " + std::string(key));
+    }
+    if (environment.empty() || output.empty())
+        throw std::invalid_argument("render requires --environment and --output");
+    if (std::abs(exposure) > 32 || (seen.contains("--exposure") && preview.empty()))
+        throw std::invalid_argument("--exposure requires --preview and EV in [-32,32]");
+    CheckDestination(output, ".exr");
+    if (seen.contains("--preview"))
+        CheckDestination(preview, ".png");
+
+    const auto progress = +[](unsigned percent) { std::cerr << "Render " << percent << "%\n"; };
+    const auto frame = rt::RenderOffline(argv[2], environment, ProbePtx(), options, progress);
+    std::ofstream stream(output, std::ios::binary | std::ios::noreplace);
+    if (!stream)
+        throw std::runtime_error("Cannot create " + output.string());
+    WriteExr(stream, options.width, options.height, frame.beauty, frame.layers);
+    stream.close();
+    if (!stream)
+        throw std::runtime_error("Incomplete output: " + output.string());
+    if (!preview.empty())
+        SavePreview(preview, options.width, options.height, frame.beauty, exposure);
+    std::cout << "Render: " << options.width << 'x' << options.height << ", spp=" << options.samples
+              << ", bounces=" << options.bounces << ", seed=" << options.seed << ", output=" << output << '\n';
+}
 } // namespace
 
 int Run(int argc, char** argv)
 {
     const std::string_view command = argc > 1 ? argv[1] : "";
+    if (command == "render" && argc == 3 && std::string_view(argv[2]) == "--help")
+    {
+        std::cout << kRenderUsage;
+        return 0;
+    }
     const bool sample = command == "sample";
     const bool materials = command == "materials";
     const bool trace = argc == 3 && (command == "trace" || sample);
@@ -307,10 +402,10 @@ int Run(int argc, char** argv)
     const bool path = (positional == 10 || positional == 11) && command == "path";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (!trace && !diagnose && !environment && !path && (argc < 2 || std::string_view(argv[1]) != "--probe"
+    if (command != "render" && !trace && !diagnose && !environment && !path && (argc < 2 || std::string_view(argv[1]) != "--probe"
         || (argc != 2 && !stress && !indices)))
     {
-        std::cerr << "Usage: peanut --probe [--stress]\n"
+        std::cerr << kRenderUsage << "       peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
                      "       peanut trace|sample FILE.rayscene\n"
                      "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n"
@@ -320,7 +415,9 @@ int Run(int argc, char** argv)
     }
     try
     {
-        if (environment || path)
+        if (command == "render")
+            Render(argc, argv);
+        else if (environment || path)
         {
             const auto bounces = path ? ReadUnsigned(argv[9], "bounces") : 0;
             const int cameraArg = path ? 10 : 9;
