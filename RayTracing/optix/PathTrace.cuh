@@ -36,10 +36,30 @@ namespace rt::path
 		return {bad.x, bad.y, bad.z};
 	}
 
+	__device__ inline Vec3 RotateSky(Vec3 w, float c, float s)
+	{
+		if (c == 1.0f && s == 0.0f)
+			return w;
+		return {c * w.x - s * w.z, w.y, s * w.x + c * w.z};
+	}
+
+	__device__ inline void Accumulate(Spectrum& beauty, FilmSum* film, Spectrum value, unsigned scatter)
+	{
+		beauty.Accumulate(value);
+		if (film)
+		{
+			auto* rgb = scatter == 0 ? film->emission : scatter == 1 ? film->direct : film->indirect;
+			rgb[0] += value.x;
+			rgb[1] += value.y;
+			rgb[2] += value.z;
+		}
+	}
+
 	// Each surface samples both disjoint light domains: a sky direction and,
 	// if present, one triangle. A BSDF escape competes only with the sky;
 	// an emissive surface hit competes only with its own triangle's density.
-	__device__ inline Spectrum Integrate(const LaunchParams& launch, ProbeRay ray, unsigned index, env::Random& rng)
+	__device__ inline Spectrum Integrate(const LaunchParams& launch, ProbeRay ray, unsigned index,
+		env::Random& rng, FilmSum* film)
 	{
 		const auto& sky = launch.environment;
 		const auto& path = launch.path;
@@ -55,8 +75,9 @@ namespace rt::path
 				return Invalid();
 			if (!hit.hit || (!depth && sky.maxDistance > 0 && hit.t > sky.maxDistance))
 			{
-				const auto& texel = env::Lookup(sky, ray.direction, sqrt(Distance2(ray.direction)));
-				result.Accumulate(beta.Product(texel.radiance, depth ? Power(previousPdf, texel.pdf) : 1));
+				const Vec3 direction = RotateSky(ray.direction, path.skyCos, -path.skySin);
+				const auto& texel = env::Lookup(sky, direction, sqrt(Distance2(ray.direction)));
+				Accumulate(result, film, beta.Product(texel.radiance, depth ? Power(previousPdf, texel.pdf) : 1), depth);
 				break;
 			}
 
@@ -76,7 +97,7 @@ namespace rt::path
 					emissionWeight = Power(previousPdf, TrianglePdf(*light, Unit(delta), Distance2(delta)));
 				}
 			}
-			result.Accumulate(beta.Product(m.emissive, emissionWeight));
+			Accumulate(result, film, beta.Product(m.emissive, emissionWeight), depth);
 			if (depth == path.bounces || Dot(wo, m.normal) <= 0)
 				break;
 
@@ -85,10 +106,12 @@ namespace rt::path
 			const auto* texel = env::SampleSky(sky, rng, wi);
 			if (!texel)
 				return Invalid();
+			wi = RotateSky(wi, path.skyCos, path.skySin);
 			if (Dot(m.normal, wi) > 0 && Dot(ng, wi) > 0 && integrator::Visible(launch.scene, origin, wi))
-				result.Accumulate(Direct(m, wo, ng, beta, {wi, texel->radiance, texel->pdf}));
+				Accumulate(result, film, Direct(m, wo, ng, beta, {wi, texel->radiance, texel->pdf}), depth + 1);
 			if (path.lightCount)
-				result.Accumulate(Direct(m, wo, ng, beta, SampleTriangle(launch, hit, p, origin, rng)));
+				Accumulate(result, film, Direct(m, wo, ng, beta, SampleTriangle(launch, hit, p, origin, rng)),
+					depth + 1);
 
 			const float choice = Uniform(rng);
 			const float u = Uniform(rng);
@@ -123,6 +146,32 @@ namespace rt::path
 		};
 	}
 
+	__device__ inline FilmAov CenterAov(const LaunchParams& launch, ProbeRay center, unsigned index)
+	{
+		launch.hits[index] = {};
+		integrator::TraceSurface(launch, center, index);
+		const auto hit = launch.hits[index];
+		FilmAov aov{};
+		aov.material = aov.objectLow = ~0u;
+		if (hit.hit > 1 || (hit.hit && (!isfinite(hit.t) || hit.t < 0)))
+			aov.depth = env::InvalidLighting().x;
+		else if (hit.hit && !(launch.environment.maxDistance > 0 && hit.t > launch.environment.maxDistance))
+		{
+			const auto m = launch.samples[index];
+			aov.albedo = m.baseColor;
+			aov.normal = m.normal;
+			aov.depth = hit.t + launch.path.nearClip;
+			aov.material = m.material;
+			aov.objectLow = hit.instanceId;
+		}
+		return aov;
+	}
+
+	__device__ inline Vec3 MeanFilm(const double (&rgb)[3], unsigned samples)
+	{
+		return Spectrum{rgb[0], rgb[1], rgb[2]}.Mean(samples);
+	}
+
 	__device__ inline void RenderPixel(const LaunchParams& launch, ProbeRay center, unsigned index)
 	{
 		const auto& sky = launch.environment;
@@ -132,6 +181,14 @@ namespace rt::path
 		Spectrum sum{};
 		if (path.firstSample)
 			sum = {rgb[0], rgb[1], rgb[2]};
+		FilmSum film{};
+		if (path.aovs)
+		{
+			if (path.firstSample)
+				film = path.sums[index];
+			else
+				path.aovs[index] = CenterAov(launch, center, index);
+		}
 		const unsigned end = path.firstSample + sky.samples;
 		for (unsigned s = path.firstSample; s < end; ++s)
 		{
@@ -141,11 +198,19 @@ namespace rt::path
 			const float x = Uniform(rng) - 0.5f;
 			const float y = Uniform(rng) - 0.5f;
 			const auto ray = Jitter(center, path, x, y);
-			sum.Accumulate(Integrate(launch, ray, index, rng));
+			sum.Accumulate(Integrate(launch, ray, index, rng, path.aovs ? &film : nullptr));
 		}
 		rgb[0] = sum.x;
 		rgb[1] = sum.y;
 		rgb[2] = sum.z;
 		sky.output[index] = sum.Mean(end);
+		if (path.aovs)
+		{
+			path.sums[index] = film;
+			auto& aov = path.aovs[index];
+			aov.direct = MeanFilm(film.direct, end);
+			aov.indirect = MeanFilm(film.indirect, end);
+			aov.emission = MeanFilm(film.emission, end);
+		}
 	}
 }

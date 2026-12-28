@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Film.h"
 #include "Materials.h"
 
 #include <filesystem>
@@ -23,6 +24,7 @@ namespace rt
 		unsigned bounces = 0; // Zero selects the direct HDR reference.
 		unsigned batchSamples = 64;
 		ProbeRay dx{}, dy{}; // One pixel step in camera ray space.
+		float rotationDegrees{}, nearClip{};
 	};
 
 	// One or more instances of the supplied meshes. Trace returns pixels in launch order.
@@ -41,7 +43,8 @@ namespace rt
 
 		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
 		void Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
-			unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance);
+			unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance,
+			std::span<FilmAov> layers = {});
 
 		// indicesOnly returns raygen indices in primitiveIndex, in column-major slot order.
 		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,

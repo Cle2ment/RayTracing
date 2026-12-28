@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -294,7 +295,9 @@ namespace rt
 		OptixShaderBindingTable sbt{};
 		std::unordered_map<unsigned, MeshGas> meshGas;
 		MaterialResources shading;
-		Buffer sky, radiance, emitters, accumulation;
+		Buffer sky, radiance, emitters, accumulation, aovs, sums;
+		std::vector<uint64_t> objectIds;
+		unsigned materialCount{};
 		unsigned batchSamples{};
 		PathLaunch path{};
 		EnvironmentLaunch environment{};
@@ -518,16 +521,33 @@ namespace rt
 				throw std::invalid_argument("Path batch samples must be in 1..512");
 			const auto lights = BuildTriangleLights(scene);
 			state.batchSamples = settings.batchSamples;
-			state.path = {UploadTable(state.emitters, lights), static_cast<unsigned>(lights.size()),
-				settings.bounces, nullptr, settings.dx, settings.dy, 0};
+			state.path.lights = UploadTable(state.emitters, lights);
+			state.path.lightCount = static_cast<unsigned>(lights.size());
+			state.path.bounces = settings.bounces;
+			state.path.dx = settings.dx;
+			state.path.dy = settings.dy;
+			if (!std::isfinite(settings.rotationDegrees) || !std::isfinite(settings.nearClip) || settings.nearClip < 0)
+				throw std::invalid_argument("Invalid path orientation or clipping distance");
+			// Keep cardinal rotations exact: a tiny negative longitude reads the last HDR column.
+			const double degrees = std::remainder(settings.rotationDegrees, 360.0);
+			const double angle = degrees * std::numbers::pi / 180;
+			state.path.skyCos = std::abs(degrees) == 90 ? 0.f : static_cast<float>(std::cos(angle));
+			state.path.skySin = std::abs(degrees) == 180 ? 0.f : static_cast<float>(std::sin(angle));
+			state.path.nearClip = settings.nearClip;
+			state.materialCount = static_cast<unsigned>(scene.materials.size());
+			state.objectIds.reserve(scene.objects.size());
+			for (const auto& object : scene.objects)
+				state.objectIds.push_back(object.id);
 		}
 	}
 
 	void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
-		unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance)
+		unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance, std::span<FilmAov> layers)
 	{
 		auto& state = *m_State;
 		auto lighting = state.environment;
+		if (!layers.empty() && (!state.path.bounces || layers.size() != rays.size()))
+			throw std::invalid_argument("Expected one path AOV record per ray");
 		if (!lighting.texels || rays.empty() || rays.size() >= (1u << 31) || rays.size() != output.size()
 			|| rays.size() > 0xffffffffu - firstPixel || !samples || samples > 65536
 			|| !std::isfinite(maxDistance) || maxDistance < 0)
@@ -545,6 +565,13 @@ namespace rt
 		const auto count = static_cast<unsigned>(rays.size());
 		if (state.path.bounces)
 		{
+			if (!layers.empty())
+			{
+				state.aovs.Reserve(layers.size_bytes());
+				state.sums.Reserve(layers.size() * sizeof(FilmSum));
+			}
+			state.path.aovs = layers.empty() ? nullptr : reinterpret_cast<FilmAov*>(state.aovs.data);
+			state.path.sums = layers.empty() ? nullptr : reinterpret_cast<FilmSum*>(state.sums.data);
 			state.accumulation.Reserve(rays.size() * 3 * sizeof(double));
 			state.path.accumulation = reinterpret_cast<double*>(state.accumulation.data);
 			for (unsigned first = 0; first < samples; first += state.batchSamples)
@@ -560,7 +587,26 @@ namespace rt
 		for (const auto& c : output)
 			if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
 				|| c.x < 0 || c.y < 0 || c.z < 0)
-				throw std::runtime_error("Invalid linear radiance from environment pass");
+				throw std::runtime_error("Invalid linear radiance from lighting pass");
+		if (layers.empty())
+			return;
+		CUDA(cuMemcpyDtoH(layers.data(), state.aovs.data, layers.size_bytes()));
+		for (auto& pixel : layers)
+		{
+			const auto finite = [](Vec3 c) { return std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z); };
+			if (!finite(pixel.normal) || !finite(pixel.albedo) || !std::isfinite(pixel.depth) || pixel.depth < 0)
+				throw std::runtime_error("Invalid surface AOV");
+			for (auto c : {pixel.direct, pixel.indirect, pixel.emission})
+				if (!finite(c) || c.x < 0 || c.y < 0 || c.z < 0)
+					throw std::runtime_error("Invalid lighting AOV");
+			const uint64_t id = pixel.objectLow == kNone ? 0 : state.objectIds.at(pixel.objectLow);
+			pixel.objectLow = static_cast<unsigned>(id);
+			pixel.objectHigh = static_cast<unsigned>(id >> 32);
+			if (pixel.material == state.materialCount)
+				pixel.material = kNone;
+			if (pixel.material != kNone && pixel.material >= state.materialCount)
+				throw std::runtime_error("Invalid material AOV");
+		}
 	}
 
 	TraceSession::~TraceSession() = default;
