@@ -25,6 +25,7 @@ namespace rt
 		double uploadMs{}, gasMs{}, iasMs{};
 		size_t peakBytes{}; // Application-owned GPU payloads, excluding driver overhead.
 		uint64_t rays{};
+		uint64_t gasBuilds{}, iasBuilds{}, materialUploads{}, textureUploads{}, skyUploads{}, lightBuilds{};
 	};
 
 	struct PathSettings
@@ -50,6 +51,13 @@ namespace rt
 			const EnvironmentMap& map, PathSettings settings = {});
 		~TraceSession();
 		[[nodiscard]] TraceMetrics Metrics() const;
+
+		// Path-only settings; ray counting is fixed at construction.
+		void SetPath(PathSettings settings);
+		void SetEnvironment(const EnvironmentMap& map);
+		// The caller selects affected resources. Meshes, images and slot definitions stay fixed.
+		// Destroy the session if an update throws.
+		void UpdateScene(const ScenePacket& scene, bool instances, bool materials, bool lights);
 
 		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
 		void Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,

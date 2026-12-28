@@ -202,8 +202,12 @@ namespace
 		std::unordered_map<unsigned, CudaImage> images;
 		Buffer instances, vertices, slots, overrides, materials, samples;
 		rt::MaterialTable table{};
+		std::unordered_map<unsigned, rt::MaterialInstance> bases;
+		std::vector<unsigned> defaults;
+		std::vector<rt::MaterialOverride> uploadedOverrides;
+		unsigned fallback = rt::kNone;
 
-		rt::DeviceMaterial Pack(const rt::ScenePacket& scene, const rt::Material& src)
+		rt::DeviceMaterial Pack(const rt::ScenePacket& scene, const rt::Material& src, rt::TraceMetrics& metrics)
 		{
 			const auto& c = src.baseColor;
 			rt::DeviceMaterial dst{{c[0], c[1], c[2]}, c[3], src.metallic, src.roughness,
@@ -217,72 +221,109 @@ namespace
 				const auto& image = scene.images.at(binding.image);
 				auto [it, inserted] = images.try_emplace(binding.image);
 				if (inserted)
+				{
 					it->second.Upload(image);
+					++metrics.textureUploads;
+				}
 				dst.textures[i] = {it->second.handle, image.width, image.height,
 					binding.wrapS, binding.wrapT, binding.mag};
 			}
 			return dst;
 		}
 
-		void Upload(const rt::ScenePacket& scene)
+		void UploadMaterials(const rt::ScenePacket& scene, rt::TraceMetrics& metrics)
 		{
+			if (scene.materials.size() >= rt::kNone)
+				throw std::invalid_argument("Invalid material count");
+			const unsigned count = static_cast<unsigned>(scene.materials.size());
+			for (unsigned index : defaults)
+				if (index != rt::kNone && index >= count)
+					throw std::invalid_argument("Invalid default material index");
 			std::vector<rt::DeviceMaterial> packed;
+			packed.reserve(scene.materials.size() + 1);
 			for (const auto& material : scene.materials)
 			{
 				if (material.alphaMode == 2)
 					throw std::invalid_argument("BLEND is not supported by the GPU material pass");
-				packed.push_back(Pack(scene, material));
+				packed.push_back(Pack(scene, material, metrics));
 			}
-			const unsigned fallback = static_cast<unsigned>(packed.size());
 			rt::Material defaultMaterial;
 			defaultMaterial.metallic = defaultMaterial.roughness = 1;
-			packed.push_back(Pack(scene, defaultMaterial));
+			packed.push_back(Pack(scene, defaultMaterial, metrics));
+			table.materials = UploadTable(materials, packed);
+			++metrics.materialUploads;
+			if (fallback == rt::kNone || (fallback != count
+				&& std::find(defaults.begin(), defaults.end(), rt::kNone) != defaults.end()))
+			{
+				auto resolved = defaults;
+				std::replace(resolved.begin(), resolved.end(), rt::kNone, count);
+				table.slots = UploadTable(slots, resolved);
+			}
+			fallback = count;
+		}
 
+		void UploadVertices(const rt::ScenePacket& scene)
+		{
 			std::vector<rt::VertexAttributes> attributes;
-			std::vector<unsigned> defaults;
-			std::vector<rt::MaterialInstance> objects;
-			std::vector<rt::MaterialOverride> edits;
-			std::unordered_map<unsigned, rt::MaterialInstance> bases;
 			for (const auto& obj : scene.objects)
 			{
 				auto [it, inserted] = bases.try_emplace(obj.mesh);
-				if (inserted)
+				if (!inserted)
+					continue;
+				auto& base = it->second;
+				base.vertices = static_cast<unsigned>(attributes.size());
+				base.slots = static_cast<unsigned>(defaults.size());
+				attributes.resize(attributes.size() + scene.meshes.at(obj.mesh).positions.size());
+				for (const auto& part : scene.surfaces.at(obj.mesh))
 				{
-					auto& base = it->second;
-					base.vertices = static_cast<unsigned>(attributes.size());
-					base.slots = static_cast<unsigned>(defaults.size());
-					attributes.resize(attributes.size() + scene.meshes.at(obj.mesh).positions.size());
-					for (const auto& part : scene.surfaces.at(obj.mesh))
+					defaults.push_back(part.material);
+					auto* dst = attributes.data() + base.vertices + part.firstVertex;
+					// glTF: a primitive without normals uses flat shading and ignores supplied tangents.
+					for (size_t i = 0; i < part.normals.size(); ++i)
 					{
-						defaults.push_back(part.material == rt::kNone ? fallback : part.material);
-						auto* dst = attributes.data() + base.vertices + part.firstVertex;
-						// glTF: a primitive without normals uses flat shading and ignores supplied tangents.
-						for (size_t i = 0; i < part.normals.size(); ++i)
-						{
-							dst[i].normal = part.normals[i];
-							if (part.tangents.empty())
-								continue;
-							const auto& t = part.tangents[i];
-							dst[i].tangent = {t[0], t[1], t[2]};
-							dst[i].sign = t[3];
-						}
-						for (size_t i = 0; i < part.uvs.size(); ++i)
-						{
-							dst[i].u = part.uvs[i][0];
-							dst[i].v = part.uvs[i][1];
-						}
+						dst[i].normal = part.normals[i];
+						if (part.tangents.empty())
+							continue;
+						const auto& t = part.tangents[i];
+						dst[i].tangent = {t[0], t[1], t[2]};
+						dst[i].sign = t[3];
+					}
+					for (size_t i = 0; i < part.uvs.size(); ++i)
+					{
+						dst[i].u = part.uvs[i][0];
+						dst[i].v = part.uvs[i][1];
 					}
 				}
-				auto instance = it->second;
+			}
+			table.vertices = UploadTable(vertices, attributes);
+		}
+
+		void UploadInstances(const rt::ScenePacket& scene)
+		{
+			std::vector<rt::MaterialInstance> objects;
+			std::vector<rt::MaterialOverride> edits;
+			objects.reserve(scene.objects.size());
+			for (const auto& obj : scene.objects)
+			{
+				auto instance = bases.at(obj.mesh);
 				instance.handedness = Handedness(obj.world);
 				instance.overrides = static_cast<unsigned>(edits.size());
 				instance.overrideCount = static_cast<unsigned>(obj.overrides.size());
 				for (const auto& [slot, material] : obj.overrides)
+				{
+					if (material >= fallback)
+						throw std::invalid_argument("Invalid material override");
 					edits.push_back({slot, material});
+				}
 				objects.push_back(instance);
 			}
-			table = {UploadTable(instances, objects), UploadTable(vertices, attributes),
-				UploadTable(slots, defaults), UploadTable(overrides, edits), UploadTable(materials, packed)};
+			table.instances = UploadTable(instances, objects);
+			if (!std::equal(edits.begin(), edits.end(), uploadedOverrides.begin(), uploadedOverrides.end(),
+				[](auto a, auto b) { return a.slot == b.slot && a.material == b.material; }))
+			{
+				table.overrides = UploadTable(overrides, edits);
+				uploadedOverrides.swap(edits);
+			}
 		}
 	};
 
@@ -424,6 +465,7 @@ namespace rt
 			OPTIX(optixAccelComputeMemoryUsage(context, &options, &input, 1, &sizes));
 			Buffer scratch;
 			scratch.Reserve(sizes.tempSizeInBytes);
+			const size_t oldCapacity = storage.capacity;
 			storage.Reserve(sizes.outputSizeInBytes);
 
 			OptixTraversableHandle handle{};
@@ -432,10 +474,16 @@ namespace rt
 			CUDA(cuStreamSynchronize(nullptr)); // Scratch and build inputs may now be released.
 			const double elapsed = Milliseconds(start);
 			if (input.type == OPTIX_BUILD_INPUT_TYPE_INSTANCES)
+			{
 				metrics.iasMs += elapsed;
+				++metrics.iasBuilds;
+			}
 			else
+			{
 				metrics.gasMs += elapsed;
-			geometryBytes += storage.capacity;
+				++metrics.gasBuilds;
+			}
+			geometryBytes += storage.capacity - oldCapacity;
 			metrics.peakBytes = std::max(metrics.peakBytes, geometryBytes + temporaryBytes + scratch.capacity);
 			return handle;
 		}
@@ -476,7 +524,7 @@ namespace rt
 			};
 		}
 
-		void BuildScene(std::span<const Mesh> meshes, std::span<const Instance> instances)
+		void BuildScene(std::span<const Mesh> meshes, std::span<const Instance> instances, bool reuseOnly = false)
 		{
 			if (meshes.empty() || instances.empty() || instances.size() > UINT32_MAX)
 				throw std::invalid_argument("Invalid mesh or instance count");
@@ -493,10 +541,15 @@ namespace rt
 					throw std::invalid_argument("Instance ID exceeds OptiX limit");
 				if (src.mesh >= meshes.size())
 					throw std::invalid_argument("Instance mesh index out of range");
-				auto [entry, inserted] = meshGas.try_emplace(src.mesh);
-				auto& storage = entry->second;
-				if (inserted)
-					BuildMesh(meshes[src.mesh], storage);
+				auto entry = meshGas.find(src.mesh);
+				if (entry == meshGas.end())
+				{
+					if (reuseOnly)
+						throw std::invalid_argument("Instance update requires an existing mesh GAS");
+					entry = meshGas.try_emplace(src.mesh).first;
+					BuildMesh(meshes[src.mesh], entry->second);
+				}
+				const auto& storage = entry->second;
 				instanceGeometries[i] = storage.geometry;
 				auto& dst = descriptors[i];
 				std::copy_n(src.transform, 12, dst.transform);
@@ -504,6 +557,7 @@ namespace rt
 				dst.visibilityMask = 0xff;
 				dst.traversableHandle = storage.handle;
 			}
+			const size_t oldCapacity = geometries.capacity;
 			geometries.Upload(instanceGeometries.data(), instanceGeometries.size() * sizeof(ProbeGeometry));
 			Buffer uploaded;
 			uploaded.Upload(descriptors.data(), descriptors.size() * sizeof(OptixInstance));
@@ -512,9 +566,31 @@ namespace rt
 			world.instanceArray.instances = uploaded.data;
 			instanceCount = static_cast<unsigned>(instances.size());
 			world.instanceArray.numInstances = instanceCount;
-			geometryBytes += geometries.capacity;
-			metrics.uploadMs += records.uploadMs + geometries.uploadMs + uploaded.uploadMs;
+			geometryBytes += geometries.capacity - oldCapacity;
+			metrics.uploadMs += geometries.uploadMs + uploaded.uploadMs;
 			scene = Build(world, ias, uploaded.capacity);
+		}
+
+		void UpdateObjectIds(const ScenePacket& packet)
+		{
+			objectIds.clear();
+			objectIds.reserve(packet.objects.size());
+			for (const auto& object : packet.objects)
+				objectIds.push_back(object.id);
+		}
+
+		void UploadMaterials(const ScenePacket& packet)
+		{
+			shading.UploadMaterials(packet, metrics);
+			materialCount = shading.fallback;
+		}
+
+		void BuildLights(const ScenePacket& packet)
+		{
+			const auto lights = BuildTriangleLights(packet);
+			++metrics.lightBuilds;
+			path.lights = UploadTable(emitters, lights);
+			path.lightCount = static_cast<unsigned>(lights.size());
 		}
 	};
 
@@ -528,18 +604,36 @@ namespace rt
 	{
 		m_State->CreatePipeline(ptxFile);
 		m_State->geometryBytes = m_State->records.capacity;
+		m_State->metrics.uploadMs += m_State->records.uploadMs;
 		m_State->BuildScene(meshes, instances);
 	}
 
 	TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
 		bool materials) : TraceSession(scene.meshes, TraceInstances(scene), ptxFile)
 	{
+		auto& state = *m_State;
+		state.UpdateObjectIds(scene);
 		if (materials)
-			m_State->shading.Upload(scene);
+		{
+			state.shading.UploadVertices(scene);
+			state.UploadMaterials(scene);
+			state.shading.UploadInstances(scene);
+		}
 	}
 
 	TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
 		const EnvironmentMap& map, PathSettings settings) : TraceSession(scene, ptxFile, true)
+	{
+		SetEnvironment(map);
+		if (settings.bounces)
+		{
+			m_State->countRays = settings.countRays;
+			SetPath(settings);
+			m_State->BuildLights(scene);
+		}
+	}
+
+	void TraceSession::SetEnvironment(const EnvironmentMap& map)
 	{
 		if (!ValidLaunch(map.width, map.height, map.texels.size()))
 			throw std::invalid_argument("Invalid environment dimensions");
@@ -547,33 +641,53 @@ namespace rt
 		state.environment.texels = UploadTable(state.sky, map.texels);
 		state.environment.width = map.width;
 		state.environment.height = map.height;
-		if (settings.bounces)
+		++state.metrics.skyUploads;
+	}
+
+	void TraceSession::SetPath(PathSettings settings)
+	{
+		auto& state = *m_State;
+		if (!settings.bounces || settings.bounces > 32)
+			throw std::invalid_argument("Path bounces must be in 1..32");
+		if (!settings.batchSamples || settings.batchSamples > 512)
+			throw std::invalid_argument("Path batch samples must be in 1..512");
+		if (!std::isfinite(settings.rotationDegrees) || !std::isfinite(settings.nearClip) || settings.nearClip < 0)
+			throw std::invalid_argument("Invalid path orientation or clipping distance");
+		if (settings.countRays != state.countRays)
+			throw std::invalid_argument("Path ray counting is fixed at construction");
+		if (!state.shading.table.instances)
+			throw std::invalid_argument("Path settings require an uploaded material scene");
+
+		state.batchSamples = settings.batchSamples;
+		state.path.bounces = settings.bounces;
+		state.path.dx = settings.dx;
+		state.path.dy = settings.dy;
+		// Keep cardinal rotations exact: a tiny negative longitude reads the last HDR column.
+		const double degrees = std::remainder(settings.rotationDegrees, 360.0);
+		const double angle = degrees * std::numbers::pi / 180;
+		state.path.skyCos = std::abs(degrees) == 90 ? 0.f : static_cast<float>(std::cos(angle));
+		state.path.skySin = std::abs(degrees) == 180 ? 0.f : static_cast<float>(std::sin(angle));
+		state.path.nearClip = settings.nearClip;
+	}
+
+	void TraceSession::UpdateScene(const ScenePacket& scene, bool instances, bool materials, bool lights)
+	{
+		auto& state = *m_State;
+		if (materials && !state.shading.table.instances)
+			throw std::invalid_argument("Material updates require an uploaded material scene");
+		if (instances)
 		{
-			if (settings.bounces > 32)
-				throw std::invalid_argument("Path bounces must be in 1..32");
-			if (!settings.batchSamples || settings.batchSamples > 512)
-				throw std::invalid_argument("Path batch samples must be in 1..512");
-			const auto lights = BuildTriangleLights(scene);
-			state.batchSamples = settings.batchSamples;
-			state.path.lights = UploadTable(state.emitters, lights);
-			state.path.lightCount = static_cast<unsigned>(lights.size());
-			state.path.bounces = settings.bounces;
-			state.path.dx = settings.dx;
-			state.path.dy = settings.dy;
-			if (!std::isfinite(settings.rotationDegrees) || !std::isfinite(settings.nearClip) || settings.nearClip < 0)
-				throw std::invalid_argument("Invalid path orientation or clipping distance");
-			// Keep cardinal rotations exact: a tiny negative longitude reads the last HDR column.
-			const double degrees = std::remainder(settings.rotationDegrees, 360.0);
-			const double angle = degrees * std::numbers::pi / 180;
-			state.path.skyCos = std::abs(degrees) == 90 ? 0.f : static_cast<float>(std::cos(angle));
-			state.path.skySin = std::abs(degrees) == 180 ? 0.f : static_cast<float>(std::sin(angle));
-			state.path.nearClip = settings.nearClip;
-			state.countRays = settings.countRays;
-			state.materialCount = static_cast<unsigned>(scene.materials.size());
-			state.objectIds.reserve(scene.objects.size());
-			for (const auto& object : scene.objects)
-				state.objectIds.push_back(object.id);
+			state.BuildScene(scene.meshes, TraceInstances(scene), true);
+			state.UpdateObjectIds(scene);
 		}
+		else if ((materials || lights) && scene.objects.size() != state.instanceCount)
+			throw std::invalid_argument("Scene instance count changed without an instance update");
+		if (materials)
+			state.UploadMaterials(scene);
+		if ((instances || materials) && state.shading.table.instances)
+			state.shading.UploadInstances(scene);
+		if (lights)
+			state.BuildLights(scene);
 	}
 
 	TraceMetrics TraceSession::Metrics() const
