@@ -265,6 +265,54 @@ target("peanut-assets")
     end)
 target_end()
 
+-- Pure editing semantics are testable without a GPU or desktop session.
+target("peanut-workspace-check")
+    set_default(false)
+    set_kind("binary")
+    set_languages("c++23")
+    add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/tests/WorkspaceTests.cpp")
+    if is_plat("windows") then
+        add_cxflags("/utf-8", "/EHsc", "/W4")
+        add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    end
+target_end()
+
+-- Keep the legacy sphere application as the default until editor acceptance.
+for _, program in ipairs({"peanut-editor", "peanut-editor-check"}) do
+    target(program)
+        set_default(false)
+        if cuda and optix and peanut_ready then
+            set_kind("binary")
+            set_languages("c++23")
+            add_deps("peanut-rtx", "peanut-assets")
+            add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/Preview.cpp", "RayTracing/editor/Import.cpp")
+            add_packages("glm")
+            add_links("ole32", "uuid", "user32")
+            add_cxflags("/utf-8", "/EHsc", "/W4")
+            add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+            if program == "peanut-editor" then
+                add_deps("Peanut")
+                add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp")
+                add_packages("glfw")
+                add_includedirs("Peanut/Peanut/src", "Peanut/vendor/imgui", path.join(vulkan_sdk, "Include"))
+                add_linkdirs(path.join(vulkan_sdk, "Lib"))
+                add_links("vulkan-1", "Dwmapi", "opengl32", "gdi32", "shell32")
+                add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE")
+            else
+                add_files("RayTracing/editor/tests/EditorTests.cpp")
+            end
+            after_build(function (target)
+                os.cp("tools/peanut-assets/target/release/peanut-assets.exe", target:targetdir())
+            end)
+        else
+            set_kind("phony")
+            on_build(function ()
+                raise("Editor targets require Peanut with ImGui, CUDA and OptiX SDK 9.1")
+            end)
+        end
+    target_end()
+end
+
 -- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
     set_kind("binary")

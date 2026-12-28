@@ -63,6 +63,8 @@ function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
 function os.mkdir(directory) end
+---@param options? table
+function os.cp(source, destination, options) end
 ---@return number
 function os.mtime(filename) end
 ---@return table
