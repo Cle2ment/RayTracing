@@ -230,11 +230,14 @@ void CUDASession::Render(const Scene& scene, const Camera& camera, uint32_t fram
 		m_Denoiser.Resize(m_ImageWidth, m_ImageHeight, stream);
 
 		float4* d_denoiseBuf = reinterpret_cast<float4*>(CUDARenderer_GetDenoiseBuffer(m_CUDAState.get()));
-		if (d_denoiseBuf && m_Denoiser.IsValid())
+		if (!d_denoiseBuf || !m_Denoiser.IsValid() ||
+			!m_Denoiser.Denoise(d_denoiseBuf, d_denoiseBuf, m_ImageWidth, m_ImageHeight, stream))
 		{
-			m_Denoiser.Denoise(d_denoiseBuf, d_denoiseBuf, m_ImageWidth, m_ImageHeight, stream);
-			CUDARenderer_ConvertDenoisedToRGBA(m_CUDAState.get(), stream);
+			std::fprintf(stderr, "[CUDA] Failed to prepare or submit denoising\n");
+			m_InputValid = false;
+			return;
 		}
+		CUDARenderer_ConvertDenoisedToRGBA(m_CUDAState.get(), stream);
 	}
 #endif
 }
