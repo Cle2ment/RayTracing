@@ -2,6 +2,7 @@
 
 #include "Probe.h"
 #include "Materials.h"
+#include "Environment.h"
 #include <optix.h>
 #include <cstddef>
 
@@ -26,8 +27,10 @@ namespace rt
 		bool indicesOnly;
 		MaterialTable table;
 		MaterialSample* samples; // Null for the unfiltered geometry probe.
+		EnvironmentLaunch environment; // Null output for non-lighting passes.
 	};
 	static_assert(sizeof(bool) == 1 && offsetof(LaunchParams, instanceCount) == 32
 		&& offsetof(LaunchParams, indicesOnly) == 36 && offsetof(LaunchParams, table) == 40
-		&& offsetof(LaunchParams, samples) == 80 && sizeof(LaunchParams) == 88);
+		&& offsetof(LaunchParams, samples) == 80 && offsetof(LaunchParams, environment) == 88
+		&& sizeof(LaunchParams) == 128);
 }

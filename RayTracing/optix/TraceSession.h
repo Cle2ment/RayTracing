@@ -10,6 +10,7 @@
 namespace rt
 {
 	struct ScenePacket;
+	struct EnvironmentMap;
 
 	struct Mesh
 	{
@@ -27,7 +28,12 @@ namespace rt
 		TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
 			const std::filesystem::path& ptxFile);
 		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, bool materials);
+		TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, const EnvironmentMap& map);
 		~TraceSession();
+
+		// Contiguous row-major pixels; the same seed and absolute index give the same sample sequence.
+		void Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
+			unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance);
 
 		// indicesOnly returns raygen indices in primitiveIndex, in column-major slot order.
 		[[nodiscard]] std::vector<ProbeHit> Trace(std::span<const ProbeRay> rays,

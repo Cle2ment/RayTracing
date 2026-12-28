@@ -1,4 +1,5 @@
 #include "TraceSession.h"
+#include "EnvironmentMap.h"
 #include "LaunchParams.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
@@ -292,9 +293,26 @@ namespace rt
 		OptixShaderBindingTable sbt{};
 		std::unordered_map<unsigned, MeshGas> meshGas;
 		MaterialResources shading;
+		Buffer sky, radiance;
+		EnvironmentLaunch environment{};
 		Buffer records, geometries, ias, rays, hits, params;
 		OptixTraversableHandle scene{};
 		unsigned instanceCount{};
+
+		void Launch(unsigned width, unsigned height, bool indicesOnly, bool sample,
+			EnvironmentLaunch lighting = {})
+		{
+			const LaunchParams launch{
+				scene, reinterpret_cast<const ProbeGeometry*>(geometries.data),
+				reinterpret_cast<const ProbeRay*>(rays.data), reinterpret_cast<ProbeHit*>(hits.data),
+				instanceCount, indicesOnly, shading.table,
+				sample ? reinterpret_cast<MaterialSample*>(shading.samples.data) : nullptr,
+				lighting
+			};
+			params.Upload(&launch, sizeof(launch));
+			OPTIX(optixLaunch(pipeline, nullptr, params.data, sizeof(launch), &sbt, width, height, 1));
+			CUDA(cuStreamSynchronize(nullptr));
+		}
 
 		~State()
 		{
@@ -480,6 +498,44 @@ namespace rt
 			m_State->shading.Upload(scene);
 	}
 
+	TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile,
+		const EnvironmentMap& map) : TraceSession(scene, ptxFile, true)
+	{
+		if (!ValidLaunch(map.width, map.height, map.texels.size()))
+			throw std::invalid_argument("Invalid environment dimensions");
+		auto& state = *m_State;
+		state.environment.texels = UploadTable(state.sky, map.texels);
+		state.environment.width = map.width;
+		state.environment.height = map.height;
+	}
+
+	void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> output,
+		unsigned firstPixel, unsigned samples, unsigned seed, float maxDistance)
+	{
+		auto& state = *m_State;
+		auto lighting = state.environment;
+		if (!lighting.texels || rays.empty() || rays.size() != output.size()
+			|| rays.size() > 0xffffffffu - firstPixel || !samples || samples > 65536
+			|| !std::isfinite(maxDistance) || maxDistance < 0)
+			throw std::invalid_argument("Invalid environment launch");
+
+		state.rays.Upload(rays.data(), rays.size_bytes());
+		state.hits.Reserve(rays.size() * sizeof(ProbeHit));
+		state.shading.samples.Reserve(rays.size() * sizeof(MaterialSample));
+		state.radiance.Reserve(output.size_bytes());
+		lighting.output = reinterpret_cast<Vec3*>(state.radiance.data);
+		lighting.samples = samples;
+		lighting.seed = seed;
+		lighting.firstPixel = firstPixel;
+		lighting.maxDistance = maxDistance;
+		state.Launch(static_cast<unsigned>(rays.size()), 1, false, true, lighting);
+		CUDA(cuMemcpyDtoH(output.data(), state.radiance.data, output.size_bytes()));
+		for (const auto& c : output)
+			if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
+				|| c.x < 0 || c.y < 0 || c.z < 0)
+				throw std::runtime_error("Invalid linear radiance from environment pass");
+	}
+
 	TraceSession::~TraceSession() = default;
 
 	std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays,
@@ -508,15 +564,7 @@ namespace rt
 			state.rays.Upload(rays.data(), rays.size_bytes());
 			state.hits.Reserve(result.size() * sizeof(ProbeHit));
 		}
-		const LaunchParams launch{
-			state.scene, reinterpret_cast<const ProbeGeometry*>(state.geometries.data),
-			reinterpret_cast<const ProbeRay*>(state.rays.data), reinterpret_cast<ProbeHit*>(state.hits.data),
-			state.instanceCount, indicesOnly, shading.table,
-			samples.empty() ? nullptr : reinterpret_cast<MaterialSample*>(shading.samples.data)
-		};
-		state.params.Upload(&launch, sizeof(launch));
-		OPTIX(optixLaunch(state.pipeline, nullptr, state.params.data, sizeof(launch), &state.sbt, width, height, 1));
-		CUDA(cuStreamSynchronize(nullptr));
+		state.Launch(width, height, indicesOnly, !samples.empty());
 		CUDA(cuMemcpyDtoH(result.data(), state.hits.data, result.size() * sizeof(ProbeHit)));
 		if (!indicesOnly)
 		{

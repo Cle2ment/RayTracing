@@ -1,4 +1,5 @@
 #include "LaunchParams.h"
+#include "Environment.cuh"
 #include "Materials.cuh"
 #include "PixelIndex.h"
 
@@ -10,7 +11,7 @@ extern "C" __global__ void __raygen__probe()
 {
 	const uint3 pixel = optixGetLaunchIndex();
 	const uint3 dimensions = optixGetLaunchDimensions();
-	unsigned index = rt::PixelIndex(pixel.x, pixel.y, dimensions.x);
+	const unsigned index = rt::PixelIndex(pixel.x, pixel.y, dimensions.x);
 	if (params.indicesOnly)
 	{
 		// Use a separate slot mapping so a bad production index is observable safely.
@@ -19,16 +20,25 @@ extern "C" __global__ void __raygen__probe()
 		return;
 	}
 	const rt::ProbeRay ray = params.rays[index];
+	unsigned payload = index;
 	optixTrace(params.scene,
 		make_float3(ray.origin.x, ray.origin.y, ray.origin.z),
 		make_float3(ray.direction.x, ray.direction.y, ray.direction.z),
 		0.0f, 1.0e30f, 0.0f, 0xff, params.samples ? OPTIX_RAY_FLAG_NONE : OPTIX_RAY_FLAG_DISABLE_ANYHIT,
-		0, 1, 0, index);
+		0, 1, 0, payload);
+	if (params.environment.output)
+		params.environment.output[index] = rt::env::Shade(params.environment, params.scene, ray,
+			params.hits[index], params.samples ? params.samples + index : nullptr, index);
 }
 
 extern "C" __global__ void __miss__probe()
 {
 	const unsigned index = optixGetPayload_0();
+	if (index == rt::env::kShadowPayload)
+	{
+		optixSetPayload_0(0);
+		return;
+	}
 	params.hits[index] = {};
 	if (params.samples)
 		params.samples[index] = {};
@@ -59,7 +69,19 @@ extern "C" __global__ void __anyhit__material()
 	if (!params.samples)
 		return;
 	const unsigned instance = optixGetInstanceIndex();
-	const auto* tri = HitTriangle(instance, optixGetPrimitiveIndex());
+	const unsigned primitive = optixGetPrimitiveIndex();
+	if (optixGetPayload_0() == rt::env::kShadowPayload)
+	{
+		const auto pixel = optixGetLaunchIndex();
+		const auto& source = params.hits[rt::PixelIndex(pixel.x, pixel.y, optixGetLaunchDimensions().x)];
+		// A ray leaving a planar triangle cannot hit that same triangle again.
+		if (source.instanceId == optixGetInstanceId() && source.primitiveIndex == primitive)
+		{
+			optixIgnoreIntersection();
+			return;
+		}
+	}
+	const auto* tri = HitTriangle(instance, primitive);
 	if (!tri)
 		return; // Let closest-hit report the invalid-geometry sentinel if this candidate wins.
 	const auto& table = params.table;
@@ -105,6 +127,9 @@ extern "C" __global__ void __closesthit__probe()
 	const auto v = rt::ToVec3(optixTransformVectorFromObjectToWorldSpace(rt::ToFloat3(e2)));
 	const auto winding = rt::Unit(rt::Cross(u, v));
 	const auto weights = HitWeights();
+	if (params.environment.output)
+		params.environment.output[index] = rt::env::SurfacePoint(a, positions[tri->indices[1]],
+			positions[tri->indices[2]], weights);
 	hit = {1, optixGetInstanceId(), primitive, optixGetRayTmax(), weights, winding};
 
 	if (params.samples)
