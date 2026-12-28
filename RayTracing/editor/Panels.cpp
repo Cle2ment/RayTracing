@@ -650,7 +650,35 @@ namespace studio
 			}
 		}
 
-		bool AxisFields(const Metrics& ui, const char* label, std::array<float, 3>& values, float speed,
+		bool DragMoved(ImGuiMouseButton button)
+		{
+			const auto delta = ImGui::GetIO().MouseDelta;
+			// MouseDelta can include movement that happened before the initial press.
+			return ImGui::IsItemActive() && !ImGui::IsMouseClicked(button) &&
+				(delta.x != 0 || delta.y != 0) && ImGui::IsMouseDragging(button, 0.0f);
+		}
+
+		struct ValueEdit
+		{
+			bool changed{}, dragging{};
+
+			void Add(bool edited)
+			{
+				changed |= edited;
+				dragging |= edited && DragMoved(ImGuiMouseButton_Left);
+			}
+		};
+
+		void RecordRender(Actions& actions, ValueEdit edit, bool sceneChanged = false)
+		{
+			if (!edit.changed)
+				return;
+			actions.render = true;
+			actions.motion |= edit.dragging;
+			actions.sceneChanged |= sceneChanged;
+		}
+
+		ValueEdit AxisFields(const Metrics& ui, const char* label, std::array<float, 3>& values, float speed,
 			const std::array<const char*, 3>& formats)
 		{
 			Line(label);
@@ -659,7 +687,7 @@ namespace studio
 			const float width = ImGui::GetContentRegionAvail().x;
 			const bool stacked = width < ui.Px(176);
 			const float field = std::max(1.0f, stacked ? width : std::floor((width - gap * 2) / 3));
-			bool changed = false;
+			ValueEdit edit;
 			for (int i = 0; i < 3; ++i)
 			{
 				if (i && !stacked)
@@ -668,32 +696,34 @@ namespace studio
 				ImGui::SetNextItemWidth(field);
 				const auto axis = static_cast<std::size_t>(i);
 				float value = values[axis];
-				if (ImGui::DragFloat("##axis", &value, speed, 0, 0, formats[axis]) && std::isfinite(value))
+				if (ImGui::DragFloat("##axis", &value, speed, 0, 0, formats[axis]) && std::isfinite(value) &&
+					value != values[axis])
 				{
+					edit.Add(true);
 					values[axis] = value;
-					changed = true;
 				}
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
 					ImGui::SetTooltip("%g  (Ctrl-click to type)", static_cast<double>(values[axis]));
 				ImGui::PopID();
 			}
 			ImGui::PopID();
-			return changed;
+			return edit;
 		}
 
-		bool FloatField(const char* label, float& value, float speed, float min, float max,
+		ValueEdit FloatField(const char* label, float& value, float speed, float min, float max,
 			const char* format = "%.2f")
 		{
 			Line(label);
 			ImGui::PushID(label);
 			ImGui::SetNextItemWidth(-1);
 			float updated = value;
-			const bool changed = ImGui::DragFloat("##value", &updated, speed, min, max, format,
-				ImGuiSliderFlags_AlwaysClamp) && std::isfinite(updated);
-			if (changed)
+			ValueEdit edit;
+			edit.Add(ImGui::DragFloat("##value", &updated, speed, min, max, format,
+				ImGuiSliderFlags_AlwaysClamp) && std::isfinite(updated) && updated != value);
+			if (edit.changed)
 				value = updated;
 			ImGui::PopID();
-			return changed;
+			return edit;
 		}
 
 		bool IntField(const char* label, int& value, int min, int max)
@@ -726,16 +756,18 @@ namespace studio
 				ImGuiInputTextFlags_CallbackResize, ResizeName, &instance->name);
 			if (ImGui::Button("Duplicate", {-1, 0}))
 			{
-				actions.render |= ApplyEdit(state, [&] { state.scene->Duplicate(); });
+				RecordRender(actions, {ApplyEdit(state, [&] { state.scene->Duplicate(); })}, true);
 				ImGui::PopID();
 				return;
 			}
 
 			Section(ui, "Transform");
-			actions.render |= AxisFields(ui, "World position", instance->position, .01f, {"X %.2f", "Y %.2f", "Z %.2f"});
-			actions.render |= AxisFields(ui, "World rotation (degrees)", instance->rotation, .25f, {"X %.1f", "Y %.1f", "Z %.1f"});
-			actions.render |= FloatField("Uniform scale", instance->scale, .01f, .001f,
-				std::numeric_limits<float>::max(), "%.3f");
+			RecordRender(actions, AxisFields(ui, "World position", instance->position, .01f,
+				{"X %.2f", "Y %.2f", "Z %.2f"}), true);
+			RecordRender(actions, AxisFields(ui, "World rotation (degrees)", instance->rotation, .25f,
+				{"X %.1f", "Y %.1f", "Z %.1f"}), true);
+			RecordRender(actions, FloatField("Uniform scale", instance->scale, .01f, .001f,
+				std::numeric_limits<float>::max(), "%.3f"), true);
 
 			Section(ui, "Material");
 			const auto mesh = instance->object.mesh;
@@ -761,29 +793,42 @@ namespace studio
 					ImGui::EndCombo();
 				}
 
-				auto material = state.scene->Material();
+				const auto original = state.scene->Material();
+				auto material = original;
 				const auto colorFormat = ImGuiColorEditFlags_Float |
 					(ImGui::GetContentRegionAvail().x < ui.Px(200) ? ImGuiColorEditFlags_NoInputs : 0);
 				Line("Base color");
 				ImGui::SetNextItemWidth(-1);
-				bool changed = ImGui::ColorEdit3("##base", material.baseColor.data(), colorFormat);
-				changed |= FloatField("Metallic", material.metallic, .005f, 0, 1);
-				changed |= FloatField("Roughness", material.roughness, .005f, 0, 1);
+				ValueEdit baseColor;
+				baseColor.Add(ImGui::ColorEdit3("##base", material.baseColor.data(), colorFormat));
+				if (baseColor.changed)
+				{
+					for (auto& value : material.baseColor)
+						value = std::max(0.0f, value);
+					baseColor.changed = material.baseColor != original.baseColor;
+				}
+				const auto metallic = FloatField("Metallic", material.metallic, .005f, 0, 1);
+				const auto roughness = FloatField("Roughness", material.roughness, .005f, 0, 1);
 
 				std::array emission{material.emissive.x, material.emissive.y, material.emissive.z};
 				Line("Emission");
 				ImGui::SetNextItemWidth(-1);
-				if (ImGui::ColorEdit3("##emission", emission.data(),
-					ImGuiColorEditFlags_HDR | colorFormat | ImGuiColorEditFlags_DisplayRGB))
+				ValueEdit emissive;
+				emissive.Add(ImGui::ColorEdit3("##emission", emission.data(),
+					ImGuiColorEditFlags_HDR | colorFormat | ImGuiColorEditFlags_DisplayRGB));
+				if (emissive.changed)
 				{
 					material.emissive = {std::max(0.0f, emission[0]), std::max(0.0f, emission[1]), std::max(0.0f, emission[2])};
-					changed = true;
+					emissive.changed = material.emissive.x != original.emissive.x ||
+						material.emissive.y != original.emissive.y || material.emissive.z != original.emissive.z;
 				}
-				if (changed)
+				if ((baseColor.changed || metallic.changed || roughness.changed || emissive.changed) &&
+					ApplyEdit(state, [&] { state.scene->SetMaterial(material); }))
 				{
-					for (auto& value : material.baseColor)
-						value = std::max(0.0f, value);
-					actions.render |= ApplyEdit(state, [&] { state.scene->SetMaterial(material); });
+					RecordRender(actions, baseColor, true);
+					RecordRender(actions, metallic, true);
+					RecordRender(actions, roughness, true);
+					RecordRender(actions, emissive, true);
 				}
 			}
 			ImGui::PopID();
@@ -844,11 +889,11 @@ namespace studio
 			Section(ui, "Environment");
 			Line(state.environmentName.empty() || state.environmentName == "Neutral" ?
 				"Neutral environment" : state.environmentName);
-			actions.render |= FloatField("Intensity", state.intensity, .025f, 0, 16);
-			actions.render |= FloatField("Rotation (degrees)", state.rotation, .25f, -180, 180, "%.1f");
+			RecordRender(actions, FloatField("Intensity", state.intensity, .025f, 0, 16));
+			RecordRender(actions, FloatField("Rotation (degrees)", state.rotation, .25f, -180, 180, "%.1f"));
 
 			Section(ui, "Render");
-			actions.display |= FloatField("Exposure (EV)", state.exposure, .025f, -8, 8, "%+.2f");
+			actions.display |= FloatField("Exposure (EV)", state.exposure, .025f, -8, 8, "%+.2f").changed;
 			actions.render |= IntField("Samples per pixel", state.samples, 1, 64);
 			actions.render |= IntField("Max bounces", state.bounces, 1, 12);
 		}
@@ -972,12 +1017,16 @@ namespace studio
 				}
 				if (state.scene && state.camera == 0)
 				{
-					if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) &&
-						(io.MouseDelta.x != 0 || io.MouseDelta.y != 0))
+					if (DragMoved(ImGuiMouseButton_Right))
 					{
-						state.yaw = std::remainder(state.yaw + io.MouseDelta.x * .32f, 360.0f);
-						state.pitch = std::clamp(state.pitch - io.MouseDelta.y * .32f, -89.0f, 89.0f);
-						actions.render = true;
+						const auto yaw = std::remainder(state.yaw + io.MouseDelta.x * .32f, 360.0f);
+						const auto pitch = std::clamp(state.pitch - io.MouseDelta.y * .32f, -89.0f, 89.0f);
+						if (yaw != state.yaw || pitch != state.pitch)
+						{
+							state.yaw = yaw;
+							state.pitch = pitch;
+							RecordRender(actions, {true, true});
+						}
 					}
 					if (hover && io.MouseWheel != 0)
 					{
@@ -985,7 +1034,7 @@ namespace studio
 						if (zoom != state.zoom)
 						{
 							state.zoom = zoom;
-							actions.render = true;
+							RecordRender(actions, {true, true});
 						}
 					}
 				}

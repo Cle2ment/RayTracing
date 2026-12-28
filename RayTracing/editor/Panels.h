@@ -23,6 +23,8 @@ namespace studio
 	{
 		bool openScene{}, openEnvironment{}, render{}, display{}, dismiss{};
 		int pickX = -1, pickY = -1;
+		bool motion{};       // Live input changed the preview this frame.
+		bool sceneChanged{}; // Workspace geometry or material data changed.
 	};
 
 	void Style();

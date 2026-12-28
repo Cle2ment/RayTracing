@@ -9,6 +9,7 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -69,7 +70,7 @@ public:
         auto* window = Peanut::Application::Get().GetWindowHandle();
         glfwSetDropCallback(window, nullptr);
         glfwSetWindowUserPointer(window, nullptr);
-        m_Image.reset();
+        m_Images = {};
     }
 
     void Open(const std::vector<fs::path>& files)
@@ -94,7 +95,7 @@ public:
             if (!m_Preview.Busy())
                 return;
             PreviewSettings settings;
-            settings.render = {800, 600, static_cast<unsigned>(m_UI.samples), 42,
+            settings.render = {kWidth, kHeight, static_cast<unsigned>(m_UI.samples), 42,
                 static_cast<unsigned>(m_UI.bounces), 64, m_UI.camera, m_UI.intensity, m_UI.rotation, true};
             settings.yaw = m_UI.yaw;
             settings.pitch = m_UI.pitch;
@@ -114,9 +115,11 @@ public:
                 m_UI.environmentName = Utf8(m_Preview.SkyFile().filename());
             if (m_UI.scene)
             {
-                m_UI.width = settings.render.width;
-                m_UI.height = settings.render.height;
+                m_UI.width = m_Preview.Width();
+                m_UI.height = m_Preview.Height();
                 Present();
+                if (m_Preview.Interactive())
+                    return;
                 std::cout << "Presented document " << m_UI.document << ": " << m_UI.sceneName
                           << ", instances=" << m_UI.scene->instances.size() << ", spp=" << m_UI.samples
                           << ", camera=" << m_UI.camera << ", sky=" << m_UI.environmentName << std::endl;
@@ -132,7 +135,8 @@ public:
     {
         m_UI.busy = m_Preview.Busy();
         m_UI.pickable = m_Preview.Pickable();
-        m_UI.status = m_UI.busy ? "Updating preview..."
+        m_UI.status = m_Preview.Interactive() ? "Interactive preview  /  1 spp"
+            : m_UI.busy ? "Updating preview..."
             : (m_UI.scene ? "Preview ready  /  GPU readback" : "Drop a scene or open a file");
         try
         {
@@ -145,13 +149,19 @@ public:
                                                static_cast<unsigned>(actions.pickY));
                 m_UI.scene->Select(id);
             }
-            if (actions.display && m_Image)
+            if (actions.display && m_UI.texture)
                 Present();
             if (actions.render && m_UI.scene)
             {
                 m_UI.error.clear();
-                m_Preview.Request();
+                if (actions.motion)
+                    m_Preview.Motion(actions.sceneChanged);
+                else
+                    m_Preview.Request(actions.sceneChanged);
             }
+            if (m_Preview.Interactive() && (ImGui::IsMouseReleased(ImGuiMouseButton_Right)
+                || ImGui::IsMouseReleased(ImGuiMouseButton_Left)))
+                m_Preview.Request(false);
             if (actions.openScene || actions.openEnvironment)
             {
                 const auto file = ChooseFile(actions.openEnvironment);
@@ -166,6 +176,8 @@ public:
     }
 
 private:
+    static constexpr unsigned kWidth = 800, kHeight = 600;
+
     void Present()
     {
         const auto& linear = m_Preview.Frame().beauty;
@@ -176,10 +188,12 @@ private:
             const auto rgb = Peanut::CLI::PreviewColor(linear[i], gain);
             m_Pixels[i] = {rgb[0], rgb[1], rgb[2], 255};
         }
-        if (!m_Image)
-            m_Image = std::make_unique<Peanut::Image>(m_UI.width, m_UI.height, Peanut::ImageFormat::RGBA);
-        m_Image->SetData(m_Pixels.data());
-        m_UI.texture = m_Image->GetDescriptorSet();
+        // Keep both display textures alive across drag/release transitions.
+        auto& image = m_Images[m_UI.width == kWidth ? 0 : 1];
+        if (!image)
+            image = std::make_unique<Peanut::Image>(m_UI.width, m_UI.height, Peanut::ImageFormat::RGBA);
+        image->SetData(m_Pixels.data());
+        m_UI.texture = image->GetDescriptorSet();
     }
 
     void Fail(const std::exception& error)
@@ -190,7 +204,7 @@ private:
 
     PanelState m_UI;
     Preview m_Preview;
-    std::unique_ptr<Peanut::Image> m_Image;
+    std::array<std::unique_ptr<Peanut::Image>, 2> m_Images;
     std::vector<std::array<unsigned char, 4>> m_Pixels;
 };
 }
