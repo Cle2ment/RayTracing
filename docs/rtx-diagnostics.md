@@ -97,16 +97,55 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
 继续查找后方表面，等于阈值的点保留。材质模式遇到 `BLEND` 时明确报错。
 当前只验证材质输入和可见性，不计算光照、玻璃透射、混合透明或多级纹理过滤。
 
+## HDRI 直接漫反射
+
+```powershell
+& $peanut environment "$run/double.rayscene" "$run/environment.hdr" "$run/lit" 960 800 128 42
+```
+
+参数依次是场景包、环境图、新输出目录、宽、高、每像素环境采样数（1–65536）、随机种子
+（0–4294967295），末尾可再指定相机对象 ID。取景和分辨率限制与 `diagnose` 相同。
+每个像素从中心发出一条主射线，采样数只控制环境光照，不做边缘抗锯齿。
+随机序列由种子和全图像素下标确定，分批提交不会重置序列。
+
+- `linear.pfm`：线性 RGB 辐亮度，32 位小端浮点，按 PFM 约定从底行写到顶行。做数值对比请读此文件。
+- `preview.png`：对各通道应用 `x / (1 + x)`，再编码为 sRGB。这张图仅供查看。
+
+输入为经纬度展开的 Radiance RGBE `.hdr`，要求 `FORMAT=32-bit_rle_rgbe`、`-Y H +X W`，
+支持未压缩数据和逐扫描线的通道 RLE，不支持旧式重复标记。按原始 RGBE 值解码，
+不额外应用曝光或伽马元数据。文件最大 256 MiB，单边最多 16384，总计最多 16,777,216 个纹素。
++Y 为北极；赤道沿 +X、+Z、−X、−Z 依次对应 U = 0、0.25、0.5、0.75。
+主射线未命中或超过远裁剪面时直接显示该方向的环境纹素。
+
+光照积分把每个纹素视为常量。先按 Rec.709 亮度乘以纹素立体角构建别名表，
+混入 1/1024 的均匀球面概率；全黑时改用均匀球面分布。选中纹素后，在它的方位角和极角余弦范围内
+均匀采样。每个可见方向的贡献为入射辐亮度乘着色余弦，再除以每球面度的概率密度。
+几何背半球和被遮挡方向贡献为零，阴影射线沿用 `MASK` 与单双面规则，不受相机裁剪面限制。
+
+对所有样本取平均，乘 `baseColor × (1 − metallic) / π`，最后加上表面自发光。
+无遮挡、法线一致的平面在常量环境 `L` 下应得到 `emissive + baseColor × (1 − metallic) × L`。
+这里不叠乘 AO，不计算镜面反射、间接光或发光三角形对其他物体的照明。
+因此纯金属在这个阶段只显示自身发光，不能以此判断最终的金属外观。
+
 ## 回归
 
 ```powershell
 python -B scripts/test_scene_trace.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_diagnostics.py $assets $peanut
 uv run --frozen --project scripts/golden python -B scripts/test_gpu_materials.py $assets $peanut
+uv run --frozen --project scripts/golden python -B scripts/test_environment.py $assets $peanut
 python -B scripts/test_optix.py $peanut
 python -B scripts/verify_pixel_index.py --gpu $peanut
 ```
 
 第一项还构造一份含三份网格的场景，检查三个实例只引用两份 GAS。第二项读取实际 PNG，
 核对双实例、镜像法线、颜色、材质、深度、投影和裁剪。第三项用已知射线检查五个纹理槽、遮罩、双面、镜像和实例覆盖。
+第四项用常量环境和单个高亮纹素的解析积分核对线性输出，并检查阴影、随机种子和错误输入。
 最后两项验证旧探针与像素索引。
+
+不依赖 GPU 的环境表校验可单独运行，使用上文生成的 P0 样本：
+
+```powershell
+g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp RayTracing/optix/EnvironmentMap.cpp -o "$run/check-environment.exe"
+& "$run/check-environment.exe" "$run/environment.hdr"
+```

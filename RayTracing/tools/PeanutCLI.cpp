@@ -54,12 +54,12 @@ unsigned ReadCount(std::istream& input, const char* field, unsigned limit)
 }
 
 template<typename T = unsigned>
-T ReadPositive(std::string_view text, const char* field)
+T ReadUnsigned(std::string_view text, const char* field, bool allowZero = false)
 {
     T value{};
     const auto end = text.data() + text.size();
     const auto [ptr, ec] = std::from_chars(text.data(), end, value);
-    if (ec != std::errc{} || ptr != end || value == 0)
+    if (ec != std::errc{} || ptr != end || (!allowZero && value == 0))
         throw std::invalid_argument(std::string("invalid ") + field);
     return value;
 }
@@ -299,23 +299,32 @@ int Run(int argc, char** argv)
     const bool materials = command == "materials";
     const bool trace = argc == 3 && (command == "trace" || sample);
     const bool diagnose = (argc == 6 || argc == 7) && (command == "diagnose" || materials);
+    const bool environment = (argc == 9 || argc == 10) && command == "environment";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (!trace && !diagnose && (argc < 2 || std::string_view(argv[1]) != "--probe"
+    if (!trace && !diagnose && !environment && (argc < 2 || std::string_view(argv[1]) != "--probe"
         || (argc != 2 && !stress && !indices)))
     {
         std::cerr << "Usage: peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
                      "       peanut trace|sample FILE.rayscene\n"
-                     "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n";
+                     "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n"
+                     "       peanut environment FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED [CAMERA_ID]\n";
         return 1;
     }
     try
     {
-        if (diagnose)
+        if (environment)
         {
-            const auto camera = argc == 7 ? ReadPositive<uint64_t>(argv[6], "camera ID") : 0;
-            Diagnose(argv[2], argv[3], ReadPositive(argv[4], "width"), ReadPositive(argv[5], "height"),
+            const auto camera = argc == 10 ? ReadUnsigned<uint64_t>(argv[9], "camera ID") : 0;
+            RenderEnvironment(argv[2], argv[3], argv[4], ReadUnsigned(argv[5], "width"),
+                ReadUnsigned(argv[6], "height"), ReadUnsigned(argv[7], "samples"),
+                ReadUnsigned(argv[8], "seed", true), camera, ProbePtx());
+        }
+        else if (diagnose)
+        {
+            const auto camera = argc == 7 ? ReadUnsigned<uint64_t>(argv[6], "camera ID") : 0;
+            Diagnose(argv[2], argv[3], ReadUnsigned(argv[4], "width"), ReadUnsigned(argv[5], "height"),
                 camera, ProbePtx(), materials);
         }
         else if (trace)
@@ -331,8 +340,8 @@ int Run(int argc, char** argv)
         }
         else if (indices)
         {
-            const unsigned width = ReadPositive(argv[3], "launch width");
-            const unsigned height = ReadPositive(argv[4], "launch height");
+            const unsigned width = ReadUnsigned(argv[3], "launch width");
+            const unsigned height = ReadUnsigned(argv[4], "launch height");
             PrintIndices(ReadProbe(std::cin), width, height);
         }
         else

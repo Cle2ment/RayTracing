@@ -1,4 +1,5 @@
 #include "Diagnostics.h"
+#include "EnvironmentMap.h"
 #include "SceneTrace.h"
 
 #include <glm/glm.hpp>
@@ -8,10 +9,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -257,15 +260,87 @@ struct Images
                 Save(output / kFiles[i], width, height, channels[i]);
     }
 };
-}
 
-void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::path& output,
-    unsigned width, unsigned height, uint64_t camera, const std::filesystem::path& ptx, bool materials)
+void ValidateOutput(const std::filesystem::path& output, unsigned width, unsigned height)
 {
     if (!width || !height || width > 8192 || height > 8192 || size_t(width) * height > 16'777'216)
         throw std::invalid_argument("Invalid diagnostic resolution");
     if (std::filesystem::exists(output))
         throw std::invalid_argument("Output directory already exists");
+}
+
+void CameraRays(const View& view, unsigned width, unsigned height, unsigned first,
+                std::span<rt::ProbeRay> rays)
+{
+    for (auto& ray : rays)
+    {
+        const unsigned row = first / width;
+        const float u = (2 * static_cast<float>(first % width) + 1) / static_cast<float>(width) - 1;
+        const float v = 1 - (2 * static_cast<float>(row) + 1) / static_cast<float>(height);
+        ray = view.Ray(u, v);
+        ++first;
+    }
+}
+
+// PFM is the linear test oracle. The display transform never touches its values.
+void SaveLighting(const std::filesystem::path& output, unsigned width, unsigned height,
+                  const std::vector<rt::Vec3>& pixels)
+{
+    static_assert(std::endian::native == std::endian::little && sizeof(rt::Vec3) == 12);
+    if (!std::filesystem::create_directories(output))
+        throw std::runtime_error("Expected a new output directory");
+    std::ofstream stream(output / "linear.pfm", std::ios::binary);
+    stream << "PF\n" << width << ' ' << height << "\n-1.0\n";
+    for (unsigned y = height; y > 0; --y)
+    {
+        const auto* row = pixels.data() + size_t(y - 1) * width;
+        stream.write(reinterpret_cast<const char*>(row), sizeof(rt::Vec3) * width);
+    }
+    stream.close();
+    if (!stream)
+        throw std::runtime_error("Cannot write linear.pfm");
+
+    const auto display = [](float c) { return Encode(c / (1.0f + c)); };
+    std::vector<RGB> preview;
+    preview.reserve(pixels.size());
+    for (const auto& c : pixels)
+        preview.push_back(Color({display(c.x), display(c.y), display(c.z)}));
+    Save(output / "preview.png", width, height, preview);
+}
+}
+
+void RenderEnvironment(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
+    const std::filesystem::path& output, unsigned width, unsigned height, unsigned samples,
+    unsigned seed, uint64_t camera, const std::filesystem::path& ptx)
+{
+    ValidateOutput(output, width, height);
+    if (!samples || samples > 65536)
+        throw std::invalid_argument("Environment samples must be in 1..65536");
+    const auto scene = rt::LoadScene(sceneFile);
+    const auto view = SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
+    const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
+    rt::TraceSession session(scene, ptx, rt::LoadEnvironment(hdr));
+    const unsigned count = width * height;
+    std::vector<rt::Vec3> pixels(count);
+    // Limit both live ray storage and the number of shadow rays in one launch.
+    const unsigned batch = std::min(262144u, 4'194'304u / samples);
+    std::vector<rt::ProbeRay> rays;
+    for (unsigned first = 0; first < count; first += batch)
+    {
+        rays.resize(std::min(batch, count - first));
+        CameraRays(view, width, height, first, rays);
+        session.Illuminate(rays, std::span(pixels).subspan(first, rays.size()),
+                           first, samples, seed, farDistance);
+    }
+    SaveLighting(output, width, height, pixels);
+    std::cout << "Environment: " << width << 'x' << height << ", spp=" << samples
+              << ", seed=" << seed << '\n';
+}
+
+void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::path& output,
+    unsigned width, unsigned height, uint64_t camera, const std::filesystem::path& ptx, bool materials)
+{
+    ValidateOutput(output, width, height);
     const auto scene = rt::LoadScene(sceneFile);
     const auto view = SelectView(scene, static_cast<float>(width) / static_cast<float>(height), camera);
     rt::TraceSession session(scene, ptx, materials);
@@ -278,13 +353,7 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
     {
         const auto count = std::min(rows, height - y);
         rays.resize(size_t(count) * width);
-        for (unsigned j = 0; j < count; ++j)
-        {
-            const float v = 1 - (2 * static_cast<float>(y + j) + 1) / static_cast<float>(height);
-            for (unsigned x = 0; x < width; ++x)
-                rays[size_t(j) * width + x] = view.Ray((2 * static_cast<float>(x) + 1)
-                    / static_cast<float>(width) - 1, v);
-        }
+        CameraRays(view, width, height, y * width, rays);
         if (materials)
             samples.resize(rays.size());
         const auto hits = session.Trace(rays, width, count, false, samples);
