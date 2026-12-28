@@ -204,6 +204,86 @@ namespace
 		Require(index < scene.materials.size(), "Invalid material index");
 		Require(!part.uvs.empty() || !scene.materials[index].Textured(), "Missing texture coordinates");
 	}
+
+	bool ValidName(std::string_view name)
+	{
+		size_t i = 0;
+		while (i < name.size())
+		{
+			const auto lead = static_cast<unsigned char>(name[i++]);
+			if (!lead)
+				return false;
+			if (lead < 0x80)
+				continue;
+			if (lead < 0xc2 || lead > 0xf4)
+				return false;
+			const unsigned count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+			if (count > name.size() - i)
+				return false;
+			unsigned scalar = lead & (0x7f >> (count + 1));
+			for (unsigned j = 0; j < count; ++j)
+			{
+				const auto next = static_cast<unsigned char>(name[i++]);
+				if ((next & 0xc0) != 0x80)
+					return false;
+				scalar = (scalar << 6) | (next & 0x3f);
+			}
+			if ((count == 2 && scalar < 0x800) || (count == 3 && scalar < 0x10000)
+				|| (scalar >= 0xd800 && scalar <= 0xdfff) || scalar > 0x10ffff)
+				return false;
+		}
+		return true;
+	}
+
+	void ReadNodes(Reader& in, ScenePacket& scene)
+	{
+		const auto count = in.Count(1000000);
+		in.Check(20ull * count);
+		std::map<uint64_t, unsigned> indices;
+		scene.nodes.reserve(count);
+		unsigned namesLeft = 16u << 20;
+		for (unsigned i = 0; i < count; ++i)
+		{
+			auto& node = scene.nodes.emplace_back();
+			node.id = in.Number<uint64_t>();
+			Require(node.id && indices.emplace(node.id, i).second, "Invalid or duplicate node ID");
+			node.parent = in.Number<uint64_t>();
+			const auto bytes = in.Count(4096);
+			Require(bytes <= namesLeft, "Node name budget exceeded");
+			in.Check(bytes);
+			node.name.resize(bytes);
+			in.Read(node.name.data(), bytes);
+			Require(ValidName(node.name), "Invalid node name (UTF-8 or NUL)");
+			namesLeft -= bytes;
+		}
+		for (const auto& object : scene.objects)
+			Require(indices.contains(object.id), "Missing object node");
+		for (const auto& camera : scene.cameras)
+			Require(indices.contains(camera.id), "Missing camera node");
+
+		std::vector<unsigned> parents(count, count); // count is the root sentinel.
+		for (unsigned i = 0; i < count; ++i)
+		{
+			if (const auto parent = scene.nodes[i].parent)
+			{
+				const auto it = indices.find(parent);
+				Require(it != indices.end(), "Missing parent node");
+				parents[i] = it->second;
+			}
+		}
+		// Linear, iterative parent walks: visiting marks only the current walk.
+		enum Visit : unsigned char { Unseen, Visiting, Done };
+		std::vector<Visit> visits(count, Unseen);
+		for (unsigned i = 0; i < count; ++i)
+		{
+			unsigned at = i;
+			for (; at != count && visits[at] == Unseen; at = parents[at])
+				visits[at] = Visiting;
+			Require(at == count || visits[at] == Done, "Cycle in node hierarchy");
+			for (at = i; at != count && visits[at] == Visiting; at = parents[at])
+				visits[at] = Done;
+		}
+	}
 }
 
 bool Material::Textured() const
@@ -222,7 +302,9 @@ ScenePacket LoadScene(const std::filesystem::path& file)
 	Reader in(file);
 	char magic[8];
 	in.Read(magic, sizeof(magic));
-	Require(std::string_view(magic, 8) == "RAYSCENE" && in.Number() == 1, "Unsupported scene format");
+	Require(std::string_view(magic, 8) == "RAYSCENE", "Unsupported scene format");
+	const auto version = in.Number();
+	Require(version == 1 || version == 2, "Unsupported scene format");
 	const auto meshes = in.Count(65536, true);
 	const auto instances = in.Count(1000000, true);
 	const auto materials = in.Count(65536);
@@ -293,6 +375,8 @@ ScenePacket LoadScene(const std::filesystem::path& file)
 			: c.x < std::numbers::pi_v<float> && c.y >= 0 && c.nearClip > 0
 				&& (!c.farClip || c.farClip > c.nearClip)), "Invalid camera");
 	}
+	if (version == 2)
+		ReadNodes(in, scene);
 	in.Finish();
 	return scene;
 }

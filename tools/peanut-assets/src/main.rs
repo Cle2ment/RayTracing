@@ -7,13 +7,17 @@ use std::path::Path;
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene";
+    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene";
     let file = args.next().context(usage)?;
-    if file == "compile" {
+    if file == "compile" || file == "compile-editor" {
         let input = args.next().context(usage)?;
         let output = args.next().context(usage)?;
         ensure!(args.next().is_none(), usage);
-        return compile(Path::new(&input), Path::new(&output));
+        return compile(
+            Path::new(&input),
+            Path::new(&output),
+            file == "compile-editor",
+        );
     }
     ensure!(args.next().is_none(), usage);
     let path = Path::new(&file);
@@ -21,7 +25,7 @@ fn main() -> Result<()> {
     inspect(&scene)
 }
 
-fn compile(input: &Path, output: &Path) -> Result<()> {
+fn compile(input: &Path, output: &Path, editor: bool) -> Result<()> {
     ensure!(
         output
             .extension()
@@ -41,7 +45,11 @@ fn compile(input: &Path, output: &Path) -> Result<()> {
     let file = File::create_new(output).with_context(|| format!("create {}", output.display()))?;
     let result: Result<()> = (|| {
         let mut writer = BufWriter::new(file);
-        packet::write(&scene, &mut writer)?;
+        if editor {
+            packet::write_editor(&scene, &mut writer)?;
+        } else {
+            packet::write(&scene, &mut writer)?;
+        }
         writer.flush()?;
         Ok(())
     })();

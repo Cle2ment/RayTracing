@@ -1,4 +1,4 @@
-//! Little-endian RAYSCENE v1 writer for validated scene snapshots.
+//! Little-endian RAYSCENE writer for validated scene snapshots and editor metadata.
 use std::io::Write;
 
 use anyhow::{Context, Result, ensure};
@@ -12,12 +12,27 @@ use crate::{
 const MAX_BYTES: u64 = 1 << 30;
 const MAX_RECORDS: usize = 65_536;
 const MAX_INSTANCES: usize = 1_000_000;
+const MAX_NODES: usize = 1_000_000;
+const MAX_NAME_BYTES: usize = 4096;
+const MAX_TOTAL_NAME_BYTES: usize = 16 << 20;
 const MAX_GEOMETRY: usize = 4_000_000;
 const ABSENT: u32 = u32::MAX;
 
-/// Serializes a validated scene snapshot. Limit errors leave the writer untouched;
+/// Serializes a validated scene snapshot as v1. Limit errors leave the writer untouched;
 /// an I/O error may leave partial output. The caller owns flushing and publication.
 pub fn write(scene: &Scene, writer: impl Write) -> Result<()> {
+    write_packet(scene, writer, false)
+}
+
+/// Serializes v2, appending editor node names and hierarchy in ascending ID order.
+/// After the v1 camera records: u32 count, then (u64 ID, u64 parent or zero,
+/// u32 UTF-8 byte count, name bytes) per node, all integers little-endian.
+/// The render data is unchanged; this is not a persistent editor document.
+pub fn write_editor(scene: &Scene, writer: impl Write) -> Result<()> {
+    write_packet(scene, writer, true)
+}
+
+fn write_packet(scene: &Scene, writer: impl Write, editor: bool) -> Result<()> {
     let asset = scene.asset();
     let snapshot = scene.snapshot();
     let cameras = scene
@@ -26,12 +41,12 @@ pub fn write(scene: &Scene, writer: impl Write) -> Result<()> {
         .iter()
         .filter_map(|(&id, node)| node.camera.as_ref().map(|camera| (id, camera)));
     let camera_count = cameras.clone().count();
-    check_limits(scene, camera_count)?;
+    check_limits(scene, camera_count, editor)?;
 
     let mut out = Packet(writer);
     out.0.write_all(b"RAYSCENE")?;
     out.words([
-        1,
+        if editor { 2 } else { 1 },
         index(asset.meshes.len())?,
         index(snapshot.instances.len())?,
         index(asset.materials.materials.len())?,
@@ -155,6 +170,16 @@ pub fn write(scene: &Scene, writer: impl Write) -> Result<()> {
         out.words([kind])?;
         out.floats(values)?;
     }
+    if editor {
+        let nodes = scene.document().nodes();
+        out.words([index(nodes.len())?])?;
+        for (&id, node) in nodes {
+            out.0.write_all(&id.to_le_bytes())?;
+            out.0.write_all(&node.parent.unwrap_or(0).to_le_bytes())?;
+            out.words([index(node.name.len())?])?;
+            out.0.write_all(node.name.as_bytes())?;
+        }
+    }
     Ok(())
 }
 
@@ -172,7 +197,7 @@ fn bindings(material: &Material) -> [Option<Binding>; 5] {
     ]
 }
 
-fn check_limits(scene: &Scene, camera_count: usize) -> Result<()> {
+fn check_limits(scene: &Scene, camera_count: usize, editor: bool) -> Result<()> {
     let asset = scene.asset();
     let instances = &scene.snapshot().instances;
     for (label, count, min, max) in [
@@ -232,6 +257,26 @@ fn check_limits(scene: &Scene, camera_count: usize) -> Result<()> {
         }
     }
     add(camera_count, 76)?;
+    if editor {
+        let nodes = scene.document().nodes();
+        ensure!(nodes.len() <= MAX_NODES, "RAYSCENE node limit exceeded");
+        add(1, 4)?;
+        add(nodes.len(), 20)?;
+        let mut names_left = MAX_TOTAL_NAME_BYTES;
+        // Document's map guarantees unique IDs, and the snapshot guarantees valid parents.
+        for (&id, node) in nodes {
+            ensure!(id != 0, "RAYSCENE node ID must be nonzero");
+            let name = node.name.as_bytes();
+            ensure!(
+                name.len() <= MAX_NAME_BYTES && !name.contains(&0),
+                "RAYSCENE node {id} has an invalid name"
+            );
+            names_left = names_left
+                .checked_sub(name.len())
+                .context("RAYSCENE node name budget exceeded")?;
+            add(name.len(), 1)?;
+        }
+    }
     Ok(())
 }
 

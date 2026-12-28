@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <string>
 
 namespace rt
 {
@@ -60,6 +61,12 @@ namespace rt
 		float x{}, y{}, nearClip{}, farClip{}; // yfov/aspect or xmag/ymag; 0 = unspecified.
 	};
 
+	struct SceneNode
+	{
+		uint64_t id{}, parent{}; // A parent of 0 marks a root.
+		std::string name;
+	};
+
 	// CPU-only transport. Mesh-local triangle.materialSlot indexes surfaces[mesh].
 	struct ScenePacket
 	{
@@ -69,6 +76,7 @@ namespace rt
 		std::vector<Material> materials;
 		std::vector<Texture> images;
 		std::vector<Camera> cameras;
+		std::vector<SceneNode> nodes; // Editor hierarchy only; empty for v1.
 
 		unsigned MaterialIndex(const Object& object, unsigned slot) const;
 	};
