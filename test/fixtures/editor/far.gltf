@@ -1,0 +1,12 @@
+{
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "data:application/octet-stream;base64,zcxMvs3MTL4AAAAAzcxMPs3MTL4AAAAAAAAAAM3MTD4AAAAA", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [-0.2, -0.2, 0], "max": [0.2, 0.2, 0]}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "cameras": [{"type": "orthographic", "orthographic": {"xmag": 0.4, "ymag": 0.3, "znear": 0, "zfar": 2}}],
+  "nodes": [{"mesh": 0, "translation": [16777216, 0, 0]}, {"mesh": 0}, {"camera": 0, "translation": [0, 0, 1]}],
+  "scenes": [{"nodes": [0, 1, 2]}],
+  "scene": 0
+}

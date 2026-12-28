@@ -5,7 +5,9 @@
 #include "../tools/View.h"
 #include "../optix/EnvironmentMap.h"
 
+#include <chrono>
 #include <future>
+#include <stop_token>
 #include <memory>
 #include <optional>
 
@@ -22,10 +24,17 @@ namespace studio
     class Preview
     {
     public:
+        Preview();
+        ~Preview();
         void Load(std::filesystem::path scene, std::filesystem::path environment);
-        void Request();
+        void Request(bool sceneChanged = true);
+        void Motion(bool sceneChanged = false);
+        bool Interactive() const { return m_Interactive; }
+        unsigned Width() const { return m_Width; }
+        unsigned Height() const { return m_Height; }
+        const rt::TraceMetrics& Metrics() const { return m_Metrics; }
         bool Update(const PreviewSettings& settings);
-        bool Busy() const { return m_Queued || m_Work.valid(); }
+        bool Busy() const { return m_Interactive || m_Queued || m_Work.valid(); }
         bool Pickable() const { return !m_Dirty && m_Presented == m_Requested && !m_Frame.layers.empty(); }
         uint64_t Pick(unsigned x, unsigned y) const;
 
@@ -45,7 +54,8 @@ namespace studio
         {
             rt::ScenePacket packet;
             rt::View home;
-            glm::vec3 anchor{};
+            glm::vec3 homeAnchor{};
+            uint64_t camera{};
         };
         struct Result
         {
@@ -53,6 +63,7 @@ namespace studio
             std::shared_ptr<const rt::EnvironmentMap> sky;
             std::optional<Workspace> replacement;
             rt::Frame frame;
+            rt::TraceMetrics metrics;
         };
 
         std::optional<Workspace> m_Document;
@@ -63,7 +74,12 @@ namespace studio
         unsigned m_Width{}, m_Height{};
         uint64_t m_Next{}, m_Revision{};
         Version m_Requested, m_Running, m_Presented;
-        bool m_Queued{}, m_Dirty{};
+        bool m_Queued{}, m_Dirty{}, m_SceneDirty{}, m_Interactive{}, m_Fast{};
+        std::chrono::steady_clock::time_point m_RefineAt{};
+        rt::TraceMetrics m_Metrics;
+        struct Worker;
+        std::unique_ptr<Worker> m_Worker;
+        std::stop_source m_Stop;
         unsigned m_LaunchWidth{}, m_LaunchHeight{};
         std::future<Result> m_Work;
         void Start(PreviewSettings settings);
