@@ -1,10 +1,12 @@
 #pragma once
 
+#include "../optix/EnvironmentMap.h"
 #include "../optix/Film.h"
 #include "../optix/TraceSession.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <stop_token>
 #include <vector>
 
 namespace rt
@@ -33,6 +35,15 @@ namespace rt
     };
 
     struct View;
+    PathSettings MakePathSettings(const View& view, const RenderSettings& options, bool countRays = false);
+
+    // Returns a separate copy. Callers can reuse sky directly at unit intensity.
+    EnvironmentMap ScaleEnvironment(const EnvironmentMap& sky, float intensity);
+
+    // The session must be configured for this view and options. Cancellation returns an empty frame.
+    Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options,
+        std::stop_token stop = {});
+
     // Both the scene transforms and the view must be in the same coordinate frame.
     Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
         const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark = nullptr,

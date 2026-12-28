@@ -1,6 +1,5 @@
 #include "Offline.h"
 #include "View.h"
-#include "EnvironmentMap.h"
 
 #include <glm/glm.hpp>
 
@@ -153,6 +152,12 @@ void CameraRays(const View& view, unsigned width, unsigned height, unsigned firs
     }
 }
 
+static void ValidateIntensity(float intensity)
+{
+    if (!(intensity >= 0) || !std::isfinite(intensity))
+        throw std::invalid_argument("Invalid environment intensity");
+}
+
 static void Validate(const RenderSettings& options, const Benchmark* benchmark)
 {
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
@@ -161,8 +166,7 @@ static void Validate(const RenderSettings& options, const Benchmark* benchmark)
     ValidateResolution(width, height);
     if (bounces > 32 || !batchSamples || batchSamples > 512 || (!bounces && aovs))
         throw std::invalid_argument("Invalid bounces or batch samples");
-    if (!(intensity >= 0) || !std::isfinite(intensity))
-        throw std::invalid_argument("Invalid environment intensity");
+    ValidateIntensity(intensity);
     if (!samples || samples > 65536)
         throw std::invalid_argument("Environment samples must be in 1..65536");
 }
@@ -185,18 +189,9 @@ Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesyste
     return RenderFrame(scene, view, sky, ptx, options, benchmark, progress);
 }
 
-Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
-    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
-    void (*progress)(unsigned))
+static PathSettings PathSettingsForView(const View& view, const RenderSettings& options, bool countRays)
 {
-    Validate(options, benchmark);
-    using Clock = std::chrono::steady_clock;
-    const auto elapsed = [](Clock::time_point start) {
-        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    };
-    const auto start = Clock::now();
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
-    const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
     const auto delta = [&](vec3 step) -> rt::ProbeRay {
         const vec3 direction = view.orthographic ? vec3(0) : step;
         const vec3 origin = view.orthographic ? step : step * view.nearClip;
@@ -204,32 +199,51 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
         CheckFinite(origin);
         return {Packed(origin), Packed(direction)};
     };
-    const rt::PathSettings settings{bounces, batchSamples,
+    return {bounces, batchSamples,
         delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
         delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
-        rotation, view.nearClip, benchmark != nullptr};
-    EnvironmentMap scaled;
-    if (intensity != 1)
+        rotation, view.nearClip, countRays};
+}
+
+PathSettings MakePathSettings(const View& view, const RenderSettings& options, bool countRays)
+{
+    Validate(options, nullptr);
+    return PathSettingsForView(view, options, countRays);
+}
+
+EnvironmentMap ScaleEnvironment(const EnvironmentMap& sky, float intensity)
+{
+    ValidateIntensity(intensity);
+    auto scaled = sky;
+    if (intensity == 1)
+        return scaled;
+    for (auto& texel : scaled.texels)
     {
-        scaled = sky;
-        for (auto& texel : scaled.texels)
-        {
-            // Constant scaling does not change the normalized sampling distribution.
-            const auto rgb = Vector(texel.radiance) * intensity;
-            if (!std::isfinite(rgb.x) || !std::isfinite(rgb.y) || !std::isfinite(rgb.z))
-                throw std::invalid_argument("Environment intensity overflow");
-            texel.radiance = Packed(rgb);
-        }
+        // Constant scaling does not change the normalized sampling distribution.
+        const auto rgb = Vector(texel.radiance) * intensity;
+        if (!std::isfinite(rgb.x) || !std::isfinite(rgb.y) || !std::isfinite(rgb.z))
+            throw std::invalid_argument("Environment intensity overflow");
+        texel.radiance = Packed(rgb);
     }
-    const auto setup = Clock::now();
-    if (benchmark)
-    {
-        benchmark->loadMs += elapsed(start);
-        benchmark->framesMs.clear();
-    }
-    TraceSession session(scene, ptx, intensity == 1 ? sky : scaled, settings);
-    if (benchmark)
-        benchmark->setupMs = elapsed(setup);
+    return scaled;
+}
+
+using Clock = std::chrono::steady_clock;
+
+static double Elapsed(Clock::time_point start)
+{
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+
+static Frame RenderPassImpl(TraceSession& session, const View& view, const RenderSettings& options,
+    std::stop_token stop, Benchmark* benchmark = nullptr, void (*progress)(unsigned) = nullptr,
+    Clock::time_point setup = {})
+{
+    if (stop.stop_requested())
+        return {};
+
+    const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
+    const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
     const unsigned count = width * height;
     Frame frame;
     frame.beauty.resize(count);
@@ -237,7 +251,13 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
         frame.layers.resize(count);
     // Bound temporary GPU storage and path work per launch.
     const unsigned work = bounces ? std::min(batchSamples, samples) * bounces : samples;
-    const unsigned batch = std::min(262144u, 4'194'304u / work);
+    unsigned batch = std::min(262144u, 4'194'304u / work);
+    if (stop.stop_possible())
+    {
+        // Illuminate runs all sample batches before control returns to the caller.
+        const unsigned blockWork = samples * std::max(1u, bounces);
+        batch = std::clamp(1'048'576u / blockWork, 1u, 131072u);
+    }
     std::vector<ProbeRay> rays;
     const unsigned repeats = benchmark ? benchmark->warmFrames : 0;
     uint64_t previousRays = 0;
@@ -247,8 +267,12 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
         const auto begin = Clock::now();
         for (unsigned first = 0; first < count; first += batch)
         {
+            if (stop.stop_requested())
+                return {};
             rays.resize(std::min(batch, count - first));
             CameraRays(view, width, height, first, rays);
+            if (stop.stop_requested())
+                return {};
             auto layers = aovs ? std::span(frame.layers).subspan(first, rays.size()) : std::span<FilmAov>{};
             session.Illuminate(rays, std::span(frame.beauty).subspan(first, rays.size()),
                                first, samples, seed, farDistance, layers);
@@ -264,9 +288,9 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
         }
         if (benchmark)
         {
-            benchmark->framesMs.push_back(elapsed(begin));
+            benchmark->framesMs.push_back(Elapsed(begin));
             if (!pass)
-                benchmark->firstMs = benchmark->loadMs + elapsed(setup);
+                benchmark->firstMs = benchmark->loadMs + Elapsed(setup);
             const auto metrics = session.Metrics();
             const auto raysThisFrame = metrics.rays - previousRays;
             if (pass && raysThisFrame != benchmark->trace.rays)
@@ -276,6 +300,35 @@ Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentM
             benchmark->trace.rays = raysThisFrame;
         }
     }
+    if (stop.stop_requested())
+        return {};
     return frame;
+}
+
+Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options, std::stop_token stop)
+{
+    Validate(options, nullptr);
+    return RenderPassImpl(session, view, options, stop);
+}
+
+Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
+    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+    void (*progress)(unsigned))
+{
+    Validate(options, benchmark);
+    const auto start = Clock::now();
+    const auto settings = PathSettingsForView(view, options, benchmark != nullptr);
+    const bool scale = options.intensity != 1;
+    const auto scaled = scale ? ScaleEnvironment(sky, options.intensity) : EnvironmentMap{};
+    const auto setup = Clock::now();
+    if (benchmark)
+    {
+        benchmark->loadMs += Elapsed(start);
+        benchmark->framesMs.clear();
+    }
+    TraceSession session(scene, ptx, scale ? scaled : sky, settings);
+    if (benchmark)
+        benchmark->setupMs = Elapsed(setup);
+    return RenderPassImpl(session, view, options, {}, benchmark, progress, setup);
 }
 }
