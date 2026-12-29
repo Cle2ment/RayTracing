@@ -130,9 +130,37 @@ namespace
             Reject([&] { project::RelativePath(path); }, "");
     }
 
+    void SkyManifest(const fs::path& root, const fs::path& hdr)
+    {
+        Asset sky;
+        sky.file = root / "environment.hdr";
+        const auto bytes = project::ReadFileBytes(hdr);
+        Write(sky.file, bytes);
+        const auto loaded = LoadSky(sky);
+        const auto manifest = sky.files;
+        Check(manifest.size() == 1 && manifest.front().relative.empty()
+            && manifest.front().digest == project::Hash(bytes), "Wrong HDR primary dependency digest");
+
+        auto corrupt = bytes;
+        corrupt.front() ^= 1;
+        Write(sky.file, corrupt);
+        Reject([&] { LoadSky(sky); }, "Invalid RGBE signature");
+        Check(sky.files == manifest, "Failed HDR decode replaced the dependency manifest");
+        Write(sky.file, bytes);
+        const auto restored = LoadSky(sky);
+        Check(restored->width == loaded->width && restored->height == loaded->height
+            && sky.files == manifest, "Restored HDR could not be reloaded with its original manifest");
+
+        sky.file.clear();
+        const auto neutral = LoadSky(sky);
+        Check(neutral->width == 1 && neutral->height == 1 && sky.files.empty(),
+              "Neutral sky kept stale dependencies");
+    }
+
     void Test(const fs::path& glb, const fs::path& hdr, const fs::path& packet)
     {
         test::ProjectSandbox sandbox;
+        SkyManifest(sandbox.root, hdr);
         const auto home = sandbox.root / L"工作 室";
         const auto moved = sandbox.root / L"移动 工程";
         const fs::path name = L"三维 模型.peanut";
@@ -258,8 +286,21 @@ namespace
         Check(!OpenProject(file).sources.relinked, "Relink was not persisted");
 
         Sources plain;
-        plain.scene.file = packet;
+        plain.scene.file = sandbox.root / "legacy.rayscene";
+        const auto bytes = project::ReadFileBytes(packet);
+        Write(plain.scene.file, bytes);
         auto v1 = Workspace::From(LoadModel(plain.scene));
+        const auto manifest = plain.scene.files;
+        Check(!v1.instances.empty() && manifest.size() == 1 && manifest.front().relative.empty()
+            && manifest.front().digest == project::Hash(bytes), "Wrong scene packet or primary dependency digest");
+        auto corrupt = bytes;
+        corrupt.front() ^= 1;
+        Write(plain.scene.file, corrupt);
+        Reject([&] { LoadModel(plain.scene); }, "Unsupported scene format");
+        Check(plain.scene.files == manifest, "Failed scene decode replaced the dependency manifest");
+        Write(plain.scene.file, bytes);
+        Check(Workspace::From(LoadModel(plain.scene)).instances.size() == v1.instances.size()
+            && plain.scene.files == manifest, "Restored scene could not be reloaded with its original manifest");
         v1.Duplicate();
         const auto neutral = moved / "neutral.peanut";
         SaveProject(neutral, plain, v1, settings);

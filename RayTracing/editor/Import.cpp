@@ -137,8 +137,9 @@ namespace studio
 		const ImportWorkspace workspace;
 		CompileAsset(BinaryDirectory() / L"peanut-assets.exe", fs::absolute(source), workspace.output,
 			manifest ? workspace.manifest : fs::path{});
+		auto packet = rt::LoadScene(workspace.output);
 		if (manifest)
 			*manifest = project::ReadDependencies(workspace.manifest);
-		return rt::LoadScene(workspace.output);
+		return packet;
 	}
 }

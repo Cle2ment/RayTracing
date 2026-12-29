@@ -5,6 +5,7 @@
 #include <bcrypt.h>
 
 #include <fstream>
+#include <future>
 #include <numbers>
 #include <random>
 #include <system_error>
@@ -81,29 +82,37 @@ namespace project
     // consumed it. glTF instead reports the bytes the asset compiler actually read.
     struct LockedFile
     {
-        Handle file;
-        Digest digest;
+    private:
+        Handle m_File;
+        bool m_DigestRead = false;
 
+    public:
         explicit LockedFile(const fs::path& path)
-            : file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                               FILE_FLAG_SEQUENTIAL_SCAN, nullptr))
+            : m_File(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_SEQUENTIAL_SCAN, nullptr))
         {
-            if (file.value == INVALID_HANDLE_VALUE)
+            if (m_File.value == INVALID_HANDLE_VALUE)
                 FileError("Cannot open asset", path);
             if (!fs::is_regular_file(path) || fs::file_size(path) > (1ull << 30))
                 throw std::runtime_error("Not a regular asset up to 1 GiB: " + project::Utf8(path));
+        }
+
+        Digest ReadDigest(const fs::path& path)
+        {
+            if (std::exchange(m_DigestRead, true))
+                throw std::logic_error("Asset digest already read: " + project::Utf8(path));
             Sha256 hash;
             std::array<std::uint8_t, 65536> buffer;
             for (;;)
             {
                 DWORD count{};
-                if (!ReadFile(file.value, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
+                if (!ReadFile(m_File.value, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
                     FileError("Cannot read asset", path);
                 if (count == 0)
                     break;
                 hash.Append(std::span(buffer).first(count));
             }
-            digest = hash.Finish();
+            return hash.Finish();
         }
     };
 }
@@ -132,9 +141,13 @@ rt::ScenePacket LoadModel(Asset& source)
 {
     if (_wcsicmp(source.file.extension().c_str(), L".rayscene") == 0)
     {
-        const project::LockedFile input(source.file);
-        source.files = {{{}, input.digest}};
-        return rt::LoadScene(source.file);
+        project::LockedFile input(source.file);
+        // The future waits on unwind before the read lease is released.
+        auto decoded = std::async(std::launch::async, rt::LoadScene, source.file);
+        const auto digest = input.ReadDigest(source.file);
+        auto packet = decoded.get();
+        source.files = {{{}, digest}};
+        return packet;
     }
     return Import(source.file, &source.files);
 }
@@ -144,13 +157,17 @@ std::shared_ptr<const rt::EnvironmentMap> LoadSky(Asset& source)
     if (source.file.empty())
     {
         constexpr float pdf = 1.f / (4.f * std::numbers::pi_v<float>);
-        return std::make_shared<rt::EnvironmentMap>(rt::EnvironmentMap{1, 1, {{{0.6f, 0.6f, 0.6f}, pdf, 1, 0}}});
+        auto sky = std::make_shared<rt::EnvironmentMap>(rt::EnvironmentMap{1, 1, {{{0.6f, 0.6f, 0.6f}, pdf, 1, 0}}});
+        source.files.clear();
+        return sky;
     }
     if (_wcsicmp(source.file.extension().c_str(), L".hdr") != 0)
         throw std::invalid_argument("Expected an HDR environment");
-    const project::LockedFile input(source.file);
-    source.files = {{{}, input.digest}};
-    return std::make_shared<rt::EnvironmentMap>(rt::LoadEnvironment(source.file));
+    project::LockedFile input(source.file);
+    const auto digest = input.ReadDigest(source.file);
+    auto sky = std::make_shared<rt::EnvironmentMap>(rt::LoadEnvironment(source.file));
+    source.files = {{{}, digest}};
+    return sky;
 }
 
 namespace project
@@ -264,7 +281,7 @@ namespace project
             if (reuse)
                 CheckPath(root, path.lexically_relative(root));
             LockedFile locked(path);
-            if (locked.digest != dependency.digest)
+            if (locked.ReadDigest(path) != dependency.digest)
                 throw std::runtime_error("Asset changed since import. Reopen it before saving: " + Utf8(path));
             // Every file referenced by the new revision stays read-only until publication.
             if (reuse)
@@ -274,7 +291,7 @@ namespace project
                 const auto destination = result.file.parent_path() / name;
                 fs::create_directories(destination.parent_path());
                 fs::copy_file(path, destination);
-                if (m_Leases.emplace_back(destination).digest != dependency.digest)
+                if (m_Leases.emplace_back(destination).ReadDigest(destination) != dependency.digest)
                     throw std::runtime_error("Copied asset changed while saving: " + Utf8(destination));
             }
         }
