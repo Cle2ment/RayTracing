@@ -17,18 +17,18 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-Peanut Studio est un éditeur Windows et un traceur de chemins pour NVIDIA RTX. Importez une exportation Blender texturée, éclairez-la avec un environnement HDR, modifiez les instances et enregistrez un projet portable. L'éditeur et `peanut.exe` rendent la même scène avec le même intégrateur OptiX.
+Peanut Studio est un éditeur et un moteur de lancer de rayons pour Windows destiné à NVIDIA RTX. Importez un export Blender texturé, éclairez-le avec un environnement HDR, modifiez les instances et enregistrez un projet portable. L'éditeur et `peanut.exe` rendent la même scène avec le même intégrateur OptiX.
 
 ![Une caméra texturée rendue dans Peanut Studio](/screenshots/studio-camera.png)
 
 ## Ouvrir une scène
 
-Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, et non l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
+Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
 
-Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
+Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, de NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
 1. Déposez un fichier statique `.glb` ou `.gltf` dans la fenêtre, éventuellement avec un `.hdr`. Conservez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
-2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
+2. Faites un clic droit-glissé pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
 3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez ensuite le fichier `.peanut` seul.
 
 ![Deux instances avec des couleurs de base différentes, rendues à 256 échantillons par pixel](/screenshots/studio-pair.png)
@@ -78,12 +78,12 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Le code de la [démo de sphères](/screenshots/example-accumulate.png) se trouve dans [examples/spheres](/examples/spheres). Compilez-la avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
+Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glissé, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
 
 ## Guides techniques
 
 - [Contrôles de l'éditeur et vérifications RTX](/docs/editor.md) · [Format de projet et récupération](/docs/studio-project.md) · [CLI et canaux EXR](/docs/rtx-diagnostics.md)
 - [Fonctionnalités glTF prises en charge](/tools/peanut-assets/README.md) · [Format d'instantané](/docs/scene-packet.md) · [Modèles légers et tests différentiels](/verification/README.md)
-- [Empaquetage Windows et vérifications de version](/docs/distribution.md) · [Mentions tierces](/docs/third-party-notices.txt)
+- [Packaging Windows et vérifications de version](/docs/distribution.md) · [Mentions tierces](/docs/third-party-notices.txt)
 
 [Licence MIT](/LICENSE) · Copyright (c) 2026 Cle2ment
