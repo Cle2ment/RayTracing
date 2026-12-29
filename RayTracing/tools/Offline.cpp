@@ -30,20 +30,6 @@ void CheckFinite(vec3 v)
     if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
         throw std::runtime_error("Non-finite camera or world bounds");
 }
-
-struct Bounds
-{
-    vec3 low{std::numeric_limits<float>::max()};
-    vec3 high{-std::numeric_limits<float>::max()};
-
-    void Add(vec3 p)
-    {
-        CheckFinite(p);
-        low = glm::min(low, p);
-        high = glm::max(high, p);
-    }
-};
-
 }
 
 ProbeRay View::Ray(float x, float y) const
@@ -58,33 +44,31 @@ ProbeRay View::Ray(float x, float y) const
 
 static View FrameScene(const rt::ScenePacket& scene, float aspect)
 {
-    // Transform only the eight corners per instance, not the whole shared mesh.
-    std::vector<Bounds> local(scene.meshes.size());
-    for (size_t i = 0; i < local.size(); ++i)
-        for (auto p : scene.meshes[i].positions)
-            local[i].Add(Vector(p));
-
+    std::vector<Bounds> local;
+    local.reserve(scene.meshes.size());
+    for (const auto& mesh : scene.meshes)
+        local.push_back(MeshBounds(mesh));
     Bounds world;
-    for (const auto& obj : scene.objects)
-    {
-        const auto& box = local[obj.mesh];
-        const auto& m = obj.world;
-        for (unsigned i = 0; i < 8; ++i)
-        {
-            const float x = i & 1 ? box.high.x : box.low.x;
-            const float y = i & 2 ? box.high.y : box.low.y;
-            const float z = i & 4 ? box.high.z : box.low.z;
-            world.Add(Column(m, 3) + x * Column(m, 0) + y * Column(m, 1) + z * Column(m, 2));
-        }
-    }
-    const vec3 extent = world.high - world.low;
+    for (const auto& object : scene.objects)
+        world.Include(WorldBounds(local.at(object.mesh), object.world));
+    return FrameView(world, aspect);
+}
+
+View FrameView(const Bounds& box, float aspect)
+{
+    const auto& [lo, hi] = box;
+    const vec3 low{lo[0], lo[1], lo[2]}, high{hi[0], hi[1], hi[2]};
+    CheckFinite(low);
+    CheckFinite(high);
+    const vec3 extent = high - low;
     const float size = std::max(extent.x / aspect, extent.y);
     if (!(size > 0) || !std::isfinite(size))
         throw std::runtime_error("Cannot frame degenerate scene");
     View view;
-    view.pivot = world.low + 0.5f * extent;
+    view.pivot = low + 0.5f * extent;
     view.origin = view.pivot;
-    view.origin.z = world.high.z + size;
+    view.origin.z = high.z + size;
+    CheckFinite(view.origin);
     view.halfHeight = 0.55f * size;
     view.halfWidth = aspect * view.halfHeight;
     return view;
@@ -113,6 +97,18 @@ View SelectView(const rt::ScenePacket& scene, float aspect, uint64_t camera)
     throw std::invalid_argument("Camera object ID not present in scene");
 }
 
+void RebaseScene(rt::ScenePacket& scene, vec3 anchor)
+{
+    for (auto& obj : scene.objects)
+    {
+        auto& m = obj.world;
+        m[3] -= anchor.x;
+        m[7] -= anchor.y;
+        m[11] -= anchor.z;
+        CheckFinite(Column(m, 3));
+    }
+}
+
 // Keep the path launch near its camera so float ray origins retain subpixel
 // jitter and a one-ULP shadow offset stays small relative to the geometry.
 // For automatic framing, rebase before measuring bounds, not afterwards.
@@ -125,14 +121,7 @@ View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
         throw std::invalid_argument("Cannot frame empty scene");
 
     const vec3 anchor = camera ? view.origin : Column(scene.objects.front().world, 3);
-    for (auto& obj : scene.objects)
-    {
-        auto& m = obj.world;
-        m[3] -= anchor.x;
-        m[7] -= anchor.y;
-        m[11] -= anchor.z;
-        CheckFinite(Column(m, 3));
-    }
+    RebaseScene(scene, anchor);
     if (!camera)
         return FrameScene(scene, aspect);
     view.origin = vec3(0);

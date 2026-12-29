@@ -1,9 +1,11 @@
 #include "Workspace.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -81,8 +83,26 @@ namespace
 	}
 }
 
+void OverrideBudget::Charge(std::size_t count)
+{
+	if (count > m_Remaining)
+		throw std::length_error("Too many material overrides across all instances");
+	m_Remaining -= count;
+}
+
+void Workspace::CheckOverrideSpace(std::size_t extra) const
+{
+	OverrideBudget budget;
+	budget.Charge(extra);
+	for (const auto& instance : instances)
+		budget.Charge(instance.object.overrides.size());
+}
+
 Workspace Workspace::From(const rt::ScenePacket& packet)
 {
+	OverrideBudget budget;
+	for (const auto& object : packet.objects)
+		budget.Charge(object.overrides.size());
 	Workspace workspace;
 	workspace.materials = packet.materials;
 	workspace.m_ImportedMaterials = workspace.materials.size();
@@ -100,25 +120,13 @@ Workspace Workspace::From(const rt::ScenePacket& packet)
 
 	workspace.m_Bounds.reserve(packet.meshes.size());
 	for (const auto& mesh : packet.meshes)
-	{
-		auto& extent = workspace.m_Bounds.emplace_back().extent;
-		if (mesh.positions.empty())
-			continue;
-		const auto& first = mesh.positions.front();
-		DVec3 low{first.x, first.y, first.z}, high = low;
-		for (const auto& [x, y, z] : mesh.positions)
-		{
-			const DVec3 point{x, y, z};
-			for (unsigned axis = 0; axis < 3; ++axis)
-			{
-				low[axis] = std::min(low[axis], point[axis]);
-				high[axis] = std::max(high[axis], point[axis]);
-			}
-		}
-		for (unsigned axis = 0; axis < 3; ++axis)
-			extent[axis] = high[axis] - low[axis];
-	}
+		workspace.m_Bounds.push_back(rt::MeshBounds(mesh));
 
+	if (!packet.objects.empty())
+	{
+		const auto& first = packet.objects.front().world;
+		workspace.anchor = {first[3], first[7], first[11]};
+	}
 	std::unordered_map<uint64_t, const rt::SceneNode*> nodesById;
 	nodesById.reserve(packet.nodes.size());
 	for (const auto& node : packet.nodes)
@@ -127,11 +135,12 @@ Workspace Workspace::From(const rt::ScenePacket& packet)
 	for (const auto& object : packet.objects)
 	{
 		const auto& world = object.world;
+		workspace.framing.Include(rt::WorldBounds(workspace.m_Bounds.at(object.mesh), world, workspace.anchor));
 		const auto node = nodesById.find(object.id);
 		const auto name = node != nodesById.end() && !node->second->name.empty()
 			? node->second->name : "Instance " + std::to_string(object.id);
-		workspace.instances.push_back({object, name, world,
-			{world[3], world[7], world[11]}});
+		workspace.instances.push_back({.object = object, .name = name, .original = world,
+			.position = {world[3], world[7], world[11]}, .sourceId = object.id});
 	}
 	if (!workspace.instances.empty())
 		workspace.selected = workspace.instances.front().object.id;
@@ -158,26 +167,87 @@ void Workspace::Select(uint64_t id)
 	slot = 0;
 }
 
+FrameBounds Workspace::PlaceCopy(Instance& copy) const
+{
+	const auto bounds = [&](const Instance& instance) {
+		return rt::WorldBounds(m_Bounds.at(instance.object.mesh), World(instance), anchor);
+	};
+	const auto source = bounds(copy);
+	auto scene = source;
+	const double size = std::max({double(source.high[0]) - source.low[0],
+		double(source.high[1]) - source.low[1], double(source.high[2]) - source.low[2]});
+	const double gap = size > 0 ? 0.1 * size : 0.1;
+
+	// Avoid objects on the same rows of the front view, even at another depth.
+	std::vector<std::pair<float, float>> occupied;
+	for (const auto& instance : instances)
+	{
+		const auto box = bounds(instance);
+		scene.Include(box);
+		if (box.high[1] >= source.low[1] && box.low[1] <= source.high[1]
+			&& box.high[0] > source.high[0])
+			occupied.emplace_back(box.low[0], box.high[0]);
+	}
+	std::ranges::sort(occupied);
+
+	// Quantize *before* testing the next interval. At large coordinates the
+	// first representable position can be several object widths to the right.
+	const double x = copy.position[0];
+	const auto movePast = [&](float edge) {
+		auto& position = copy.position[0];
+		position = CheckedFloat(x + (double(edge) - source.low[0] + gap));
+		auto box = bounds(copy);
+		// Rounding at any intermediate sum (including a large cancelling
+		// shear) can hide many successive translations. The actual left
+		// edge is monotone in X. Search ordered float encodings in at most
+		// 32 probes, then validate all axes at the first distinct position.
+		if (box.low[0] <= edge)
+		{
+			const auto& local = m_Bounds.at(copy.object.mesh);
+			auto world = World(copy);
+			const auto magnitude = std::bit_cast<int32_t>(std::abs(position));
+			auto lo = position < 0 ? -magnitude : magnitude;
+			auto hi = std::bit_cast<int32_t>(std::numeric_limits<float>::max());
+			const auto value = [](int32_t key) {
+				const float absolute = std::bit_cast<float>(std::abs(key));
+				return key < 0 ? -absolute : absolute;
+			};
+			while (lo + 1 < hi)
+			{
+				const auto mid = std::midpoint(lo, hi);
+				world[3] = value(mid);
+				if (rt::WorldInterval(local, world, 0, anchor[0]).first <= edge)
+					lo = mid;
+				else
+					hi = mid;
+			}
+			position = value(hi);
+			box = bounds(copy);
+		}
+		if (box.low[0] <= edge)
+			throw std::out_of_range("Cannot place a distinct copy at this coordinate precision");
+		return box;
+	};
+	auto candidate = movePast(source.high[0]);
+	for (const auto& [lo, hi] : occupied)
+	{
+		if (lo > candidate.high[0] && lo >= candidate.high[0] + gap)
+			break;
+		if (candidate.low[0] <= hi || candidate.low[0] < hi + gap)
+			candidate = movePast(hi);
+	}
+	scene.Include(candidate);
+	return scene;
+}
+
 void Workspace::Duplicate()
 {
 	const auto* source = Selected();
 	if (!source)
 		throw std::out_of_range("No selected instance");
-	Instance copy = *source;
-	const auto world = World(copy);
-	const auto& local = m_Bounds.at(copy.object.mesh).extent;
-	double size = 0;
-	for (unsigned row = 0; row < 3; ++row)
-	{
-		double extent = 0;
-		for (unsigned column = 0; column < 3; ++column)
-			extent += std::abs(double(world[4 * row + column])) * local[column];
-		size = std::max(size, extent);
-	}
-	const float x = copy.position[0];
-	copy.position[0] = CheckedFloat(double(x) + (size > 0 ? 0.1 * size : 0.1));
-	if (copy.position[0] == x)
-		copy.position[0] = CheckedFloat(std::nextafter(x, std::numeric_limits<float>::infinity()));
+	CheckOverrideSpace(source->object.overrides.size());
+	Instance copy = *source; // Keep sourceId while assigning a fresh object ID below.
+	const auto layout = PlaceCopy(copy);
 
 	std::unordered_set<uint64_t> used;
 	used.reserve(instances.size() + cameras.size() + nodes.size());
@@ -214,6 +284,7 @@ void Workspace::Duplicate()
 			nodes.pop_back();
 		throw;
 	}
+	framing = layout;
 	selected = id;
 	slot = 0;
 }
@@ -265,6 +336,8 @@ void Workspace::SetMaterial(const rt::Material& value)
 	}
 	if (materials.size() >= rt::kNone)
 		throw std::overflow_error("No free material index");
+	if (!instance->object.overrides.contains(slot))
+		CheckOverrideSpace(1);
 	const auto newIndex = static_cast<unsigned>(materials.size());
 	materials.push_back(updated);
 	try
@@ -282,11 +355,47 @@ std::vector<rt::Object> Workspace::Objects() const
 {
 	std::vector<rt::Object> objects;
 	objects.reserve(instances.size());
+	OverrideBudget budget;
 	for (const auto& instance : instances)
 	{
+		budget.Charge(instance.object.overrides.size());
 		auto& object = objects.emplace_back(instance.object);
 		object.world = World(instance);
 	}
 	return objects;
+}
+
+SceneEdits Workspace::ExportEdits() const
+{
+	SceneEdits edits{Objects(), {}};
+	if (m_ImportedMaterials > materials.size())
+		throw std::out_of_range("Imported material prefix is missing");
+
+	std::size_t count = m_ImportedMaterials;
+	for (const auto& object : edits.objects)
+	{
+		const auto slotCount = slots.at(object.mesh).size();
+		for (const auto& [key, index] : object.overrides)
+		{
+			if (key >= slotCount || index == rt::kNone || index >= materials.size())
+				throw std::out_of_range("Invalid material override");
+			if (index >= m_ImportedMaterials)
+				++count;
+		}
+	}
+	if (count > rt::kNone)
+		throw std::overflow_error("No free material index");
+
+	edits.materials.reserve(count);
+	edits.materials.insert(edits.materials.end(), materials.begin(), materials.begin() + m_ImportedMaterials);
+	// Restore assigns one index per edit in instance order and ascending slot order.
+	for (auto& object : edits.objects)
+		for (auto& [key, index] : object.overrides)
+			if (index >= m_ImportedMaterials)
+			{
+				edits.materials.push_back(materials[index]);
+				index = static_cast<unsigned>(edits.materials.size() - 1);
+			}
+	return edits;
 }
 }

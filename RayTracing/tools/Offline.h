@@ -18,6 +18,7 @@ namespace rt
         uint64_t camera = 0; // Automatic framing.
         float intensity = 1, rotationDegrees = 0;
         bool aovs = false;
+        bool operator==(const RenderSettings&) const = default;
     };
 
     struct Benchmark
