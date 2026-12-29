@@ -1,7 +1,7 @@
 #include "Import.h"
+#include "ProjectFiles.h"
 
 #include <windows.h>
-#include <shobjidl.h>
 
 #include <memory>
 #include <random>
@@ -21,30 +21,6 @@ namespace studio
 			throw std::system_error(static_cast<int>(error), std::system_category(), operation);
 		}
 
-		void CheckCOM(HRESULT result, const char* operation)
-		{
-			if (FAILED(result))
-				throw std::runtime_error(std::string(operation) + " failed (HRESULT "
-					+ std::to_string(static_cast<unsigned long>(result)) + ")");
-		}
-
-		struct COMApartment
-		{
-			COMApartment()
-			{
-				CheckCOM(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE),
-					"Initialize file dialog COM apartment");
-			}
-			~COMApartment() { CoUninitialize(); }
-			COMApartment(const COMApartment&) = delete;
-			COMApartment& operator=(const COMApartment&) = delete;
-		};
-
-		struct ReleaseCOM
-		{
-			void operator()(IUnknown* object) const { object->Release(); }
-		};
-
 		struct CloseWinHandle
 		{
 			void operator()(void* handle) const { CloseHandle(handle); }
@@ -53,7 +29,7 @@ namespace studio
 		struct ImportWorkspace
 		{
 			fs::path directory;
-			fs::path output;
+			fs::path output, manifest;
 
 			ImportWorkspace()
 			{
@@ -65,6 +41,7 @@ namespace studio
 					directory = temp / (L"peanut-import-" + std::to_wstring(first)
 						+ L"-" + std::to_wstring(second));
 					output = directory / L"scene.rayscene";
+					manifest = directory / L"scene.deps";
 					std::error_code error;
 					if (fs::create_directory(directory, error))
 						return;
@@ -78,6 +55,7 @@ namespace studio
 			{
 				std::error_code ignored;
 				fs::remove(output, ignored);
+				fs::remove(manifest, ignored);
 				fs::remove(directory, ignored);
 			}
 			ImportWorkspace(const ImportWorkspace&) = delete;
@@ -105,10 +83,13 @@ namespace studio
 			return quoted;
 		}
 
-		void CompileAsset(const fs::path& executable, const fs::path& input, const fs::path& output)
+		void CompileAsset(const fs::path& executable, const fs::path& input, const fs::path& output,
+			const fs::path& manifest)
 		{
 			auto command = QuoteArgument(executable.native()) + L" compile-editor "
 				+ QuoteArgument(input.native()) + L" " + QuoteArgument(output.native());
+			if (!manifest.empty())
+				command += L" " + QuoteArgument(manifest.native());
 			const auto workingDirectory = output.parent_path();
 			STARTUPINFOW startup{};
 			startup.cb = sizeof(startup);
@@ -135,41 +116,12 @@ namespace studio
 		const DWORD length = GetModuleFileNameW(nullptr, filename.data(),
 			static_cast<DWORD>(filename.size()));
 		if (!length || length == filename.size())
-			ThrowWin32("Get editor executable path");
+			ThrowWin32("Get executable path");
 		filename.resize(length);
 		return fs::path(filename).parent_path();
 	}
 
-	std::filesystem::path ChooseFile(bool environment)
-	{
-		const COMApartment apartment;
-		IFileOpenDialog* rawDialog = nullptr;
-		CheckCOM(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-			IID_PPV_ARGS(&rawDialog)), "Create file dialog");
-		const std::unique_ptr<IFileOpenDialog, ReleaseCOM> dialog(rawDialog);
-		FILEOPENDIALOGOPTIONS flags{};
-		CheckCOM(dialog->GetOptions(&flags), "Read file dialog options");
-		CheckCOM(dialog->SetOptions(flags | FOS_NOCHANGEDIR | FOS_FORCEFILESYSTEM
-			| FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST), "Set file dialog options");
-		const COMDLG_FILTERSPEC scene{L"Scene files (*.glb; *.gltf; *.rayscene)", L"*.glb;*.gltf;*.rayscene"};
-		const COMDLG_FILTERSPEC hdr{L"HDR environments (*.hdr)", L"*.hdr"};
-		CheckCOM(dialog->SetFileTypes(1, environment ? &hdr : &scene), "Set file dialog filter");
-
-		const HRESULT result = dialog->Show(GetActiveWindow());
-		if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
-			return {};
-		CheckCOM(result, "Show file dialog");
-
-		IShellItem* rawItem = nullptr;
-		CheckCOM(dialog->GetResult(&rawItem), "Get selected file");
-		const std::unique_ptr<IShellItem, ReleaseCOM> item(rawItem);
-		PWSTR rawPath = nullptr;
-		CheckCOM(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath), "Get selected file path");
-		const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(rawPath, CoTaskMemFree);
-		return fs::path(path.get());
-	}
-
-	rt::ScenePacket Import(const std::filesystem::path& source)
+	rt::ScenePacket Import(const std::filesystem::path& source, std::vector<Dependency>* manifest)
 	{
 		if (source.empty() || source.native().find(L'\0') != std::wstring::npos)
 			throw std::invalid_argument("Invalid scene import path");
@@ -183,7 +135,10 @@ namespace studio
 			throw std::invalid_argument("Unsupported scene file; expected .glb, .gltf or .rayscene");
 
 		const ImportWorkspace workspace;
-		CompileAsset(BinaryDirectory() / L"peanut-assets.exe", fs::absolute(source), workspace.output);
+		CompileAsset(BinaryDirectory() / L"peanut-assets.exe", fs::absolute(source), workspace.output,
+			manifest ? workspace.manifest : fs::path{});
+		if (manifest)
+			*manifest = project::ReadDependencies(workspace.manifest);
 		return rt::LoadScene(workspace.output);
 	}
 }

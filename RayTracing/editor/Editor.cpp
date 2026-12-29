@@ -1,4 +1,4 @@
-#include "Import.h"
+#include "FileDialog.h"
 #include "Panels.h"
 #include "Preview.h"
 #include "Display.h"
@@ -187,7 +187,7 @@ public:
                 m_Preview.Request(false);
             if (actions.openScene || actions.openEnvironment)
             {
-                const auto file = ChooseFile(actions.openEnvironment);
+                const auto file = ChooseFile(actions.openEnvironment ? FileDialog::Environment : FileDialog::Source);
                 if (!file.empty())
                     Open({file});
             }

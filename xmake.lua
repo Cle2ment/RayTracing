@@ -227,6 +227,18 @@ if cuda and optix then
     target_end()
 end
 
+-- File-backed projects are shared by the GUI, CLI and CPU checks. No GPU or window system.
+target("peanut-project")
+    set_default(false)
+    set_kind("static")
+    set_languages("c++23")
+    add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/Project.cpp",
+              "RayTracing/editor/ProjectFiles.cpp", "RayTracing/editor/Import.cpp")
+    add_cxflags("/utf-8", "/EHsc", "/W4")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_links("bcrypt", {public = true})
+target_end()
+
 -- No GUI packages, Vulkan device, CPU renderer or denoiser in this target.
 target("peanut-cli")
     set_default(false)
@@ -248,13 +260,14 @@ target("peanut-cli")
     end
 target_end()
 
--- Optional CPU-only asset inspector. No Cargo probe for renderer builds.
+-- Stage the asset compiler alongside the editor and CPU project checks.
 target("peanut-assets")
     set_kind("phony")
     set_default(false)
-    on_build(function ()
+    on_build(function (target)
         os.vrunv("cargo", {"+stable", "build", "--locked", "--release",
             "--manifest-path", path.join(os.projectdir(), "tools/peanut-assets/Cargo.toml")})
+        os.cp("tools/peanut-assets/target/release/peanut-assets.exe", target:targetdir())
     end)
     on_run(function ()
         local options = import("core.base.option")
@@ -277,6 +290,17 @@ target("peanut-workspace-check")
     end
 target_end()
 
+target("peanut-project-check")
+    set_default(false)
+    set_kind("binary")
+    set_languages("c++23")
+    add_deps("peanut-project", "peanut-assets")
+    add_files("RayTracing/editor/tests/ProjectTests.cpp", "RayTracing/optix/ScenePacket.cpp",
+              "RayTracing/optix/EnvironmentMap.cpp")
+    add_cxflags("/utf-8", "/EHsc", "/W4")
+    add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+target_end()
+
 -- Keep the legacy sphere application as the default until editor acceptance.
 for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-display-check"}) do
     target(program)
@@ -284,16 +308,17 @@ for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-displa
         if cuda and optix and peanut_ready then
             set_kind("binary")
             local host = {languages = "c++23"}
-            add_deps("peanut-rtx", "peanut-assets")
-            add_files("RayTracing/editor/Workspace.cpp", "RayTracing/editor/Preview.cpp", "RayTracing/editor/Import.cpp", host)
+            add_deps("peanut-rtx", "peanut-project", "peanut-assets")
+            add_files("RayTracing/editor/Preview.cpp", host)
             add_packages("glm")
-            add_links("ole32", "uuid", "user32")
             add_cxflags("/utf-8", "/EHsc", "/W4")
             add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
             if program ~= "peanut-editor-check" then
                 add_deps("Peanut")
                 if program == "peanut-editor" then
-                    add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp", host)
+                    add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp",
+                              "RayTracing/editor/FileDialog.cpp", host)
+                    add_links("ole32", "uuid", "user32")
                 else
                     add_files("RayTracing/editor/tests/DisplayTests.cpp", host)
                 end
@@ -314,9 +339,6 @@ for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-displa
             else
                 add_files("RayTracing/editor/tests/EditorTests.cpp", host)
             end
-            after_build(function (target)
-                os.cp("tools/peanut-assets/target/release/peanut-assets.exe", target:targetdir())
-            end)
         else
             set_kind("phony")
             on_build(function ()
