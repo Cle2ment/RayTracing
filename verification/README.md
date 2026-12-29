@@ -104,3 +104,21 @@ uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py 
 
 模型把成功的等待和排空作为前提，不证明驱动、设备丢失后的清理、双槽调度或文档回滚。
 这些实现边界需要另做[实机检查](../docs/editor.md#rtx-显示与窗口)。
+
+## 工程身份与持久化
+
+从主仓根目录运行，需要 Python 3、Elan 和能接受 GCC 参数的 C++20 编译器。无需 GPU、CUDA、窗口系统或实际工程文件。
+
+```powershell
+python -B scripts/verify_project.py
+```
+
+[Project.lean](Project.lean) 对照生产 [ProjectProtocol.h](../RayTracing/editor/ProjectProtocol.h) 的版本、身份准入和编解码。传入的 `resourcesMatch` 表示调用方已经核对了资源，模型不自行计算文件摘要。
+
+1. `accept_iff` 把可执行检查与身份约束联系起来。原始实例非空，ID 非零且唯一，来源为自己，父级不能是自己。保存后原始实例仍按原顺序构成前缀；新增实例同父、来源指向原件，不能把副本当作新的来源。
+2. `record_length` 和 `decode_encode` 说明 `(id, source, parent)` 的编码恰为 24 字节，三个字段均在 64 位范围内时，小端解码还原原值。`persistence_round_trip` 将这条性质用于通过准入检查的身份列表。
+3. `restore_parse_failure` 和 `restore_rejected` 说明解析失败或准入失败时，模型保留旧列表。它们不证明文件系统原子性或实际 GUI 已完成显示提交。
+
+[ProjectAudit.lean](ProjectAudit.lean) 核对定理类型和传递公理，白名单仅含 `propext`。脚本构建 `ProjectAudit`、`ProjectMain`，再用同一批输入驱动 Lean 和 [C++ 对照程序](project.cpp)。独立的 Python 期望值覆盖 29 个接受、48 个拒绝和 264 个编解码用例。编码和解码分开喂入字节，避免两个相反的字节序错误相互抵消。
+
+模型不覆盖全部[工程格式](../docs/studio-project.md)、相机和材质、文件锁或驱动。路径、摘要和冲突由 `peanut-project-check` 检查，重载、显示失败和跨端线性像素由[编辑器实机回归](../docs/editor.md#回归检查)检查。
