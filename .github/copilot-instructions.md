@@ -1,30 +1,8 @@
-# Copilot Instructions
+# Peanut Studio
 
-## General Guidelines
-- Full project docs: `AGENTS.md` — read it first
-- PascalCase classes/structs, camelCase methods, `m_` prefix for members
-- Compile with MSVC via Xmake; NVCC is optional
+Read [AGENTS.md](../AGENTS.md) for the project contracts and the checks for each subsystem.
 
-## CRITICAL Rules
-1. **NEVER modify Peanut library files** — extend via `ExampleLayer` subclass only
-2. **NEVER change `GPUPacked*` struct layout** (`CUDARenderer.h:97-117`) without updating `GPUMaterial`/`GPUSphere` in `CUDATypes.cuh:16-38` — memory layouts must match exactly
-3. **NEVER suppress CUDA errors** — always check `cudaMalloc`/`cudaMemcpy`/`cudaStreamCreate` return values
-4. **NEVER use `--remote` on `git submodule update`** — vendor deps pinned by Peanut
-5. **NEVER create/destroy VkCUDAInterop during CUDA kernel execution** — set up before render, destroy after sync
-6. **NEVER assume scene data is synced to GPU** — increment `Scene::Version` on any scene change
-
-## Build
-```bash
-scripts\Setup.bat                      # Initialize missing submodules and build Release
-xmake f -m release && xmake build      # Build (Release)
-xmake run RayTracing                   # Run
-```
-
-## GPU/CPU Paths
-- `#ifdef PN_CUDA` gates all CUDA code; `#ifndef PN_CUDA` is CPU-only
-- Scene→GPU upload: `Renderer::UploadSceneToGPU()` (version-tracked, skipped when unchanged)
-- Output: interop path → `vkCmdCopyBufferToImage` (zero-copy); legacy → D2H + SetData
-- GGX BRDF replaces Lambertian on all three paths (CUDA, CPU, ISPC)
-
-## Tests
-- No test framework exists — verify changes via visual inspection of rendered output
+- Run `scripts\Setup.bat` from the repository root, then `xmake run` to start Studio. `xmake build peanut-cli` builds `peanut.exe`. Both require CUDA and OptiX. Only the separate `xmake run RayTracing` sphere demo supports CPU fallback.
+- Keep the editor and CLI on the same RTX integrator and project loader. Preserve document identity, revision checks and the last successfully displayed frame on failure. Check GPU errors and wait for both sides of interop before releasing resources.
+- Keep general-purpose framework changes in Peanut and scene-specific code in RayTracing. Use the pinned submodules, not `git submodule update --remote`. Leave third-party sources unchanged.
+- Follow the [editor checks](../docs/editor.md#回归检查) for projects, input, picking and real GPU output. For identity, indexing, transport and synchronization contracts, run the matching [Lean differential checks](../verification/README.md).

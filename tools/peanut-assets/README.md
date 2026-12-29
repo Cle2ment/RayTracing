@@ -1,6 +1,6 @@
 # peanut-assets：静态 glTF 资产检查
 
-这是独立的 Rust Stable 命令行工具。它在 CPU 上导入资产、建立场景文档并编译快照，不创建窗口、CUDA 或 Vulkan 上下文。渲染器的默认构建不调用 Cargo。
+这是独立的 Rust Stable 命令行工具。它在 CPU 上导入资产、建立场景文档并编译快照，不创建窗口、CUDA 或 Vulkan 上下文。构建 Studio 或 `peanut-cli` 时，Xmake 会通过 Cargo 编译它，并把 `peanut-assets.exe` 放到对应程序旁边。旧球体示例不依赖它。
 
 从仓库根目录运行。需要 Rustup、Stable 工具链和系统链接器；第一次构建需要下载 `Cargo.lock` 中的依赖。生成样本和集成测试另需 Python 3。
 
@@ -9,6 +9,7 @@ python -B test/fixtures/instanced-scene/generate.py build/asset-check/fixtures
 xmake build peanut-assets
 xmake run peanut-assets build/asset-check/fixtures/double_instance.glb
 xmake run peanut-assets compile build/asset-check/fixtures/double_instance.glb build/asset-check/double.rayscene
+xmake run peanut-assets compile-editor build/asset-check/fixtures/double_instance.glb build/asset-check/editor.rayscene build/asset-check/editor.deps
 ```
 
 若只检查资产，无需配置 Xmake、SDK 或子模块。以下命令直接输出 JSON，适合脚本使用：
@@ -22,9 +23,11 @@ cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
 
 ## 编译场景包
 
-`compile INPUT OUTPUT.rayscene` 从验证通过的文档写出独立的二进制快照。目标必须是新文件；
-写入期间文件可见，调用者应等进程成功退出后再读取。包不含源路径、可编辑层级、名称或环境文件，
-不能代替工程存档。格式定义见 [RAYSCENE v1](../../docs/scene-packet.md)。
+- `compile INPUT OUTPUT.rayscene` 生成 v1，包含渲染所需的几何、材质、图像、实例和相机。
+- `compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]` 生成 v2，另含节点名和父子关系。Studio 指定最后一个参数，将依赖清单和快照传给 C++。清单可省略。
+- 两种[快照](../../docs/scene-packet.md)都不保存源路径、环境文件或编辑历史。输出目录必须已存在，目标必须是新文件。写入期间文件可见，请等进程成功退出再读取；清单写入失败时会尝试移除本次创建的快照。
+
+`PNDEPS01` 是 8 字节 ASCII 标识，后接小端 `u32` 条目数。每条依次为小端 `u32` 路径字节数、UTF-8 路径和 32 字节 SHA-256。首项路径为空，表示输入文件；后面是相对输入文件目录的外部缓冲区和图像，按路径升序去重。GLB 内嵌资源和数据 URI 已经包含在主文件中。摘要取自实际导入的字节；同一路径在一次导入中读出不同内容会报错。Studio 用这张表复制和校验[工程资产](../../docs/studio-project.md)。
 
 ## 约定与边界
 

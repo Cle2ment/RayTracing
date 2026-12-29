@@ -3,14 +3,13 @@
 需要交互式导入、选取实例或检查显示路径时，见 [Peanut Studio](editor.md)。CLI 使用原始线性结果，不应用编辑器的显示降噪。
 
 从仓库根目录运行。需要 Windows x64、CUDA、OptiX SDK 9.1、支持 OptiX 的 NVIDIA 驱动和 Rust Stable。
-`peanut.exe` 从自身目录读取 `Probe.ptx`。下面的示例使用 Release 配置。
+`peanut.exe` 从自身目录读取 `Probe.ptx`，打开引用 glTF 或 GLB 的工程还会调用同目录的 `peanut-assets.exe`。CLI 不需要窗口或 Vulkan 设备。下面使用 Release 配置。
 
 ```powershell
 xmake f -m release --rt_cuda=on -y
 xmake build peanut-cli
-xmake build peanut-assets
 
-$assets = "tools/peanut-assets/target/release/peanut-assets.exe"
+$assets = "build/windows/x64/release/peanut-assets.exe"
 $peanut = "build/windows/x64/release/peanut.exe"
 $run = "build/diagnostics-" + (Get-Date -Format yyyyMMdd-HHmmss)
 python -B test/fixtures/instanced-scene/generate.py $run
@@ -163,15 +162,24 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
     --output "$run/beauty.exr" --aovs --preview "$run/display.png" --exposure 1
 ```
 
-`render` 与 `path` 使用同一个积分器。必填场景、`--environment` 和 `--output`。
-输出目录须已存在，文件名以小写 `.exr`、`.png` 结尾，已有文件不会被覆盖。
-默认 1280×720、64 SPP、6 次反弹、种子 0、每批 64 SPP。采样与分辨率限制同上。
-用 `--camera ID` 选择相机，否则自动取景；批大小用 `--batch-spp N`，选项和值以空格分隔。
-`--rotation` 按度旋转环境，正 90° 把 +X 的光转到 +Z；`--intensity` 为非负线性倍率，
-默认分别为 0 和 1，不改变发光材质。进度写入标准错误，100% 表示像素计算完成，写盘成功以退出码为准。
+`render` 和 `path` 使用同一积分器。`render` 接受两种输入：
+
+- `.rayscene` 快照需要 `--environment FILE.hdr` 和 `--output NEW.exr`。默认自动取景、1280×720、64 SPP、6 跳、种子 0、每批 64 SPP，环境旋转为 0°、强度为 1，PNG 曝光为 0 EV。
+- [`.peanut` 工程](studio-project.md)只要求 `--output NEW.exr`。相机、手调构图、环境、材质修改、曝光和采样参数从工程读取。不要附加 `--environment`；若要更换 HDR，请在 Studio 中修改并保存。资源缺失或内容改变时 CLI 返回非零，不会批准重关联或修改工程。
+
+```powershell
+& $peanut render 'C:\Scenes\camera.peanut' --output "$run/project.exr" --preview "$run/project.png"
+& $peanut render 'C:\Scenes\camera.peanut' --camera 0 --width 1280 --height 960 --samples 256 --output "$run/large.exr"
+```
+
+输出目录须已存在，文件名以小写 `.exr`、`.png` 结尾，已有文件不会被覆盖。显式参数只覆盖本次渲染。
+`--camera ID` 指定导入相机，工程额外允许 `--camera 0` 切回自动取景路径，沿用工程中的环绕和缩放。
+采样与分辨率限制同上。批大小用 `--batch-spp N`，选项和值以空格分隔。
+`--rotation` 按度旋转环境，正 90° 把 +X 的光转到 +Z；`--intensity` 为非负线性倍率。
+这两项不改变发光材质。进度写入标准错误，100% 表示像素计算完成，写盘成功以退出码为准。
 
 EXR 保存未降噪的线性 RGB，单部件、无压缩、从上往下逐行写入，不截断大于 1 的值。
-`--preview` 另写 8 位 PNG；`--exposure` 仅在指定预览时有效，范围 −32 到 32 EV，默认 0。
+`--preview` 另写 8 位 PNG；`--exposure` 仅在指定预览时有效，范围 −32 到 32 EV。
 每个通道先乘以 2 的 EV 次幂，再做 Reinhard 映射和 sRGB 编码。预览参数不影响 EXR 或采样。
 
 加上 `--aovs` 时，除顶层 `R/G/B` 外还写入以下通道。除三个 UINT32 标识外均为 FLOAT32。
@@ -180,7 +188,7 @@ EXR 保存未降噪的线性 RGB，单部件、无压缩、从上往下逐行写
 | --- | --- |
 | `albedo.R/G/B`、`normal.X/Y/Z` | 线性基色、带法线贴图的世界空间着色法线 |
 | `Z` | 沿相机前向轴的深度（米），从相机平面起算，不是到相机的欧氏距离 |
-| `material.ID` | 覆盖后的零基材质下标，无显式材质或未命中为 0xffffffff |
+| `material.ID` | 本次渲染的零基材质下标。工程的编辑覆盖按[实例和槽号排序](studio-project.md)，不是跨编辑的稳定 ID。无显式材质或未命中为 0xffffffff |
 | `object.high`、`object.low` | 稳定对象 ID 的高、低 32 位，先转为 uint64 再左移高位 32 位并按位或 |
 | `emission.R/G/B` | 相机直接看到的发光表面或环境 |
 | `direct.R/G/B` | 一次散射，包括首表面直接采样和一次散射后命中光源或环境 |
@@ -208,13 +216,15 @@ uv run --frozen --project scripts/golden python -B scripts/benchmark_render.py `
   用完全相同的种子独立重算 N 帧（1–100），只保存最后一帧，向标准输出写一行 `BENCH` JSON。
   新进程不代表清空系统文件缓存或驱动缓存。
 - `first_ms` 从进入离线渲染到首帧读回并检查完毕，包括读取与取景（`load_ms`）、会话创建（`setup_ms`）
-  和首帧计算。上传、GAS 和 IAS 耗时是创建会话的子项，不能重复相加。上传只计初始化时的主机到设备复制调用；
+  和首帧计算。对工程输入，`load_ms` 还包括参数处理、依赖校验、重新导入和应用编辑。上传、GAS 和 IAS 耗时是创建会话的子项，不能重复相加。上传只计初始化时的主机到设备复制调用；
   加速结构构建含临时分配与同步。`frames_ms` 不含初始化和写盘；`wall_ms` 包含整个进程及全部重复帧。
 - 吞吐量按像素样本数或实际 OptiX 射线数除以相应时长。射线数包括阴影和可选的 AOV 中心射线。
   帧耗时含计数读回，不等于纯 GPU 内核时间。`peak_bytes` 为应用请求的设备缓冲、纹理有效载荷与构建临时空间的
   峰值，不含对齐、驱动、上下文与流水线内部开销，不能当作整卡显存占用。
 
 ## 回归
+
+工程重载与跨端图像使用[专用检查](editor.md#回归检查)。以下命令验证原有快照和诊断路径：
 
 ```powershell
 python -B scripts/test_scene_trace.py $assets $peanut

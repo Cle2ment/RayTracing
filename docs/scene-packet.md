@@ -2,7 +2,7 @@
 
 `peanut-assets compile` 将静态 glTF 解析为独立场景包。`rt::LoadScene` 不依赖 GPU 或 Rust 运行库。
 普通 `compile` 继续生成 v1。`compile-editor` 生成带节点树的 v2，供[交互式编辑器](editor.md)导入。
-这两种快照都不是可重载的编辑器工程。读端必须拒绝未知版本。
+快照不包含 `.peanut` 的编辑状态、资产路径和光照设置。导入时可另写[依赖清单](../tools/peanut-assets/README.md#编译场景包)，它不属于 v2 的尾部。保存、迁移和重开见[工程格式](studio-project.md)。读端必须拒绝未知版本。
 编译后可执行 [RTX 求交和诊断图检查](rtx-diagnostics.md)。
 
 所有记录按下表顺序紧密排列，无填充。整数默认是小端 `u32`，浮点为有限的 IEEE 754 小端 `f32`。

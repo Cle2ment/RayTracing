@@ -1,8 +1,8 @@
-# 光线追踪：加速 RT 演示
+# Peanut Studio
 
 [English](/README.md) | [中文](/docs/README_zh-CN.md) | [Français](/docs/README_fr-FR.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](/LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/Cle2ment/RayTracing?label=Release&color=blue)](https://github.com/Cle2ment/RayTracing/releases)
 [![Build](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml)
@@ -17,171 +17,67 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-## 概述
+Peanut Studio 是面向 NVIDIA RTX 的 Windows 场景编辑器和路径追踪器。你可以导入从 Blender 导出的带贴图模型，用 HDR 环境照明，编辑实例并保存可迁移的工程。编辑器和 `peanut.exe` 用同一个 OptiX 积分器渲染场景。
 
-[Peanut Studio](editor.md) 是 Windows RTX 场景编辑器，可打开 glTF、GLB 和 `.rayscene`。准备好 CUDA、OptiX 9.1、Vulkan、Rust stable 和子模块后，运行 `xmake build peanut-editor` 和 `xmake run peanut-editor`。在自动取景下右拖环绕，可切换显示降噪和 CUDA/Vulkan 互操作。编辑只保留在内存中，切换场景或退出后丢失。离线渲染见 [RTX 命令行](rtx-diagnostics.md)。
+![Peanut Studio 渲染的带贴图相机](/screenshots/studio-camera.png)
 
-默认目标 `RayTracing` 和下文的 CPU 回退仅适用于球体示例。
+## 打开场景
 
-一个基于 [Peanut](https://github.com/Cle2ment/Peanut) 应用框架、使用 C++23 构建的实时交互式路径追踪器。**通过 NVIDIA CUDA 实现 GPU 加速**，并**通过 Intel ISPC 实现 CPU 加速**——当 CUDA 可用时，整个路径追踪管线都在 GPU 上运行；否则通过 ISPC（AVX2）回退到 CPU SIMD。
+如果已有 Studio 压缩包，请完整解压并启动 `peanut-editor.exe`，不要单独移出资产编译器、`Probe.ptx`、DLL 或许可证。运行环境为 Windows x64、NVIDIA RTX、兼容 CUDA 13.5 和 OptiX 9.1 的驱动以及 Vulkan 运行时，无需安装构建工具。
 
-### 渲染后端
+1. 将静态 `.glb` 或 `.gltf` 拖入窗口，可同时拖入一个 `.hdr`。外部缓冲区和贴图要按原来的目录结构放在模型旁。新会话未指定 HDR 时使用中性环境光。
+2. 在 **Auto frame** 下按住右键拖动以环绕观察，滚轮缩放。点选模型，再选 **Inspector → Object → Duplicate**。选中副本的材质槽并修改基色，原件的材质保持不变。
+3. 等完整预览就绪后按 `Ctrl+S`，在新文件夹中保存为 `camera.peanut`。迁移时复制整个文件夹，包括**所有** `assets-*` 子目录。重开时只选 `.peanut` 文件。
 
-| 后端 | 加速方式 | 使用时机 |
-|---------|-------------|-----------|
-| **CUDA GPU** | NVIDIA GPU（SM 7.5+） | 检测到 CUDA Toolkit |
-| **ISPC CPU** | AVX2 SIMD | 检测到 `vendor/ispc/bin/ispc.exe` |
-| **C++ CPU** | `std::execution::par` 多线程 | 回退方案 |
+![两个实例分别使用不同基色，每像素采样 256 次](/screenshots/studio-pair.png)
 
-### 架构
+## 渲染已保存的工程
 
-| 组件 | CPU | GPU（CUDA） |
-|-----------|-----|------------|
-| 光线生成 | ISPC `foreach` 或 `std::execution::par` | CUDA 内核——每个像素一个线程 |
-| 光线-球体求交 | 暴力循环 | `__device__` 函数 |
-| 路径追踪（5 次反弹） | GGX 微表面 BRDF | GGX 微表面 BRDF |
-| 随机数生成 | PCG Hash | PCG Hash（`__device__`） |
-| 俄罗斯轮盘赌 | 3 次反弹后 | 3 次反弹后 |
-| 显示 | Peanut::Image（Vulkan） | Vulkan–CUDA 外部内存与信号量，带 D2H 回退 |
+在解压目录或 `build/windows/x64/release` 下运行，每次使用新的输出文件名。第一条命令使用工程保存的相机和采样参数，第二条仅为这次渲染覆盖分辨率和采样数。
 
-**GPU 内核布局**：16×16 线程块，每个像素一个 CUDA 线程。
+```powershell
+.\peanut.exe render "C:\Scenes\camera.peanut" --output camera.exr --preview camera.png
+.\peanut.exe render "C:\Scenes\camera.peanut" --width 1280 --height 960 --samples 256 --aovs --output final.exr --preview final.png
+```
 
-## 快速开始
+EXR 保存曝光和降噪前的线性 RGB。PNG 依次应用曝光、Reinhard 色调映射和 sRGB 编码。工程自带环境设置；渲染 `.rayscene` 快照时需用 `--environment` 指定 HDR 文件。两个 RTX 程序都不会回退到 CPU 球体示例。
 
-Windows x64：安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools 以及 Windows SDK。交互式渲染器还需要 [Vulkan SDK](https://vulkan.lunarg.com/)（`VULKAN_SDK`）以及支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动。CI 使用的 SDK 为 1.4.370.0；不要求 1.4 驱动。
+## 从源码构建
+
+安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools、Windows SDK，并通过 rustup 安装 Rust stable。资产编译器是独立的 CPU 工具，构建时由 Cargo 按锁文件解析依赖。
+
+CI 使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/v9.1.0)（`OptiX_ROOT` 指向包含 `include` 的目录）和 [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0（`VULKAN_SDK`）。图形界面需要支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动。
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
 cd RayTracing
 .\scripts\Setup.bat
-xmake run RayTracing
+xmake run
 ```
 
-## 构建与运行
+`Setup.bat` 会初始化缺失的子模块，要求启用 CUDA，并构建 Release 版 Studio 和 CLI。`xmake build` 和 `xmake run` 的默认目标是 `peanut-editor`。只重建命令行工具时用 `xmake build peanut-cli`。重建前先退出正在运行的程序。
 
-在仓库根目录运行以下命令。`scripts\Setup.bat` 会初始化缺失的子模块、设置可选的 ISPC 加速并构建 Release。重新构建前请先关闭应用。
+Xmake 通过 xrepo 获取 GLM、GLFW、stb 和 Catch2，并为 clangd 更新 `compile_commands.json`。更换 SDK 后先执行 `xmake f -c -m release --rt_cuda=on -y` 再构建。请使用主仓记录的 [Peanut](https://github.com/Cle2ment/Peanut) 提交，以及 Peanut 指定的 ImGui 版本。
 
-Xmake 会从 xrepo 安装 GLM 1.0.3、GLFW 3.4、stb 2026.03.18 和 Catch2 3.11.0。请在 `xmake.lua` 和 `Peanut/xmake.lua` 中同步更新共享包版本；只有测试目标链接 Catch2。
+## 测试与球体示例
 
-```powershell
-xmake f -m debug -y
-xmake build RayTracing
-xmake run RayTracing
-```
-
-### 同步 Peanut fork
-
-Peanut 在 `master` 分支上跟随 `Cle2ment/Peanut`。全新的递归克隆和 CI 使用 RayTracing 记录的提交。本地构建使用当前的 Peanut 工作树，不会拉取或切换分支。
-
-要更新干净的检出，请在 RayTracing 根目录运行以下命令。如果你在 Peanut 或 ImGui 中有本地工作，请先完成它。
+没有 NVIDIA SDK 时可显式选择 CPU 测试目标。工程检查还需要 Rust 和测试样本，详见[编辑器指南](/docs/editor.md)。Xmake 会保留配置。
 
 ```powershell
-git -C Peanut switch master
-git -C Peanut pull --ff-only origin master
-git -C Peanut submodule update --init --recursive
-.\scripts\Setup.bat
-```
-
-ImGui 保持在 Peanut 选定的修订版本。验证构建后，使用 `git add Peanut` 暂存新修订版本。如果你也修改了 Peanut，请在分享 RayTracing 更新之前先发布其提交。
-
-### 加速与编辑器支持
-
-Xmake 会记住选项。`--rt_cuda=detect`（默认）会检查已配置的 SDK、`CUDA_PATH` 或 PATH 上的 `nvcc.exe`。`--rt_cuda=on` 要求 CUDA；使用 `--cuda="C:\path\to\toolkit"` 选择特定安装。NVCC 以 C++20 编译设备代码。请选择支持所配置架构（包括 `sm_120`）的工具包。
-
-```powershell
-# CPU-only
 xmake f -m release --rt_cuda=off -y
-xmake build RayTracing
-
-# Restore auto-detection
+xmake build RayTracing_test
+xmake run RayTracing_test
+xmake build peanut-workspace-check
+xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
-xmake build RayTracing
 ```
 
-OptiX 是可选的（`OptiX_ROOT`、`OPTIX_PATH` 或默认的 ProgramData 安装）。Setup 和 CI 使用 `scripts/Install-ISPC.ps1` 下载 ISPC 1.30.0，并使用 SHA-256 验证归档。Setup 会保留任何现有的 `vendor/ispc/bin/ispc.exe`。直接使用 Xmake 构建不会下载 ISPC：如果没有 ISPC，CPU 后端使用并行 C++。生成的标头和对象文件位于 `build/` 下。
+原[球体示例](/screenshots/example-accumulate.png)仍可通过 `xmake build RayTracing` 和 `xmake run RayTracing` 构建并启动。其 Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有这个渲染器能从 CUDA 回退到 CPU。构建时存在 `vendor/ispc/bin/ispc.exe` 且运行环境支持 AVX2 时，CPU 路径使用 ISPC，否则使用并行 C++。如需安装可选编译器，请在配置前运行 `.\scripts\Install-ISPC.ps1`。
 
-在 Winc 或其他 clangd 客户端中打开文件夹之前，请先构建一次 `RayTracing`。当输入发生变化时，Xmake 会在构建时刷新根目录的 `compile_commands.json`。请将 `.clangd` 保留在 Git 中，而不是生成的数据库。更改 SDK 后，运行 `xmake f -c -m release -y` 并重新构建。
+## 技术文档
 
-## 文件结构
+- [编辑器操作与 RTX 检查](/docs/editor.md) · [工程格式与恢复](/docs/studio-project.md) · [CLI 与 EXR 通道](/docs/rtx-diagnostics.md)
+- [glTF 支持范围](/tools/peanut-assets/README.md) · [快照格式](/docs/scene-packet.md) · [Lean 模型与差分测试](/verification/README.md)
+- [打包与发行检查](/docs/distribution.md) · [第三方声明](/docs/third-party-notices.txt)
 
-```
-RayTracing/
-├── RayTracing/src/             # Application source
-│   ├── PeanutApp.cpp           # Entry point, ImGui UI, scene setup
-│   ├── Renderer.h/cpp          # Renderer (CPU/GPU/ISPC dispatch)
-│   ├── Camera.h/cpp            # FPS camera, ray direction pre-computation
-│   ├── Ray.h                   # Ray struct
-│   ├── Scene.h                 # Material, Sphere, Scene data
-│   ├── PathTracer.ispc         # ISPC SIMD path tracing kernel
-│   ├── CUDATypes.cuh           # GPU data structures
-│   ├── CUDARenderer.cuh        # GPU kernels + device functions
-│   ├── CUDARenderer.cu         # CUDA host wrappers (C linkage)
-│   ├── CUDARenderer.h          # Host C++ interface + packing helpers
-│   ├── VkCUDAInterop.h/cpp     # Vulkan-CUDA zero-copy memory sharing
-│   └── OptiXDenoiser.h/cpp     # OptiX AI denoiser integration
-├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
-├── scripts/
-│   ├── Setup.bat               # Release build
-│   ├── Install-ISPC.ps1        # Optional SIMD compiler setup (local + CI)
-│   └── golden/                  # Python Golden Image Test (uv managed)
-│       ├── pyproject.toml
-│       ├── test_golden.py        # SSIM/MSE regression test
-│       └── uv.lock
-├── test/golden/                 # CPU reference images
-├── RayTracing/tools/            # Headless renderer
-│   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
-├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
-│   ├── Peanut/src/             # Peanut framework
-│   └── vendor/imgui/           # ImGui docking submodule
-├── .clangd                    # clangd + compile_commands.json
-└── .github/workflows/          # CI/CD (build, test, golden image, release)
-```
-
-## 按键绑定
-
-| 按键 | 操作 |
-|-----|--------|
-| 鼠标右键 + 拖动 | 旋转相机 |
-| W/A/S/D | 移动相机 |
-| Q/E | 下移/上移 |
-| Render 按钮 | 触发重新渲染 |
-| Accumulate | 切换渐进式渲染 |
-| Reset | 清空累积缓冲区 |
-
-## 测试
-
-### 单元测试
-```bash
-xmake build RayTracing_test && xmake run RayTracing_test
-```
-
-### 黄金图像回归
-```bash
-xmake build GoldenRenderer
-cd scripts/golden
-uv sync                    # Install deps (numpy, scikit-image, Pillow)
-uv run python test_golden.py    # Compare against golden images
-uv run python test_golden.py --generate  # Generate new golden images
-```
-CI 以自一致性模式运行黄金测试：在同一次运行中渲染两次并比较 SSIM。
-
-## 演示
-
-![随机采样](/screenshots/example-random.png)
-![累积](/screenshots/example-accumulate.png)
-
-## 故障排除
-
-| 症状 | 原因 | 解决方案 |
-|---------|-------|----------|
-| 找不到 `Peanut\Peanut\src\...` | 子模块未初始化 | `git submodule update --init --recursive` |
-| 视口为黑色 | CUDA 架构不匹配 | 检查 GPU 是否支持 `xmake.lua` 中的 `sm_XX` |
-| `no kernel image is available` | nvcc 未针对你的 GPU | 在 `xmake.lua` 中添加匹配的 `add_cugencodes("compute_XX", "sm_XX")` |
-
-## 许可证
-
-MIT 许可证。详情请参阅 [LICENSE](LICENSE)。
-
-## 版权
-
-Copyright (c) 2026 Cle2ment
+[MIT 许可证](/LICENSE) · Copyright (c) 2026 Cle2ment

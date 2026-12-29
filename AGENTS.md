@@ -1,242 +1,45 @@
-# RayTracing — Project Knowledge Base
+# Peanut Studio 与 RayTracing
 
-## RTX 与默认示例
+## 构建与入口
 
-- `RayTracing` 仍是默认球体示例。下文的 CPU 回退、仅自发光材质和 `Scene::Version` 只适用于该示例。
-- [Peanut Studio](docs/editor.md) 用 `xmake build peanut-editor` 构建。[CLI](docs/rtx-diagnostics.md) 用 `xmake build peanut-cli` 构建。两者共用 `peanut-rtx`、`Probe.ptx` 和线性渲染路径，支持 HDR 环境与发光三角形。RTX 失败须报告，不能回退到球体示例。
-- 修改资产或场景时核对 [快照格式](docs/scene-packet.md)。Rust 工具 `tools/peanut-assets` 通过文件与 C++ 交互；快照不保存编辑器工程。
-- 修改输入时用 `peanut-workspace-check` 测边界，用 `peanut-editor-check` 测真实投影。右拖应让近侧表面随指针移动。顶行优先，显示与拾取共用图像矩形。
-- 修改显示时用 `peanut-display-check` 测真实 GPU。`Display` 必须比 `Preview` 活得久。当前线性帧只读，后台写另一槽；校验文档和修订、成功提交显示后才能替换文档。曝光、降噪和传输方式不改变采样。
-- 修改互操作时同时核对 `InteropProtocol.h` 和 [Lean 验证](verification/README.md)。仅能力不兼容时允许明示回读。资源在途时不得释放，CUDA 和 Vulkan 各自的同步证据不能互相替代。
-- 发布主仓 gitlink 前，确认 Peanut 的目标提交已在远端可达，否则递归检出会失败。保持 ImGui 固定到 Peanut 指定的提交。
+源码、目录、测试夹具、报告字段和文档按功能或领域对象命名。开发进度只记在任务列表里。
 
-## 默认球体示例
+- 从仓库根目录用 Windows x64、MSVC 和 Xmake 构建。[构建说明](README.md#build-from-source)列出 SDK、环境变量和 Xmake 版本。`scripts\Setup.bat` 初始化缺失的子模块，要求 CUDA，构建 Release 版 Studio 和 CLI。
+- `xmake build` / `xmake run` 的唯一默认目标是 [Peanut Studio](docs/editor.md)（`peanut-editor`）。[CLI](docs/rtx-diagnostics.md) 用 `xmake build peanut-cli` 构建，产物为 `peanut.exe`。两者共用 `peanut-project`、`peanut-rtx`、`Probe.ptx`、相机和线性渲染路径，支持 HDR 环境与发光三角形。RTX 失败须报告，不能回退到球体示例。
+- 旧球体示例用 `xmake build RayTracing` / `xmake run RayTracing`。只做 CPU 检查时显式选择目标，例如 `xmake f -m debug --rt_cuda=off -y` 后运行 `xmake build RayTracing_test`、`xmake run RayTracing_test`。Xmake 会保留配置，检查后恢复 `xmake f -m release --rt_cuda=detect -y`。
+- GLM、GLFW、stb、Catch2 由 xrepo 管理。修改编译参数或 SDK 后重新构建目标，让 `xmake/clangd.lua` 刷新根目录的 `compile_commands.json`。不要把本机路径写进 `.clangd`，生成的头文件、PTX 和对象文件留在构建目录。
+- Peanut 是独立维护的框架，可修改其通用能力。渲染器和场景特有逻辑留在 `RayTracing/`。发布主仓 gitlink 前确认 Peanut 提交在远端可达。ImGui 固定到 Peanut 记录的提交；不要给 `git submodule update` 加 `--remote`，也不要改第三方源码。
 
-## STRUCTURE
+## Studio：按改动选择验证
 
-```
-RayTracing/
-├── RayTracing/src/        # Legacy renderer and shared display support
-│   ├── PeanutApp.cpp      # Entry: scene setup, ImGui UI, render dispatch
-│   ├── Renderer.cpp/h     # Orchestrator: owns FinalImage, frame counter, delegates to IRenderBackend
-│   ├── IRenderBackend.h    # Abstract backend interface (OnResize, Render, OutputDelivered, InvalidateRayDirs)
-│   ├── CUDABackend.cpp/h   # GPU backend: wraps CUDARenderer_* C API + Vulkan interop + OptiX denoiser
-│   ├── CPUBackend.cpp/h    # CPU backend: PerPixel path tracer + ISPC SIMD + C++ fallback
-│   ├── PathTracerCore.h    # Shared GGX BRDF inline functions (CPU + Catch2 tests)
-│   ├── Camera.cpp/h       # Camera: ray direction pre-computation, FPS controls
-│   ├── CUDARenderer.cuh/.cu/.h  # GPU: kernels, device code, host wrappers
-│   ├── CUDATypes.cuh      # GPU struct definitions (must match CUDARenderer.h)
-│   ├── VkCUDAInterop.h/cpp # Vulkan-CUDA zero-copy memory sharing (external memory)
-│   ├── OptiXDenoiser.h/cpp # OptiX AI denoiser integration
-│   ├── Scene.h            # Material, Sphere, Scene data structures
-│   ├── Ray.h              # Ray struct (origin + direction)
-│   ├── Constants.h         # Shared constexpr constants (kPi, 7 epsilon/roughness/threshold values)
-│   └── PathTracer.ispc    # Source only; generated headers and objects belong in build/
-├── xmake.lua              # Root workspace: Peanut + RayTracing + CUDA/OptiX/ISPC + xrepo packages
-├── xmake/                 # ISPC and clangd build rules
-├── scripts/
-│   ├── Setup.bat             # Initialize missing submodules + build Release
-│   └── golden/               # Python Golden Image 测试 (uv 管理)
-├── test/golden/              # CPU 参考图像
-├── RayTracing/tools/         # 无头渲染器 (GoldenRenderer)
-```
+- 资产：Rust stable [peanut-assets](tools/peanut-assets/README.md) 是独立 CPU 进程。核对[快照格式](docs/scene-packet.md)和 `PNDEPS01` 清单。`.rayscene` 是渲染快照，不是工程；`compile-editor` 还要保留层级。
+- 工程与历史：参照[工程格式和恢复](docs/studio-project.md)。`Workspace` 持有轻量编辑状态，`History` 不复制网格或纹理。实例副本与原始来源同父，稳定 ID 不复用为设备索引。保存须绑定已呈现修订，重关联确认须绑定工程版本与实际观察到的资产摘要。用 `peanut-project-check` 验证迁移、冲突和回滚。
+- 输入与布局：用 `peanut-workspace-check` 测边界，用 `peanut-editor-check` 测真实投影。右拖应让近侧表面随指针移动。顶行优先，显示与拾取共用图像矩形。区分原始坐标锚点、自动构图框和手动视角的冻结基准；复制不能移动已手调的镜头。
+- 显示：用 `peanut-display-check` 测真实 GPU。`Display` 必须比 `Preview` 活得久。当前线性帧只读，后台写另一槽。校验文档身份和修订、成功提交显示后，才能一起替换文档、画面和拾取数据。曝光、降噪和传输方式不改变采样。
+- 互操作：仅能力不兼容时允许明示回读；CUDA、OptiX 和 Vulkan 错误须检查并报告。资源在途时不得释放，CUDA 和 Vulkan 各自的同步证据不能互相替代。分配或销毁 `VkCUDAInterop` 前确保无在途访问，使用 `OptiXDenoiser` 前先初始化并检查 `IsValid()`。
+- 一致性：按[实机回归](docs/editor.md#回归检查)运行 `scripts/test_project.py` 和原快照的 `scripts/test_render.py`。固定设备、相机、分辨率、种子、采样序列与跳数，比较显示变换前的完整线性 RGB，而不是 PNG 或截图。性能对照分开报告首帧、热显示、设备回放和实际窗口输入。
+- 共享契约：修改 `InteropProtocol.h`、`ProjectProtocol.h` 或数学模型时同步核对 [Lean 证明、公理审计和差分](verification/README.md)。证明不覆盖完整 I/O、浮点或驱动行为。
+- 发行：按[打包说明](docs/distribution.md)验证依赖、许可、干净提交和 ZIP 解压后的运行环境。构建通过不等于有权发布。
 
-## WHERE TO LOOK
+## 旧球体示例
 
-| Task | Location | Notes |
-|------|----------|-------|
-| ImGui scene controls | `PeanutApp.cpp:93-197` | Accumulate, Reset, Denoise, Vulkan-CUDA Interop checkboxes; scene/material editing; MaxBounces slider (1-20) |
-| CPU path tracing (C++) | `CPUBackend.cpp` | `PerPixel()` + ISPC SIMD or `std::execution::par` fallback |
-| CPU path tracing (ISPC) | `PathTracer.ispc:167-357` | ISPC SIMD path tracer with GGX microfacet BRDF |
-| GPU path tracing | `CUDARenderer.cuh:238-367` | `PerPixel()` device function with GGX VNDF sampling |
-| GPU kernel launch | `CUDARenderer.cuh:374` (`RenderKernel`), `:399` (`PostProcessKernel`) | 16×16 blocks, two-stage pipeline |
-| Scene→GPU upload | `CUDABackend.cpp` | Packing from glm→GPU structs, version-tracked `cudaMemcpy` |
-| Material definition | `Scene.h:7-19` | Albedo, Roughness, Metallic, EmissionColor, EmissionPower |
-| Camera ray generation | `Camera.cpp:138-166` | Pre-computed ray directions per pixel |
-| GGX Microfacet BRDF (GPU) | `CUDARenderer.cuh:58-125` | `FresnelSchlick`, `GGX_D`, `GGX_G1`, `GGX_G`, `SampleGGX_VNDF`, `BuildONB` |
-| GGX Microfacet BRDF (CPU) | `Renderer.cpp:63-130` | `FresnelSchlick`, `GGX_D`, `GGX_G1`, `GGX_G`, `SampleGGX_VNDF`, `BuildONB` |
-| GGX Microfacet BRDF (ISPC) | `PathTracer.ispc:55-122` | ISPC SIMD GGX implementation matching CPU/GPU paths |
-| Shared constants | `Constants.h:1-13` | `kPi` + 7 epsilon/roughness/threshold `constexpr` values — included by Renderer.cpp and CUDARenderer.cuh |
-| Vulkan-CUDA interop | `VkCUDAInterop.h/.cpp` | VkBuffer export→Win32 handle→cudaImportExternalMemory→mapped device ptr |
-| OptiX AI denoiser | `OptiXDenoiser.h:28-39`, `OptiXDenoiser.cpp:72-168` | HDR float4 denoising; runs after PostProcessKernel, before RGBA conversion |
-| CUDA architecture targets | `xmake.lua` | compute_75/sm_75, compute_86/sm_86, compute_89/sm_89, compute_120/sm_120 |
-| ISPC SIMD targets | `xmake/ispc.lua` | AVX2, per-target generated headers and objects |
-| Build config (CUDA) | `xmake.lua` | PN_CUDA define, CUDA SDK detection, NVCC flags |
-| Build config (OptiX) | `xmake.lua` | PN_OPTIX define, OptiX SDK detection |
-| Build config (ISPC) | `xmake.lua` | PN_ISPC define, ISPC binary detection |
+以下规则仅适用于 `RayTracing/src/` 的球体示例，不能套用到 Studio：
 
-## CODE MAP
+- `PeanutApp.cpp` 负责场景和 ImGui；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
+- `CUDABackend` 管理互操作，`CUDASession` 负责场景上传、计算和回读。遵守 `OutputDelivered()` 和外部输出状态，不能假定主机输出缓冲可用。GPU 失败时丢弃失败帧，由 `Renderer` 重新从 CPU 首样本开始。`CUDAReadback` 测严格 GPU 路径，不能回退。
+- `PN_CUDA`、`PN_OPTIX` 和 `PN_ISPC` 分别控制可选后端功能。ISPC 需在配置前安装至 `vendor/ispc/bin/ispc.exe`，可运行 `scripts\Install-ISPC.ps1`。仅在系统支持 AVX2 时分派给 `PathTracer.ispc`；否则使用 `CPUBackend.cpp` 的并行 C++。两条路径的 Golden 基准不可混用。
+- `CUDARenderer.h` 的 `GPUPacked*` 和 `CUDATypes.cuh` 的 `GPU*` 结构必须同时更新，保留布局断言。球体 20 字节、材质 36 字节、`float3` 12 字节，对齐均为 4 字节；BVH 节点也要逐字段匹配。
+- 仅自发光材质照明。在更新路径权重前累加 `contribution * emission`。修改 GGX VNDF、BVH 或阈值时核对 `PathTracerCore.h`、`CPUBackend.cpp`、`CUDARenderer.cuh`、`PathTracer.ispc` 和 `Constants.h`，用 Catch2 和 `scripts/golden/` 下的对应回归验证。
+- 保持现有类名、`m_` 成员、`k` 常量、`GPUPacked` 主机类型、`GPU` 设备类型和 `CUDARenderer_` 接口约定。GLM 实验扩展在包含对应头文件前定义 `GLM_ENABLE_EXPERIMENTAL`。
 
-| Symbol | Type | File:Lines | Role |
-|--------|------|------------|------|
-| `Renderer::PerPixel()` | method | `Renderer.cpp:438` | CPU path trace per pixel (GGX BRDF) — moved to CPUBackend |
-| `Renderer::RenderGPU()` | method | `Renderer.cpp:639` | GPU render dispatch — moved to CUDABackend |
-| `IRenderBackend::Render()` | virtual | `IRenderBackend.h:28` | Abstract backend render entry point |
-| `CUDABackend::Render()` | method | `CUDABackend.h:45` | GPU backend: upload scene → launch kernel → denoise → output |
-| `CPUBackend::Render()` | method | `CPUBackend.h:20` | CPU backend: ISPC SIMD or C++ PerPixel loop |
-| `CUDABackend::UploadSceneToGPU()` | method | `CUDABackend.h:59` | Host→GPU scene data packing + cudaMemcpy |
-| `::PerPixel()` | device fn | `CUDARenderer.cuh:238` | GPU path trace per pixel (GGX BRDF) |
-| `::RenderKernel()` | kernel | `CUDARenderer.cuh:374` | CUDA raw sample kernel (16×16 blocks) |
-| `::PostProcessKernel()` | kernel | `CUDARenderer.cuh:399` | Accumulate + average + clamp + RGBA conversion |
-| `::ConvertToRGBAKernel()` | kernel | `CUDARenderer.cuh:452` | Post-denoise float4→RGBA8 conversion |
-| `::ClearAccumulationKernel()` | kernel | `CUDARenderer.cuh:479` | Reset accumulation buffer to zero |
-| `::DebugFillKernel()` | kernel | `CUDARenderer.cuh:495` | Checkerboard diagnostic fill |
-| `::FresnelSchlick()` | device fn | `CUDARenderer.cuh:58` | Schlick Fresnel approximation (GPU) |
-| `::GGX_D()` | device fn | `CUDARenderer.cuh:68` | GGX Normal Distribution Function (GPU) |
-| `::GGX_G1()` / `::GGX_G()` | device fn | `CUDARenderer.cuh:75-85` | GGX Smith geometry function (GPU) |
-| `::SampleGGX_VNDF()` | device fn | `CUDARenderer.cuh:88` | GGX Visible Normal Distribution sampling (GPU) |
-| `::BuildONB()` | device fn | `CUDARenderer.cuh:43` | Orthonormal basis construction (Duff et al. 2017) |
-| `::TraceRay()` | device fn | `CUDARenderer.cuh:187` | GPU ray-sphere intersection |
-| `Renderer::TraceRay()` | method | `Renderer.cpp:525` | CPU ray-sphere intersection |
-| `Material` | struct | `Scene.h:7` | Albedo + emission + roughness + metallic properties |
-| `Sphere` | struct | `Scene.h:22` | Position, radius, material index |
-| `Scene::Version` | field | `Scene.h:34` | Incremental counter for GPU upload dedup |
-| `kPi`, `kRoughnessMin`, etc. | constexpr | `Constants.h:1-13` | Shared compile-time constants (pi, 7 epsilon/roughness/threshold values) |
-| `GPUPackedMaterial` | struct | `CUDARenderer.h:108` | Host-side GPU material (must match GPUMaterial) |
-| `GPUPackedSphere` | struct | `CUDARenderer.h:97` | Host-side GPU sphere (must match GPUSphere) |
-| `GPUMaterial` | struct | `CUDATypes.cuh:27` | Device-side material |
-| `GPUSphere` | struct | `CUDATypes.cuh:16` | Device-side sphere |
-| `GPUScene` | struct | `CUDATypes.cuh:52` | Device-side scene descriptor (pointers + counts) |
-| `GPUCamera` | struct | `CUDATypes.cuh:64` | Device-side camera descriptor |
-| `GPURenderSettings` | struct | `CUDATypes.cuh:77` | Device-side render settings |
-| `VkCUDAInterop` | class | `VkCUDAInterop.h:8` | RAII Vulkan-CUDA external memory wrapper |
-| `OptiXDenoiser` | class | `OptiXDenoiser.h:17` | RAII OptiX AI denoiser wrapper |
-| `CUDARenderStateDeleter` | struct | `CUDARenderer.h:85` | RAII custom deleter for `unique_ptr<CUDARenderState>` |
-| `Camera::OnUpdate()` | method | `Camera.cpp:18` | FPS camera controls |
-| `Camera::RecalculateRayDirections()` | method | `Camera.cpp:138` | Pre-compute ray grid |
-| `::ISPCRenderPixels()` | export | `PathTracer.ispc:167` | ISPC SIMD path tracer entry point |
-| `Renderer::Settings::EnableDenoising` | field | `Renderer.h:34` | ImGui toggle for OptiX denoiser |
-| `Renderer::Settings::EnableInterop` | field | `Renderer.h:37` | ImGui toggle for Vulkan-CUDA interop |
+### 球体示例历史改动
 
-## CONVENTIONS
-
-### Conditional Compilation
-- `#ifdef PN_CUDA` — gates ALL CUDA code. Controlled by `--rt_cuda=detect|on|off`; SDK lookup in `xmake.lua`.
-- `#ifdef PN_OPTIX` — gates OptiX denoiser code. Defined in xmake.lua when OptiX SDK detected.
-- `#ifdef PN_ISPC` — gates ISPC SIMD code. Defined in xmake.lua when `vendor/ispc/bin/ispc.exe` exists.
-- `#ifdef PN_DEBUG` / `PN_RELEASE` — per-configuration defines.
-- CPU fallback may use ISPC regardless of whether CUDA is enabled.
-
-### Memory Layout Contracts (CRITICAL)
-- `GPUPackedMaterial` (host, `CUDARenderer.h:108`) ↔ `GPUMaterial` (device, `CUDATypes.cuh:27`) — 36 bytes, identical layout
-- `GPUPackedSphere` (host, `CUDARenderer.h:97`) ↔ `GPUSphere` (device, `CUDATypes.cuh:16`) — 20 bytes, identical layout
-- `float3` (host, `CUDARenderer.h:89`) ↔ CUDA `float3` — both 12 bytes, 4-byte alignment
-- **ANY layout change must update BOTH sides simultaneously.**
-
-### Scene Data Flow
-- ImGui modifies `Scene` directly via structured bindings (`glm::value_ptr`)
-- CPU path reads `m_ActiveScene` pointer → always gets latest data
-- GPU path: `UploadSceneToGPU()` called when `scene.Version` changes → cudaMemcpy host→device
-- GPU realloc only when sphere/material counts change (`CUDARenderer.cu:158-219`)
-- Scene version tracking: `Scene::Version` incremented on any ImGui change; `m_LastSceneVersion` compared to skip uploads
-
-### Rendering Pipeline (Multi-Backend)
-1. `Renderer::Render` orchestrates: stores scene/camera pointers, delegates to `m_Backend->Render()`
-2. GPU path (`CUDABackend`): Scene data upload (version-tracked) → camera upload → ray dirs upload (dirty-tracked) → `RenderKernel` → `PostProcessKernel` → (OptiX denoise) → output (interop zero-copy or D2H)
-3. CPU path (`CPUBackend`): ISPC SIMD SoA packing → `ISPCRenderPixels` kernel → unpack + accumulate, or C++ `std::execution::par` fallback with `PerPixel()`
-4. Factory `CreateBackend()` selects GPU if `PN_CUDA` defined, falls back to CPU
-5. `Renderer` handles output delivery: checks `Backend->OutputDelivered()` to decide between interop path (GPU) or `SetData` path
-
-### Emission Integration Order
-- Both CPU and GPU: `light += contribution * emission` BEFORE BRDF updates contribution
-- Matches path tracing integral: Le · prod(previous BSDFs)
-- With GGX BRDF: contribution updated via `(spec + diff) * NdotL / pdf` (replaces old `contribution *= albedo`)
-
-### Naming
-- PascalCase for classes/structs, camelCase for methods/members
-- `m_` prefix for member variables (`m_Camera`, `m_FrameIndex`)
-- `k` prefix (no underscore) for compile-time constants (`kPi`, `kRoughnessMin`, `kMultithreaded`, `kMaxBounces`)
-- GPU types prefixed with `GPU` (`GPUSphere`, `GPUMaterial`, `GPUScene`, `GPUHitPayload`)
-- Host-side GPU packing structs prefixed with `GPUPacked`
-- CUDA interop: C API functions prefixed with `CUDARenderer_`; RAII class `VkCUDAInterop`
-
-## ANTI-PATTERNS
-
-- **Peanut may be modified freely** — it is an independent fork (diverged from Walnut), no upstream merge requirement. Changes should prioritize general-purpose improvements (new features, performance, bugfixes) usable by any Peanut application. Avoid RayTracing-specific logic in Peanut; keep domain-specific code in `RayTracing/src/`.
-- **NEVER suppress CUDA errors** — always check `cudaMalloc`/`cudaMemcpy`/`cudaStreamCreate` return values
-- **NEVER assume scene data is synced to GPU** — increment `Scene::Version` on any scene change
-- **NEVER change `GPUPacked*` struct layout without updating `GPUMaterial`/`GPUSphere` in `CUDATypes.cuh`**
-- **NEVER use `--remote` on `git submodule update`** — vendor deps are pinned by Peanut
-- **NEVER create/destroy VkCUDAInterop during CUDA kernel execution** — set up before render, destroy after sync
-- **NEVER call OptiXDenoiser::Denoise before Initialize** — check `IsValid()` first
-- **NEVER assume non-interop output path is active** — check `m_InteropEnabled` before using `CUDARenderer_GetOutput`
-
-## UNIQUE STYLES
-
-- Structured bindings for sphere/material field access: `auto& [Position, Radius, MaterialIndex] = spheres[i]`
-- Box-drawing comment separators: `// --- Section Title ---`
-- No sky/environment light — all illumination from emissive materials only
-- `m_NeedsRender` flag for conditional re-render (ImGui change detection)
-- `m_RayDirsDirty` flag for lazy camera ray direction re-upload
-- `Scene::Version` for dirty-tracked GPU scene upload dedup
-- Two-stage GPU pipeline: raw sample → accumulation + post-process (separate kernels on same stream)
-- Dual output path: interop (zero-copy Vulkan buffer) vs legacy D2H copy
-- OptiX denoiser runs after accumulation, before RGBA conversion
-
-## COMMANDS
-
-```bash
-# Bootstrap once from a Windows terminal; no IDE or .NET required
-scripts\Setup.bat
-xmake run RayTracing
-
-# Xmake persists these settings; restore detect after CPU-only checks
-xmake f -m debug --rt_cuda=off -y && xmake build RayTracing
-xmake f -m release --rt_cuda=detect -y && xmake build RayTracing
-```
-
-## NOTES
-
-- **Catch2 unit tests** — covers GGX BRDF, TraceRay, PCGHash, ConvertToRGBA; CI Debug+Release pass
-- **Single light source** — only emissive materials illuminate the scene; no env/sky light
-- **GPU accumulation** — old samples persist in buffer; use Reset button or disable Accumulate for clean re-render after ImGui changes
-
-### Build System
-- **100% xmake** — all premake5.lua files deleted. Peanut has standalone `xmake.lua` for independent builds.
-- **xrepo packages** (feat/xmake-packages branch, PR #11): glm 1.0.3, stb 2026.03.18, glfw 3.4 via `add_requires()`. ImGui stays as vendor submodule (xrepo lacks docking branch).
-- **Editor integration**: build the application to refresh the ignored root `compile_commands.json` via `xmake/clangd.lua`. Keep `.clangd` free of machine-specific paths.
-
-### Dependencies
-| Dep | Version | Source |
-|-----|---------|--------|
-| ImGui | v1.91+ (docking) | ocornut/imgui:docking (vendor submodule) |
-| GLFW | 3.4 | glfw/glfw (vendor submodule on master / xrepo on feat/xmake-packages) |
-| glm | 1.0.3 | g-truc/glm (vendor submodule on master / xrepo on feat/xmake-packages) |
-| stb_image | latest | nothings/stb (vendored on master / xrepo on feat/xmake-packages) |
-
-### Known Quirks
-- **glm 1.0.3 requires `GLM_ENABLE_EXPERIMENTAL`** — added before `#include <glm/gtx/quaternion.hpp>` in `Camera.cpp:3`.
-- **PN_* macros** (formerly WL_*) — `PN_CUDA`, `PN_OPTIX`, `PN_ISPC`, `PN_PLATFORM_WINDOWS`, `PN_DEBUG`, `PN_RELEASE`.
-- **CUDA arch fallback** — if nvcc fails, check GPU compute capability matches `sm_XX` in `xmake.lua`
-- **ISPC arch fallback** — if ISPC not found, CPU path falls back to C++ `std::execution::par` (no SIMD)
-- **Peanut submodule** — independent fork: `https://github.com/Cle2ment/Peanut` (diverged from Walnut; freely modifiable for general-purpose improvements)
-- **ISPC** is optional. Place its distribution at `vendor/ispc/` before configuring; Setup also attempts installation via `scripts/Install-ISPC.ps1`.
-- **OptiX denoiser** — requires OptiX SDK 7.0+; detected via `OptiX_ROOT` or `OPTIX_PATH` env var
-- **Vulkan-CUDA interop** — Windows-only (Win32 external memory handles); toggle via ImGui checkbox
-- **GGX Microfacet BRDF** — replaces Lambertian diffuse on all three paths (CUDA, CPU C++, ISPC SMID)
-
-## 重构完成概要
-
-短期重构已全部完成（Phase 0-12 + 后续补充 #30-#53），代码库达到质量规范标准。
-
-| 阶段 | 内容 | PRs |
-|------|------|-----|
-| Phase 0 | 紧急 Bug 修复 (9 bugfixes) | #13 |
-| Phase 1-3 | C++ 现代化 (std::vector, CUDA_CHECK RAII, Peanut 内存) | #14, #15 |
-| Phase 4-5 | CUDA 性能优化 + ISPC 缓存 + MaxBounces | #16, #17 |
-| Phase 6-7 | C-style casts, Constants.h, noexcept | #18, #19 |
-| Phase 8-9 | IRenderBackend 后端抽象, Peanut 静态全局 | #22, #21 |
-| Phase 10-12 | GPU/CPU/ISPC 三后端 BVH 加速, OptiX 修复 | #23, #24, #25 |
-| 后续补充 | CUDA 错误检查, ISPC 溢出, Camera constexpr, 大函数拆分等 | #30-#53 |
-
-### 质量现状
-- Catch2 测试通过 (Debug + Release CI)
-- 三后端一致性: CPU / GPU / ISPC 均使用 GGX VNDF BRDF + BVH 加速
-- GPU 故障自动 CPU 回退 (IRenderBackend)
-- 48 处 C-style casts -> static/reinterpret_cast
-- 0 个 open issue
-
-### Shared Constants (Constants.h)
-- `kPi = 3.14159265358979323846f` — replaces 11 literal occurrences + 3 `glm::pi<float>()` calls
-- 7 epsilon/roughness/threshold constexpr values
-- Included by: PathTracerCore.h, CUDARenderer.cuh. ISPC path uses local `static const float` equivalents.
+| 主题 | 改动 | PR |
+| --- | --- | --- |
+| 正确性 | 修复 9 个缺陷 | #13 |
+| 资源管理 | `std::vector`、CUDA 错误检查和 RAII、Peanut 内存管理 | #14、#15 |
+| 渲染性能 | CUDA 优化、ISPC 缓存和反弹上限 | #16、#17 |
+| C++ 规范 | 类型转换、`Constants.h` 和 `noexcept` | #18、#19 |
+| 渲染后端 | `IRenderBackend` 抽象和 Peanut 全局状态 | #21、#22 |
+| 加速结构 | CPU、ISPC 和 GPU 的 BVH 加速及 OptiX 修复 | #23、#24、#25 |
+| 健壮性与维护 | CUDA 错误检查、ISPC 溢出、相机常量和大函数拆分 | #30–#53 |
