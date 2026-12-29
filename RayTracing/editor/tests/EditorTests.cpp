@@ -1,3 +1,4 @@
+#include "../History.h"
 #include "../Import.h"
 #include "../Preview.h"
 #include "../ViewportInput.h"
@@ -6,7 +7,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <thread>
 #include <string_view>
@@ -99,6 +102,276 @@ namespace
             && std::memcmp(frame.beauty.data(), reference.beauty.data(), reference.beauty.size() * sizeof(rt::Vec3)) == 0
             && std::memcmp(frame.layers.data(), reference.layers.data(), reference.layers.size() * sizeof(rt::FilmAov)) == 0,
             "Incremental image or AOVs differ from a fresh build");
+    }
+
+    void CheckRelink(const std::filesystem::path& file, const std::filesystem::path& replacement,
+                     const studio::Sources& saved, const rt::Frame& expected)
+    {
+        studio::Relink retry;
+        retry.revision = saved.revision;
+        retry.scene.file = replacement;
+        try
+        {
+            studio::OpenProject(file, retry);
+            throw std::runtime_error("Changed model did not require approval");
+        }
+        catch (const studio::ResourceIssue& issue)
+        {
+            Check(!issue.environment && !issue.observed.files.empty() && issue.revision == retry.revision,
+                "Unexpected replacement approval");
+            retry.scene = issue.observed;
+        }
+        studio::Preview reloaded;
+        reloaded.Load(file, {}, retry);
+        Finish(reloaded, {});
+        Check(reloaded.SourceFiles().relinked, "Changed model not marked for save");
+        CheckFrame(reloaded.Frame(), expected);
+        studio::SaveProject(file, reloaded.SourceFiles(), *reloaded.Document(), reloaded.OpenedSettings());
+        reloaded.Load(file, {});
+        Finish(reloaded, {});
+        Check(!reloaded.SourceFiles().relinked, "Approved replacement not persisted");
+        CheckFrame(reloaded.Frame(), expected);
+    }
+
+    void WriteFilm(std::filesystem::path file, const rt::Frame& frame)
+    {
+        Check(frame.layers.size() == frame.beauty.size(), "Missing Studio reference AOVs");
+        const auto write = [&](const char* extension, const auto& pixels) {
+            const auto bytes = std::as_bytes(std::span(pixels));
+            std::ofstream expected(file.replace_extension(extension), std::ios::binary | std::ios::noreplace);
+            expected.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            expected.close();
+            Check(bool(expected), "Cannot write Studio reference pixels");
+        };
+        write(".rgb", frame.beauty);
+        write(".aov", frame.layers);
+    }
+
+    // Camera motion is not an undoable scene edit. A duplicate can change
+    // the automatic layout while a manually composed view stays put.
+    void CheckOrbitLayout(studio::Preview& preview, studio::PreviewSettings settings,
+                          const std::filesystem::path& directory, const std::filesystem::path& replacement)
+    {
+        auto& workspace = *preview.Document();
+        const auto initial = workspace.framing;
+        studio::History history;
+        history.Before(workspace);
+        workspace.Selected()->position[0] += 0.125f;
+        history.EndGroup();
+        preview.Request();
+        Finish(preview, settings);
+        if (!replacement.empty())
+        {
+            const auto file = directory / "translated.peanut";
+            WriteFilm(file, preview.Frame());
+            const auto saved = studio::SaveProject(file, preview.SourceFiles(), workspace, settings);
+            CheckRelink(file, replacement, saved, preview.Frame());
+        }
+
+        studio::ProjectScene checker(studio::Import(preview.SceneFile()), workspace.anchor);
+        const auto view = [&] {
+            settings.TrackOrbit(workspace.framing);
+            return checker.Prepare(settings, workspace.ExportEdits(), workspace.framing).view;
+        };
+        settings.yaw = 12;
+        settings.zoom = 2;
+        const auto manual = view();
+        const auto unchanged = [&] {
+            const auto now = view();
+            return now.pivot == manual.pivot && now.origin == manual.origin && now.forward == manual.forward
+                && now.right == manual.right && now.up == manual.up && now.halfHeight == manual.halfHeight
+                && now.halfWidth == manual.halfWidth;
+        };
+        history.Before(workspace);
+        workspace.Duplicate();
+        history.EndGroup();
+        Check(workspace.framing != initial && unchanged(), "Duplicate moved the hand-framed camera");
+        Check(history.Undo(workspace) && unchanged() && history.Redo(workspace) && unchanged(),
+            "Undo/redo moved the hand-framed camera");
+        settings.render.camera = workspace.cameras.front().id;
+        Check(!view().orthographic, "Imported camera did not take precedence");
+        settings.render.camera = 0;
+        Check(unchanged(), "Switching cameras lost the manual view");
+        preview.Request();
+        Finish(preview, settings);
+        const auto pinned = directory / "pinned.peanut";
+        WriteFilm(pinned, preview.Frame());
+        studio::SaveProject(pinned, preview.SourceFiles(), workspace, settings);
+        {
+            studio::Preview reloaded;
+            reloaded.Load(pinned, {});
+            Finish(reloaded, {});
+            Check(reloaded.OpenedSettings().orbitBase == initial
+                && reloaded.Document()->framing == workspace.framing, "Pinned orbit and layout were confused");
+            CheckFrame(reloaded.Frame(), preview.Frame());
+        }
+
+        settings.yaw = 0;
+        settings.zoom = 1;
+        const auto reset = view();
+        Check(!settings.orbitBase && reset.halfWidth > manual.halfWidth * 2
+            && reset.pivot.x != manual.pivot.x, "Reset did not include the new copy");
+        Check(history.Undo(workspace) && history.Redo(workspace) && view().pivot == reset.pivot,
+            "Undo/redo resurrected a previous orbit");
+        Check(history.Undo(workspace) && history.Undo(workspace) && workspace.framing == initial,
+            "Failed to restore the starting layout");
+        preview.Request();
+        Finish(preview, settings);
+    }
+
+    void CheckMaterialOrder(studio::Preview& preview, const studio::PreviewSettings& settings,
+                            const std::filesystem::path& directory)
+    {
+        auto& workspace = *preview.Document();
+        const auto source = workspace.instances.front().object.id;
+        workspace.Select(source);
+        studio::History history;
+        history.Before(workspace);
+        const auto edit = [&](unsigned slot, float roughness) {
+            workspace.slot = slot;
+            auto material = workspace.Material();
+            material.roughness = roughness;
+            workspace.SetMaterial(material);
+        };
+        edit(0, .35f);
+        workspace.Duplicate();
+        const auto copy = workspace.selected;
+        const auto roundTrip = [&](const char* name) {
+            preview.Request();
+            Finish(preview, settings);
+            const auto& film = preview.Frame();
+            for (const auto id : {source, copy})
+                Check(std::ranges::any_of(film.layers, [&](const auto& pixel) {
+                    return pixel.objectLow == id && pixel.material != rt::kNone
+                        && pixel.material >= workspace.ImportedMaterials();
+                }), "Edited material not visible on both instances");
+            const auto file = directory / name;
+            WriteFilm(file, film);
+            studio::SaveProject(file, preview.SourceFiles(), workspace, settings);
+            studio::Preview reopened;
+            reopened.Load(file, {});
+            Finish(reopened, {});
+            CheckFrame(reopened.Frame(), film);
+        };
+        roundTrip("shared.peanut"); // The two objects still share the same edited material in memory.
+        edit(1, .65f);
+        workspace.Select(source);
+        edit(1, .95f);
+        edit(0, .15f); // Detach last, opposite to the order of instances and slots on disk.
+        roundTrip("reverse.peanut");
+        history.EndGroup();
+        Check(history.Undo(workspace), "Failed to restore the unedited materials");
+        preview.Request();
+        Finish(preview, settings);
+    }
+
+    // scripts/test_project.py moves these bundles, renders each via the real
+    // command line and compares the EXR bytes to the film *before* saving.
+    void TestProjects(const std::filesystem::path& source, const std::filesystem::path& hdr,
+                      const std::filesystem::path& directory, const std::filesystem::path& replacement,
+                      const std::filesystem::path& shared)
+    {
+        studio::Preview preview;
+        studio::PreviewSettings settings;
+        settings.render = {160, 120, 5, 917, 4, 3, 0, 0.8f, -65, true};
+        settings.exposure = 1.5f;
+        preview.Load(source, hdr);
+        Finish(preview, settings);
+        auto& workspace = *preview.Document();
+        Check(workspace.instances.size() == 2 && !workspace.cameras.empty()
+            && preview.SourceFiles().scene.files.size() == 3, "Expected two textured test meshes and a camera");
+        const auto original = preview.Frame();
+        CheckMaterialOrder(preview, settings, directory);
+        CheckFrame(preview.Frame(), original);
+        CheckOrbitLayout(preview, settings, directory, replacement);
+        CheckFrame(preview.Frame(), original);
+        const auto sourceId = workspace.instances.front().object.id;
+        const auto gas = preview.Metrics().gasBuilds;
+        studio::History history;
+        workspace.Select(workspace.instances.back().object.id);
+        history.Before(workspace);
+        workspace.Duplicate();
+        const auto abandoned = workspace.selected;
+        auto first = workspace.Material();
+        first.roughness = .35f;
+        workspace.SetMaterial(first);
+        history.EndGroup();
+        preview.Request();
+        Finish(preview, settings);
+        Check(history.Undo(workspace), "Failed to undo the one-slot copy");
+        // Coalesced edits: do not dispatch the intermediate undo. The same
+        // object ID and material index now belong to a different, two-slot mesh.
+        preview.Request();
+        workspace.Select(sourceId);
+        history.Before(workspace);
+        workspace.Duplicate();
+        const auto copyId = workspace.selected;
+        Check(abandoned == copyId && !history.CanRedo(), "Unexpected branch identity or redo history");
+        workspace.Selected()->position = {0.625f, 0.15f, 0.125f};
+        workspace.Selected()->rotation[2] = 20;
+        workspace.slot = 1;
+        auto material = workspace.Material();
+        material.emissive = {0.1f, 1.5f, 0.7f};
+        workspace.SetMaterial(material);
+        history.EndGroup();
+        preview.Request();
+        Finish(preview, settings);
+        const auto edited = preview.Frame();
+        const auto lit = preview.Metrics().lightBuilds;
+        Check(std::ranges::any_of(edited.layers, [copyId](const auto& layer) {
+            return layer.objectLow == copyId && layer.emission.y > 1;
+        }), "Copy material and geometry did not reach the film");
+        Check(history.Undo(workspace), "Cannot undo the emitter");
+        preview.Request();
+        Finish(preview, settings);
+        CheckFrame(preview.Frame(), original);
+        Check(preview.Metrics().lightBuilds > lit && preview.Metrics().gasBuilds == gas,
+            "Undo left a stale light distribution or rebuilt the mesh");
+        Check(history.Redo(workspace), "Cannot redo the emitter");
+        preview.Request();
+        Finish(preview, settings);
+        CheckFrame(preview.Frame(), edited);
+
+        settings.yaw = 12;
+        settings.pitch = -5;
+        settings.zoom = 1.15f;
+        settings.TrackOrbit(workspace.framing);
+        const auto imported = workspace.cameras.front().id;
+        for (const auto camera : {std::uint64_t{0}, imported})
+        {
+            settings.render.camera = camera;
+            preview.Request(false);
+            Finish(preview, settings);
+            const auto file = directory / (camera ? "camera.peanut" : "orbit.peanut");
+            const auto& film = preview.Frame();
+            WriteFilm(file, film);
+            const auto saved = studio::SaveProject(file, preview.SourceFiles(), workspace, settings);
+            if (!replacement.empty())
+                CheckRelink(file, replacement, saved, film);
+            if (camera && !shared.empty())
+            {
+                const auto joint = directory / "parent.peanut";
+                WriteFilm(joint, film);
+                const auto together = studio::SaveProject(joint, preview.SourceFiles(), workspace, settings);
+                CheckRelink(joint, shared, together, film);
+            }
+            studio::Preview reopened;
+            reopened.Load(file, {});
+            Finish(reopened, {});
+            CheckFrame(reopened.Frame(), film);
+            auto& loaded = *reopened.Document();
+            Check(reopened.OpenedSettings() == settings && loaded.instances.size() == 3
+                && loaded.instances.front().object.id == sourceId && loaded.selected == copyId
+                && loaded.Selected() && loaded.Selected()->sourceId == sourceId && loaded.slot == 1
+                && loaded.Selected()->position == workspace.Selected()->position
+                && loaded.Selected()->object.mesh == loaded.instances.front().object.mesh
+                && loaded.Material().emissive.y == 1.5f && reopened.Metrics().gasBuilds == gas,
+                "Project changed camera, settings, identity, transform or material");
+            loaded.Select(sourceId);
+            loaded.slot = 1;
+            Check(loaded.Material().emissive.y == 0, "Editing a copy changed its source");
+        }
+        std::cout << "Project: orbit and imported camera, emitter undo/redo, reload beauty and AOVs exact\n";
     }
 
     void TestCamera(const std::filesystem::path& hdr)
@@ -296,11 +569,13 @@ namespace
         preview.Request();
         Finish(preview, settings);
         const auto copied = preview.Metrics();
+        const auto framing = current.framing;
         Check(copied.iasBuilds == 2 && copied.gasBuilds == 1 && copied.materialUploads == 1
             && copied.lightBuilds == 1, "Copy re-uploaded mesh or material payloads");
         current.Selected()->rotation[1] = 30;
         preview.Request();
         Finish(preview, settings);
+        Check(current.framing == framing, "Transform edit moved the camera");
         const auto moved = preview.Metrics();
         Check(moved.iasBuilds == 3 && moved.gasBuilds == 1 && moved.materialUploads == 1
             && moved.lightBuilds == 1, "Transform must change only the IAS");
@@ -323,11 +598,12 @@ namespace
         preview.Request(false);
         Finish(preview, settings);
         auto rebuilt = rt::LoadScene(packet);
+        // With just one edited slot the raw workspace already has file order.
+        // Keep the fresh reference independent of the incremental export path.
         rebuilt.objects = current.Objects();
         rebuilt.materials = current.materials;
         rt::PathView(rebuilt, 4.f / 3, 0);
-        auto source = rt::LoadScene(packet);
-        const auto view = rt::PathView(source, 4.f / 3, 0);
+        const auto view = rt::FrameView(framing, 4.f / 3);
         const auto fresh = rt::RenderFrame(rebuilt, view, rt::LoadEnvironment(hdr),
             studio::BinaryDirectory() / "Probe.ptx", settings.render);
         CheckFrame(preview.Frame(), fresh);
@@ -392,6 +668,11 @@ int wmain(int argc, wchar_t** argv)
 {
     try
     {
+        if (argc >= 5 && argc <= 7 && std::wstring_view(argv[1]) == L"--project")
+        {
+            TestProjects(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : L"", argc == 7 ? argv[6] : L"");
+            return 0;
+        }
         if (argc == 4 && std::wstring_view(argv[1]) == L"--orbit")
             return OrbitBenchmark(argv[2], argv[3]) ? 0 : 2;
         Check(argc == 4, "Usage: peanut-editor-check double_instance.glb environment.hdr double.rayscene");

@@ -5,8 +5,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
-#include <cmath>
-#include <numbers>
 #include <stdexcept>
 #include <thread>
 #include <utility>
@@ -15,106 +13,6 @@ namespace studio
 {
 namespace
 {
-    rt::View Orbit(rt::View view, const PreviewSettings& settings)
-    {
-        if (!std::isfinite(settings.yaw) || !std::isfinite(settings.pitch)
-            || !std::isfinite(settings.zoom) || settings.zoom <= 0)
-            throw std::invalid_argument("Invalid orbit parameters");
-        if (settings.yaw != 0 || settings.pitch != 0)
-        {
-            const float yaw = settings.yaw * std::numbers::pi_v<float> / 180;
-            const float pitch = settings.pitch * std::numbers::pi_v<float> / 180;
-            const float s = std::sin(yaw), c = std::cos(yaw);
-            const float t = std::sin(pitch), u = std::cos(pitch);
-            view.right = {c, 0, -s};
-            view.up = {-s * t, u, -c * t};
-            view.forward = {-s * u, -t, -c * u};
-            // Preserve the auto-frame radius at the first pixel of motion.
-            // Adding a fixed margin only while dragging made the depth AOV jump.
-            const float distance = view.origin.z - view.pivot.z;
-            view.origin = view.pivot - view.forward * distance;
-        }
-        view.halfWidth /= settings.zoom;
-        view.halfHeight /= settings.zoom;
-        return view;
-    }
-
-    rt::EnvironmentMap Neutral()
-    {
-        constexpr float pdf = 1.f / (4.f * std::numbers::pi_v<float>);
-        return {1, 1, {{{0.6f, 0.6f, 0.6f}, pdf, 1, 0}}};
-    }
-
-    struct Changes
-    {
-        bool instances{}, materials{}, lights{};
-    };
-
-    bool Emits(const rt::Material& m)
-    {
-        return m.emissive.x > 0 || m.emissive.y > 0 || m.emissive.z > 0;
-    }
-
-    bool SameEmission(const rt::Material& a, const rt::Material& b)
-    {
-        return a.emissive.x == b.emissive.x && a.emissive.y == b.emissive.y
-            && a.emissive.z == b.emissive.z && a.doubleSided == b.doubleSided;
-    }
-
-    // Workspace edits factors and slot overrides only. Meshes and texture bindings
-    // are immutable for the lifetime of a document.
-    Changes Apply(rt::ScenePacket& packet, glm::vec3 anchor, std::vector<rt::Object> objects,
-                  std::vector<rt::Material> materials)
-    {
-        Changes dirty;
-        dirty.instances = objects.size() != packet.objects.size();
-        dirty.materials = materials.size() != packet.materials.size();
-        const bool emissive = std::ranges::any_of(materials, Emits) || std::ranges::any_of(packet.materials, Emits);
-        for (size_t i = 0; i < objects.size(); ++i)
-        {
-            auto& obj = objects[i];
-            obj.world[3] -= anchor.x;
-            obj.world[7] -= anchor.y;
-            obj.world[11] -= anchor.z;
-            if (!std::isfinite(obj.world[3]) || !std::isfinite(obj.world[7]) || !std::isfinite(obj.world[11]))
-                throw std::invalid_argument("Instance outside the scene coordinate range");
-            const auto* old = i < packet.objects.size() ? &packet.objects[i] : nullptr;
-            const bool moved = !old || old->world != obj.world || old->mesh != obj.mesh || old->id != obj.id;
-            const bool reassigned = old && old->overrides != obj.overrides;
-            dirty.instances |= moved;
-            dirty.materials |= reassigned;
-            if (emissive && !dirty.lights && (moved || reassigned))
-            {
-                // A transform matters to the light distribution only for an emitter.
-                for (unsigned slot = 0; slot < packet.surfaces.at(obj.mesh).size(); ++slot)
-                {
-                    const auto before = old ? packet.MaterialIndex(*old, slot) : rt::kNone;
-                    const auto after = packet.MaterialIndex(obj, slot);
-                    const rt::Material unlit{};
-                    const auto& a = before == rt::kNone ? unlit : packet.materials.at(before);
-                    const auto& b = after == rt::kNone ? unlit : materials.at(after);
-                    if ((Emits(a) || Emits(b)) && (moved || !SameEmission(a, b)))
-                    {
-                        dirty.lights = true;
-                        break;
-                    }
-                }
-            }
-        }
-        for (size_t i = 0; i < std::min(materials.size(), packet.materials.size()); ++i)
-        {
-            const auto& a = packet.materials[i];
-            const auto& b = materials[i];
-            dirty.lights |= !SameEmission(a, b);
-            dirty.materials |= a.baseColor != b.baseColor || a.metallic != b.metallic || a.roughness != b.roughness
-                || a.normalScale != b.normalScale || a.occlusionStrength != b.occlusionStrength
-                || a.alphaCutoff != b.alphaCutoff || a.alphaMode != b.alphaMode || !SameEmission(a, b);
-        }
-        packet.objects = std::move(objects);
-        packet.materials = std::move(materials);
-        return dirty;
-    }
-
     // Lives entirely on the render thread, including destruction of the CUDA context.
     struct Renderer
     {
@@ -196,17 +94,20 @@ Preview::~Preview()
     m_Worker.reset();
 }
 
-void Preview::Load(std::filesystem::path scene, std::filesystem::path environment)
+void Preview::Load(std::filesystem::path scene, std::filesystem::path environment, Relink retry)
 {
     if (scene.empty() && environment.empty())
         return;
+    if (!environment.empty() && IsProject(scene.empty() ? m_OpenScene : scene))
+        throw std::invalid_argument("Open a project by itself, then choose a new environment");
+    m_Retry = std::move(retry);
     m_Stop.request_stop();
     m_Interactive = false;
     if (!scene.empty())
     {
         // An uncommitted scene and its environment are one replacement. Do not
         // carry that environment into a different scene if the pair is superseded.
-        if (!m_OpenScene.empty())
+        if (!m_OpenScene.empty() || IsProject(scene))
             m_OpenSky.clear();
         m_OpenScene = std::move(scene);
         m_Requested.document = ++m_Next;
@@ -269,72 +170,84 @@ void Preview::Start(PreviewSettings settings)
         settings.render.camera = 0;
         settings.yaw = settings.pitch = 0;
         settings.zoom = 1;
+        settings.orbitBase.reset();
     }
-    m_LaunchWidth = settings.render.width;
-    m_LaunchHeight = settings.render.height;
-    // A cancelled render may have written any prefix of its destination.
-    // Never let the worker write the frame used for display-only edits.
+    // Don't overwrite the linear slot currently being displayed. A rejected
+    // candidate may have written any prefix of the other slot.
     uint64_t output = 0;
     if (settings.targets.capacity)
     {
         const auto [a, b] = settings.targets.slots;
-        if (!a || !b || a == b || uint64_t{m_LaunchWidth} * m_LaunchHeight > settings.targets.capacity)
+        if (!a || !b || a == b || uint64_t{settings.render.width} * settings.render.height > settings.targets.capacity)
             throw std::invalid_argument("Invalid device display targets");
         output = m_Frame.deviceOutput == a ? b : a;
     }
-    // The previous future is consumed before Start. Recreate absolute transforms
-    // on a camera switch rather than undoing a lossy floating-point translation.
     const bool edit = m_OpenScene.empty() && m_Document
-        && (m_SceneDirty || m_Storage->camera != settings.render.camera);
-    auto objects = edit ? m_Document->Objects() : std::vector<rt::Object>{};
-    auto materials = edit ? m_Document->materials : std::vector<rt::Material>{};
+        && (m_SceneDirty || m_Storage->Camera() != settings.render.camera);
+    auto edits = edit ? m_Document->ExportEdits() : SceneEdits{};
     m_Work = m_Worker->Submit(Worker::Task{
         [settings, output, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
-         objects = std::move(objects), materials = std::move(materials), identity = m_Running.document,
+         sources = Loading() ? std::optional(m_Sources) : std::nullopt, retry = m_Retry,
+         framing = m_OpenScene.empty() && m_Document ? m_Document->framing : FrameBounds{},
+         edits = std::move(edits), identity = m_Running.document,
          stop = m_Stop.get_token()](Renderer& renderer) mutable {
             Result out;
             if (stop.stop_requested())
                 return out;
-            if (!environment.empty())
-                sky = std::make_shared<rt::EnvironmentMap>(rt::LoadEnvironment(environment));
-            else if (!sky)
-                sky = std::make_shared<rt::EnvironmentMap>(Neutral());
-            out.sky = std::move(sky);
-
-            const auto& options = settings.render;
-            rt::ValidateResolution(options.width, options.height);
-            const float aspect = static_cast<float>(options.width) / static_cast<float>(options.height);
-            if (!scene.empty())
+            if (!scene.empty() && IsProject(scene))
             {
-                storage = std::make_shared<Storage>();
-                auto& packet = storage->packet;
-                packet = Import(scene);
+                auto project = OpenProject(scene, retry);
                 if (stop.stop_requested())
                     return out;
-                if (packet.objects.empty())
-                    throw std::runtime_error("The scene has no mesh instances");
-                out.replacement = Workspace::From(packet);
-                const auto& first = packet.objects.front().world;
-                storage->homeAnchor = {first[3], first[7], first[11]};
-                storage->home = rt::PathView(packet, aspect, 0);
+                const auto& render = project.settings.render;
+                if (output && (render.width != settings.render.width || render.height != settings.render.height))
+                    throw std::invalid_argument("Project resolution does not match the Studio viewport");
+                static_cast<ProjectSettings&>(settings) = project.settings;
+                storage = std::make_shared<ProjectScene>(std::move(project.packet), project.workspace.anchor);
+                framing = project.workspace.framing;
+                edits = project.workspace.ExportEdits();
+                out.replacement = std::move(project.workspace);
+                sky = std::move(project.sky);
+                sources = std::move(project.sources);
             }
+            else
+            {
+                if (!environment.empty())
+                {
+                    sources->sky = {};
+                    sources->sky.file = environment;
+                    sky = LoadSky(sources->sky);
+                }
+                else if (!sky)
+                {
+                    Asset neutral;
+                    sky = LoadSky(neutral);
+                }
+                if (!scene.empty())
+                {
+                    sources->scene = {};
+                    sources->scene.file = scene;
+                    sources->project.clear();
+                    sources->revision.reset();
+                    sources->relinked = false;
+                    auto packet = LoadModel(sources->scene);
+                    if (stop.stop_requested())
+                        return out;
+                    out.replacement = Workspace::From(packet);
+                    framing = out.replacement->framing;
+                    storage = std::make_shared<ProjectScene>(std::move(packet), out.replacement->anchor);
+                }
+            }
+            out.sky = std::move(sky);
+            out.sources = std::move(sources);
+            out.settings = settings;
             if (storage)
             {
-                auto& packet = storage->packet;
-                auto view = options.camera ? rt::SelectView(packet, aspect, options.camera)
-                                           : Orbit(storage->home, settings);
-                const auto anchor = options.camera ? view.origin : storage->homeAnchor;
-                if (options.camera)
-                    view.origin = glm::vec3(0);
-                Changes dirty;
-                if (!objects.empty())
-                {
-                    dirty = Apply(packet, anchor, std::move(objects), std::move(materials));
-                    storage->camera = options.camera;
-                }
+                const auto [view, dirty] = storage->Prepare(settings, std::move(edits), framing);
                 try
                 {
-                    out.frame = renderer.Render(packet, view, out.sky, options, identity, dirty, stop, output);
+                    out.frame = renderer.Render(storage->Packet(), view, out.sky, settings.render, identity, dirty,
+                                                stop, output);
                     out.metrics = renderer.session->Metrics();
                 }
                 catch (...)
@@ -366,20 +279,25 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
             if (m_Running == m_Requested)
             {
                 if (present && result.frame.deviceOutput)
-                    present(result.frame, m_LaunchWidth, m_LaunchHeight);
+                    present(result.frame, result.settings);
                 if (result.replacement)
                 {
                     m_Document = std::move(result.replacement);
-                    m_SceneFile = std::exchange(m_OpenScene, {});
+                    m_Opened = result.settings;
                 }
-                if (!m_OpenSky.empty())
-                    m_SkyFile = std::exchange(m_OpenSky, {});
+                if (result.sources)
+                {
+                    m_Sources = std::move(*result.sources);
+                    m_OpenScene.clear();
+                    m_OpenSky.clear();
+                    m_Retry = {};
+                }
                 m_Storage = std::move(result.storage);
                 m_Sky = std::move(result.sky);
                 m_Frame = std::move(result.frame);
                 m_Presented = m_Running;
-                m_Width = m_LaunchWidth;
-                m_Height = m_LaunchHeight;
+                m_Width = result.settings.render.width;
+                m_Height = result.settings.render.height;
                 m_Metrics = result.metrics;
                 m_Dirty = m_Fast;
                 if (!m_Queued)
@@ -400,7 +318,8 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
                 throw;
             m_Interactive = false;
             m_Queued = false;
-            const bool loading = !m_OpenScene.empty() || !m_OpenSky.empty();
+            const bool loading = Loading();
+            m_Retry = {};
             m_OpenScene.clear();
             m_OpenSky.clear();
             if (loading)

@@ -28,6 +28,7 @@ namespace studio
         DisplayTargets Targets() const;
         Presentation Present(const rt::Frame& frame, unsigned width, unsigned height,
             float exposure, bool denoise, bool interop, std::vector<std::uint32_t>* capture = nullptr);
+        Digest LinearDigest(const rt::Frame& frame);
         void Wait();
 
     private:

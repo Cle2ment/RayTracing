@@ -216,7 +216,7 @@ if cuda and optix then
         add_files("RayTracing/optix/TraceSession.cpp")
         add_files("RayTracing/optix/ScenePacket.cpp", "RayTracing/optix/SceneTrace.cpp")
         add_files("RayTracing/optix/EnvironmentMap.cpp", "RayTracing/optix/TriangleLights.cpp")
-        add_files("RayTracing/tools/Offline.cpp")
+        add_files("RayTracing/tools/Offline.cpp", "RayTracing/editor/ProjectScene.cpp")
         add_files("RayTracing/tools/ImageOutput.cpp")
         add_packages("glm", "stb")
         add_includedirs("RayTracing/optix", optix, path.join(cuda, "include"))
@@ -315,12 +315,13 @@ for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-displa
             add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
             if program ~= "peanut-editor-check" then
                 add_deps("Peanut")
+                add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp",
+                          "RayTracing/editor/FileDialog.cpp", host)
+                add_links("ole32", "uuid", "user32")
                 if program == "peanut-editor" then
-                    add_files("RayTracing/editor/Editor.cpp", "RayTracing/editor/Panels.cpp",
-                              "RayTracing/editor/FileDialog.cpp", host)
-                    add_links("ole32", "uuid", "user32")
+                    add_files("RayTracing/editor/StudioMain.cpp", host)
                 else
-                    add_files("RayTracing/editor/tests/DisplayTests.cpp", host)
+                    add_files("RayTracing/editor/tests/DisplayTests.cpp", "RayTracing/editor/tests/DropTests.cpp", host)
                 end
                 add_files("RayTracing/editor/Display.cpp", "RayTracing/src/VkCUDAInterop.cpp",
                           "RayTracing/src/OptiXDenoiser.cpp", host)

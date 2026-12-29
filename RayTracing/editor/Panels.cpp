@@ -1,4 +1,5 @@
 #include "Panels.h"
+#include "History.h"
 #include "ViewportInput.h"
 #include "Workspace.h"
 
@@ -203,51 +204,154 @@ namespace studio
 			return pressed;
 		}
 
-		void TopBar(const Metrics& ui, float height, Actions& actions)
+		struct CommandState
 		{
-			const auto padding = ui.Px(12, 8);
-			if (Panel("Toolbar", {0, height}, kPanel, padding, kFixed))
+			bool open{}, save{}, saveAs{}, undo{}, redo{};
+		};
+
+		CommandState Commands(const PanelState& state)
+		{
+			const bool editable = state.scene && !state.loading;
+			const bool save = editable && state.canSave;
+			return {!state.loading, save && (state.dirty || state.projectName.empty()), save,
+				editable && state.history && state.history->CanUndo(),
+				editable && state.history && state.history->CanRedo()};
+		}
+
+		constexpr const char* kOpenSceneHint = "Open a .peanut project or a .glb or .gltf scene";
+
+		bool CommandButton(const char* label, bool enabled, const char* hint)
+		{
+			ImGui::BeginDisabled(!enabled);
+			const bool pressed = ImGui::Button(label);
+			ImGui::EndDisabled();
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("%s", hint);
+			return pressed;
+		}
+
+		void ProjectLabel(const Metrics& ui, const PanelState& state)
+		{
+			const float available = ImGui::GetContentRegionAvail().x;
+			const float mark = state.dirty ? ui.Px(12) : 0;
+			if (available <= mark)
+				return;
+			const char* name = state.projectName.empty() ? (state.scene ? "Untitled project" : "No project open") :
+				state.projectName.c_str();
+			const float textWidth = std::min(available - mark, ImGui::CalcTextSize(name).x);
+			const float height = ImGui::GetFrameHeight();
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + available - textWidth - mark);
+			const auto pos = ImGui::GetCursorScreenPos();
+			ImGui::Dummy({textWidth + mark, height});
+			const auto start = Offset(pos, 0, height * .5f);
+			if (state.dirty)
+				ImGui::GetWindowDrawList()->AddCircleFilled(Offset(start, ui.Px(3), 0), ui.Px(3), kBusy, 12);
+			DrawLabel(Offset(start, mark, -ImGui::GetTextLineHeight() * .5f), name, textWidth,
+				state.scene ? kText : kMuted);
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip())
 			{
+				ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ui.Px(360));
+				ImGui::TextUnformatted(name);
+				ImGui::PopTextWrapPos();
+				if (state.dirty)
+					ImGui::TextColored(Color(kBusy), "Unsaved changes");
+				ImGui::EndTooltip();
+			}
+		}
+
+		void CompactCommands(const CommandState& enabled, Actions& actions, float gap)
+		{
+			if (ImGui::Button("File"))
+				ImGui::OpenPopup("File commands");
+			if (ImGui::BeginPopup("File commands"))
+			{
+				actions.openScene |= ImGui::MenuItem("Open scene", nullptr, false, enabled.open);
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("%s", kOpenSceneHint);
+				actions.openEnvironment |= ImGui::MenuItem("Open HDR", nullptr, false, enabled.open);
+				ImGui::Separator();
+				actions.save |= ImGui::MenuItem("Save", "Ctrl+S", false, enabled.save);
+				actions.saveAs |= ImGui::MenuItem("Save As", "Ctrl+Shift+S", false, enabled.saveAs);
+				ImGui::EndPopup();
+			}
+			ImGui::SameLine(0, gap);
+			if (ImGui::Button("Edit"))
+				ImGui::OpenPopup("Edit commands");
+			if (ImGui::BeginPopup("Edit commands"))
+			{
+				actions.undo |= ImGui::MenuItem("Undo", "Ctrl+Z", false, enabled.undo);
+				actions.redo |= ImGui::MenuItem("Redo", "Ctrl+Y", false, enabled.redo);
+				ImGui::EndPopup();
+			}
+		}
+
+		void TopBar(const Metrics& ui, const PanelState& state, float height, Actions& actions)
+		{
+			if (Panel("Toolbar", {0, height}, kPanel, ui.Px(12, 8), kFixed))
+			{
+				const auto enabled = Commands(state);
 				const float width = ImGui::GetContentRegionAvail().x;
-				if (width >= ui.Px(245))
+				const float gap = ui.Px(6);
+				const float groupGap = ui.Px(14);
+				const bool wide = width >= ui.Px(740);
+				if (width >= ui.Px(225))
 				{
 					const auto pos = ImGui::GetCursorScreenPos();
 					const auto line = ImGui::GetFrameHeight();
 					ImGui::Dummy({ui.Px(22), line});
 					Iris(ui, Offset(pos, ui.Px(9), line * .5f), ui.Px(8), kAccent);
 					ImGui::SameLine(0, ui.Px(3));
-					if (width >= ui.Px(380))
+					if (wide)
 					{
 						ui.PushFont(17);
 						ImGui::AlignTextToFramePadding();
 						ImGui::TextUnformatted("Peanut Studio");
 						ImGui::PopFont();
-						ImGui::SameLine(0, ui.Px(21));
+						ImGui::SameLine(0, groupGap);
 					}
 				}
 
-				// Keep the two text actions intact even at the narrowest usable width.
-				const auto framePadding = ImGui::GetStyle().FramePadding;
-				const auto labels = ImGui::CalcTextSize("Open scene").x + ImGui::CalcTextSize("Open HDR").x;
-				const float gap = ui.Px(6);
-				const float actionPadding = std::clamp((ImGui::GetContentRegionAvail().x - gap - labels) * .25f,
-					0.0f, framePadding.x);
-				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(actionPadding, framePadding.y));
-				actions.openScene |= ImGui::Button("Open scene");
-				ImGui::SameLine(0, gap);
-				actions.openEnvironment |= ImGui::Button("Open HDR");
-				ImGui::PopStyleVar();
-				if (ImGui::IsItemHovered())
-					ImGui::SetTooltip("Load an HDR environment for scene lighting");
-				if (width >= ui.Px(540))
+				if (wide)
 				{
-					const float rightWidth = ImGui::CalcTextSize("Scene editor").x;
-					ImGui::SameLine(width + padding.x - rightWidth);
-					ImGui::AlignTextToFramePadding();
-					ImGui::TextColored(Color(kMuted), "Scene editor");
+					actions.openScene |= CommandButton("Open scene", enabled.open, kOpenSceneHint);
+					ImGui::SameLine(0, gap);
+					actions.openEnvironment |= CommandButton("Open HDR", enabled.open, "Load an HDR environment for scene lighting");
+					ImGui::SameLine(0, groupGap);
+					actions.save |= CommandButton("Save", enabled.save, "Save project (Ctrl+S)");
+					ImGui::SameLine(0, gap);
+					actions.saveAs |= CommandButton("Save As", enabled.saveAs, "Save to a new project file (Ctrl+Shift+S)");
+					ImGui::SameLine(0, groupGap);
+					actions.undo |= CommandButton("Undo", enabled.undo, "Undo (Ctrl+Z)");
+					ImGui::SameLine(0, gap);
+					actions.redo |= CommandButton("Redo", enabled.redo, "Redo (Ctrl+Y or Ctrl+Shift+Z)");
 				}
+				else
+					CompactCommands(enabled, actions, gap);
+
+				ImGui::SameLine(0, groupGap);
+				ProjectLabel(ui, state);
 			}
 			ImGui::EndChild();
+		}
+
+		void ProjectShortcuts(const PanelState& state, Actions& actions)
+		{
+			if (state.loading || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+				ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ||
+				actions.openScene || actions.openEnvironment || actions.save || actions.saveAs || actions.undo || actions.redo)
+				return;
+			const auto enabled = Commands(state);
+			if (enabled.save)
+				actions.save = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S);
+			if (enabled.saveAs)
+				actions.saveAs = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S);
+			if (enabled.undo)
+				actions.undo = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z);
+			if (enabled.redo)
+			{
+				actions.redo = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y);
+				actions.redo |= ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z);
+			}
 		}
 
 		void ErrorBar(const Metrics& ui, const std::string& error, float height, Actions& actions)
@@ -472,7 +576,7 @@ namespace studio
 			}
 		};
 
-		void SceneTree(const Metrics& ui, Workspace& scene, std::uint64_t document)
+		void SceneTree(const Metrics& ui, Workspace& scene, std::uint64_t document, bool locked)
 		{
 			static TreeIndex index;
 			const bool newDocument = index.Update(scene, document);
@@ -533,6 +637,7 @@ namespace studio
 						ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Color(kAccent));
 						ImGui::PushStyleColor(ImGuiCol_HeaderActive, Color(kAccent));
 					}
+					ImGui::BeginDisabled(locked && instance);
 					if (!instance && !branch)
 						ImGui::Dummy({width, height});
 					else if (ImGui::Selectable("##row", selected, 0, {width, height}))
@@ -546,6 +651,7 @@ namespace studio
 						else
 							index.Toggle(row);
 					}
+					ImGui::EndDisabled();
 					if (selected)
 						ImGui::PopStyleColor(3);
 
@@ -600,7 +706,7 @@ namespace studio
 			if (!state.scene)
 			{
 				ImGui::PushTextWrapPos(0);
-				ImGui::TextColored(Color(kMuted), "Objects appear here when you open a scene.");
+				ImGui::TextColored(Color(kMuted), "Objects appear here when you open a project or scene.");
 				ImGui::PopTextWrapPos();
 				return;
 			}
@@ -615,7 +721,7 @@ namespace studio
 			ImGui::PopFont();
 
 			if (Panel("Hierarchy", {0, 0}, kPanel, ui.Px(0, 1)))
-				SceneTree(ui, *state.scene, state.document);
+				SceneTree(ui, *state.scene, state.document, state.loading);
 			ImGui::EndChild();
 		}
 
@@ -647,21 +753,6 @@ namespace studio
 			return 0;
 		}
 
-		template<class Edit>
-		bool ApplyEdit(PanelState& state, Edit&& edit)
-		{
-			try
-			{
-				edit();
-				return true;
-			}
-			catch (const std::exception& error)
-			{
-				state.error = error.what();
-				return false;
-			}
-		}
-
 		bool DragMoved(ImGuiMouseButton button)
 		{
 			const auto delta = ImGui::GetIO().MouseDelta;
@@ -673,12 +764,131 @@ namespace studio
 		struct ValueEdit
 		{
 			bool changed{}, dragging{};
+			ImGuiID item{};
+			bool active{};
 
 			void Add(bool edited)
 			{
 				changed |= edited;
 				dragging |= edited && DragMoved(ImGuiMouseButton_Left);
 			}
+
+			void Merge(ValueEdit other)
+			{
+				if (!other.changed)
+					return;
+				if (!changed)
+					*this = other;
+				else
+				{
+					dragging |= other.dragging;
+					if (item != other.item)
+					{
+						item = 0;
+						active = false;
+					}
+				}
+			}
+		};
+
+		class HistoryFrame
+		{
+		public:
+			HistoryFrame(PanelState& state, Actions& actions)
+				: m_State(state), m_Actions(actions), m_Group(state.historyGesture)
+			{
+				const auto context = ImGui::GetCurrentContext();
+				if (m_Group.context != context || m_Group.history != state.history ||
+					m_Group.workspace != state.scene || m_Group.document != state.document)
+				{
+					// Close the old gesture only through the current, live History.
+					if (m_Group.history == state.history)
+						End();
+					m_Group = {context, state.history, state.scene, state.document};
+				}
+				if (state.loading)
+					End();
+			}
+
+			~HistoryFrame()
+			{
+				if (!m_Active || m_Actions.openScene || m_Actions.openEnvironment ||
+					m_Actions.save || m_Actions.saveAs || m_Actions.undo || m_Actions.redo)
+					End();
+			}
+
+			HistoryFrame(const HistoryFrame&) = delete;
+			HistoryFrame& operator=(const HistoryFrame&) = delete;
+
+			void Watch(ValueEdit& edit, ImGuiID id)
+			{
+				edit.item = id;
+				// A text field can be immediately reactivated after Enter; finish the old
+				// step after any final change reported in the same frame.
+				edit.active = ImGui::IsItemActive() && !ImGui::IsItemDeactivated();
+				if (m_Group.item == id)
+					m_Active = edit.active;
+			}
+
+			template<class Edit>
+			bool Apply(ValueEdit input, bool affectsScene, Edit&& write)
+			{
+				if (!input.changed || m_State.loading || !m_State.scene)
+					return false;
+				const ImGuiID id = input.active || m_Group.item == input.item ? input.item : 0;
+				if (m_Group.item != id)
+					End();
+				bool armed = false;
+				try
+				{
+					if (m_State.history)
+					{
+						m_State.history->Before(*m_State.scene, id, affectsScene);
+						armed = true;
+					}
+					write();
+					if (armed && id)
+					{
+						m_Group.item = id;
+						m_Group.affectsScene |= affectsScene;
+						m_Active = input.active;
+					}
+					else if (armed)
+						m_State.history->EndGroup();
+					return true;
+				}
+				catch (const std::exception& error)
+				{
+					if (armed)
+					{
+						m_State.history->Cancel(*m_State.scene);
+						if (m_Group.affectsScene)
+						{
+							// Cancel rolls back every prior write in the active group.
+							m_Actions.render = m_Actions.sceneChanged = true;
+							m_Actions.motion = false;
+						}
+						m_Group.item = 0;
+						m_Group.affectsScene = false;
+					}
+					m_State.error = error.what();
+					return false;
+				}
+			}
+
+		private:
+			void End() noexcept
+			{
+				if (m_Group.item && m_State.history)
+					m_State.history->EndGroup();
+				m_Group.item = 0;
+				m_Group.affectsScene = false;
+			}
+
+			PanelState& m_State;
+			Actions& m_Actions;
+			PanelState::HistoryGesture& m_Group;
+			bool m_Active{};
 		};
 
 		void RecordRender(Actions& actions, ValueEdit edit, bool sceneChanged = false)
@@ -691,7 +901,7 @@ namespace studio
 		}
 
 		ValueEdit AxisFields(const Metrics& ui, const char* label, std::array<float, 3>& values, float speed,
-			const std::array<const char*, 3>& formats)
+			const std::array<const char*, 3>& formats, HistoryFrame& history)
 		{
 			Line(label);
 			ImGui::PushID(label);
@@ -708,12 +918,14 @@ namespace studio
 				ImGui::SetNextItemWidth(field);
 				const auto axis = static_cast<std::size_t>(i);
 				float value = values[axis];
-				if (ImGui::DragFloat("##axis", &value, speed, 0, 0, formats[axis]) && std::isfinite(value) &&
-					value != values[axis])
-				{
-					edit.Add(true);
+				const auto id = ImGui::GetID("##axis");
+				ValueEdit component;
+				component.Add(ImGui::DragFloat("##axis", &value, speed, 0, 0, formats[axis]) && std::isfinite(value) &&
+					value != values[axis]);
+				history.Watch(component, id);
+				if (component.changed)
 					values[axis] = value;
-				}
+				edit.Merge(component);
 				if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
 					ImGui::SetTooltip("%g  (Ctrl-click to type)", static_cast<double>(values[axis]));
 				ImGui::PopID();
@@ -723,15 +935,18 @@ namespace studio
 		}
 
 		ValueEdit FloatField(const char* label, float& value, float speed, float min, float max,
-			const char* format = "%.2f")
+			const char* format = "%.2f", HistoryFrame* history = nullptr)
 		{
 			Line(label);
 			ImGui::PushID(label);
 			ImGui::SetNextItemWidth(-1);
 			float updated = value;
 			ValueEdit edit;
+			const auto id = ImGui::GetID("##value");
 			edit.Add(ImGui::DragFloat("##value", &updated, speed, min, max, format,
 				ImGuiSliderFlags_AlwaysClamp) && std::isfinite(updated) && updated != value);
+			if (history)
+				history->Watch(edit, id);
 			if (edit.changed)
 				value = updated;
 			ImGui::PopID();
@@ -748,14 +963,14 @@ namespace studio
 			return changed;
 		}
 
-		void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions)
+		void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, HistoryFrame& history)
 		{
 			auto* instance = state.scene ? state.scene->Selected() : nullptr;
 			if (!instance)
 			{
 				ImGui::PushTextWrapPos(0);
 				ImGui::TextColored(Color(kMuted), state.scene ?
-					"Select an object in the scene or viewport to edit it." : "Open a scene to edit objects.");
+					"Select an object in the scene or viewport to edit it." : "Open a project or scene to edit objects.");
 				ImGui::PopTextWrapPos();
 				return;
 			}
@@ -764,22 +979,49 @@ namespace studio
 			Section(ui, "Instance");
 			Line("Name");
 			ImGui::SetNextItemWidth(-1);
-			ImGui::InputTextWithHint("##Name", "Unnamed object", instance->name.data(), instance->name.capacity() + 1,
-				ImGuiInputTextFlags_CallbackResize, ResizeName, &instance->name);
+			auto name = instance->name;
+			const auto nameId = ImGui::GetID("##Name");
+			ValueEdit rename;
+			rename.changed = ImGui::InputTextWithHint("##Name", "Unnamed object", name.data(), name.capacity() + 1,
+				ImGuiInputTextFlags_CallbackResize, ResizeName, &name) && name != instance->name;
+			history.Watch(rename, nameId);
+			if (rename.changed && !history.Apply(rename, false, [&] { instance->name.swap(name); }))
+			{
+				ImGui::PopID();
+				return;
+			}
 			if (ImGui::Button("Duplicate", {-1, 0}))
 			{
-				RecordRender(actions, {ApplyEdit(state, [&] { state.scene->Duplicate(); })}, true);
+				RecordRender(actions, {history.Apply({true}, true, [&] { state.scene->Duplicate(); })}, true);
 				ImGui::PopID();
 				return;
 			}
 
 			Section(ui, "Transform");
-			RecordRender(actions, AxisFields(ui, "World position", instance->position, .01f,
-				{"X %.2f", "Y %.2f", "Z %.2f"}), true);
-			RecordRender(actions, AxisFields(ui, "World rotation (degrees)", instance->rotation, .25f,
-				{"X %.1f", "Y %.1f", "Z %.1f"}), true);
-			RecordRender(actions, FloatField("Uniform scale", instance->scale, .01f, .001f,
-				std::numeric_limits<float>::max(), "%.3f"), true);
+			auto position = instance->position;
+			const auto move = AxisFields(ui, "World position", position, .01f, {"X %.2f", "Y %.2f", "Z %.2f"}, history);
+			auto rotation = instance->rotation;
+			const auto rotate = AxisFields(ui, "World rotation (degrees)", rotation, .25f,
+				{"X %.1f", "Y %.1f", "Z %.1f"}, history);
+			auto scale = instance->scale;
+			const auto resize = FloatField("Uniform scale", scale, .01f, .001f,
+				std::numeric_limits<float>::max(), "%.3f", &history);
+			const auto writeTransform = [&](ValueEdit edit, auto& target, const auto& candidate)
+			{
+				if (!edit.changed)
+					return true;
+				if (!history.Apply(edit, true, [&] { target = candidate; }))
+					return false;
+				RecordRender(actions, edit, true);
+				return true;
+			};
+			if (!writeTransform(move, instance->position, position) ||
+				!writeTransform(rotate, instance->rotation, rotation) ||
+				!writeTransform(resize, instance->scale, scale))
+			{
+				ImGui::PopID();
+				return;
+			}
 
 			Section(ui, "Material");
 			const auto mesh = instance->object.mesh;
@@ -797,7 +1039,7 @@ namespace studio
 					{
 						const auto label = "Slot " + std::to_string(i + 1);
 						const bool selected = i == state.scene->slot;
-						if (ImGui::Selectable(label.c_str(), selected))
+						if (ImGui::Selectable(label.c_str(), selected) && !state.loading)
 							state.scene->slot = static_cast<unsigned>(i);
 						if (selected)
 							ImGui::SetItemDefaultFocus();
@@ -805,6 +1047,7 @@ namespace studio
 					ImGui::EndCombo();
 				}
 
+				ImGui::PushID(static_cast<int>(state.scene->slot));
 				const auto original = state.scene->Material();
 				auto material = original;
 				const auto colorFormat = ImGuiColorEditFlags_Float |
@@ -812,36 +1055,40 @@ namespace studio
 				Line("Base color");
 				ImGui::SetNextItemWidth(-1);
 				ValueEdit baseColor;
+				const auto colorId = ImGui::GetID("##base");
 				baseColor.Add(ImGui::ColorEdit3("##base", material.baseColor.data(), colorFormat));
+				history.Watch(baseColor, colorId);
 				if (baseColor.changed)
 				{
 					for (auto& value : material.baseColor)
 						value = std::max(0.0f, value);
 					baseColor.changed = material.baseColor != original.baseColor;
 				}
-				const auto metallic = FloatField("Metallic", material.metallic, .005f, 0, 1);
-				const auto roughness = FloatField("Roughness", material.roughness, .005f, 0, 1);
+				const auto metallic = FloatField("Metallic", material.metallic, .005f, 0, 1, "%.2f", &history);
+				const auto roughness = FloatField("Roughness", material.roughness, .005f, 0, 1, "%.2f", &history);
 
 				std::array emission{material.emissive.x, material.emissive.y, material.emissive.z};
 				Line("Emission");
 				ImGui::SetNextItemWidth(-1);
 				ValueEdit emissive;
+				const auto emissionId = ImGui::GetID("##emission");
 				emissive.Add(ImGui::ColorEdit3("##emission", emission.data(),
 					ImGuiColorEditFlags_HDR | colorFormat | ImGuiColorEditFlags_DisplayRGB));
+				history.Watch(emissive, emissionId);
 				if (emissive.changed)
 				{
 					material.emissive = {std::max(0.0f, emission[0]), std::max(0.0f, emission[1]), std::max(0.0f, emission[2])};
 					emissive.changed = material.emissive.x != original.emissive.x ||
 						material.emissive.y != original.emissive.y || material.emissive.z != original.emissive.z;
 				}
-				if ((baseColor.changed || metallic.changed || roughness.changed || emissive.changed) &&
-					ApplyEdit(state, [&] { state.scene->SetMaterial(material); }))
-				{
-					RecordRender(actions, baseColor, true);
-					RecordRender(actions, metallic, true);
-					RecordRender(actions, roughness, true);
-					RecordRender(actions, emissive, true);
-				}
+				ValueEdit edit;
+				edit.Merge(baseColor);
+				edit.Merge(metallic);
+				edit.Merge(roughness);
+				edit.Merge(emissive);
+				if (history.Apply(edit, true, [&] { state.scene->SetMaterial(material); }))
+					RecordRender(actions, edit, true);
+				ImGui::PopID();
 			}
 			ImGui::PopID();
 		}
@@ -924,7 +1171,7 @@ namespace studio
 			OptionHint(ui, "Shares the preview image directly between CUDA and Vulkan when supported.");
 		}
 
-		void Inspector(const Metrics& ui, PanelState& state, Actions& actions)
+		void Inspector(const Metrics& ui, PanelState& state, Actions& actions, HistoryFrame& history)
 		{
 			Title(ui, "Inspector");
 			ImGui::Separator();
@@ -943,10 +1190,12 @@ namespace studio
 			ImGui::PushID(id.c_str());
 			if (Panel(mode == 0 ? "Object properties" : "Scene properties", {0, 0}, kPanel, ui.Px(0, 4)))
 			{
+				ImGui::BeginDisabled(state.loading);
 				if (mode == 0)
-					ObjectProperties(ui, state, actions);
+					ObjectProperties(ui, state, actions, history);
 				else
 					SceneProperties(ui, state, actions);
+				ImGui::EndDisabled();
 			}
 			ImGui::EndChild();
 			ImGui::PopID();
@@ -979,7 +1228,8 @@ namespace studio
 					}
 			}
 
-			const bool empty = !state.scene && !state.busy;
+			const bool waiting = state.loading || state.busy;
+			const bool empty = !state.scene && !waiting;
 			const bool icon = size.y >= ui.Px(145);
 			const bool help = size.y >= ui.Px(103);
 			const bool button = size.y >= ui.Px(76) && size.x >= ui.Px(125) && empty;
@@ -989,19 +1239,24 @@ namespace studio
 			float y = std::max(ui.Px(2), (size.y - band) * .5f);
 			if (icon)
 			{
-				Iris(ui, Offset(center, 0, y + ui.Px(11) - size.y * .5f), ui.Px(13), state.busy ? kBusy : kAccent);
+				Iris(ui, Offset(center, 0, y + ui.Px(11) - size.y * .5f), ui.Px(13), waiting ? kBusy : kAccent);
 				y += ui.Px(36);
 			}
 			ui.PushFont(20);
-			Centered(ui, state.busy ? "Preparing preview" : (state.scene ? "No preview yet" : "Open a scene"),
+			const char* emptyTitle = ImGui::CalcTextSize("Open a project or scene").x <= size.x - ui.Px(16) ?
+				"Open a project or scene" : "Open a file";
+			Centered(ui, state.loading ? "Opening file" : (state.busy ? "Preparing preview" :
+				(state.scene ? "No preview yet" : emptyTitle)),
 				pos, size, y, kText);
 			ImGui::PopFont();
 			y += ui.Px(25);
 			if (help)
 			{
-				Centered(ui, state.busy ? "The preview will appear here." :
+				const char* drop = ImGui::CalcTextSize("Drop a .peanut, .glb or .gltf file here").x <= size.x - ui.Px(16) ?
+					"Drop a .peanut, .glb or .gltf file here" : "Drop .peanut/.glb/.gltf";
+				Centered(ui, waiting ? "The preview will appear here." :
 					(state.scene ? (state.error.empty() ? "The rendered scene appears here." : "Check the error above.") :
-						"Drop a .glb or .gltf file here"), pos, size, y, kMuted);
+						drop), pos, size, y, kMuted);
 				y += ui.Px(22);
 			}
 			if (button)
@@ -1009,6 +1264,8 @@ namespace studio
 				const float width = ImGui::CalcTextSize("Open scene").x + ui.Px(30);
 				ImGui::SetCursorScreenPos(Offset(pos, (size.x - width) * .5f, y));
 				actions.openScene |= Segment("Open scene", true, width);
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+					ImGui::SetTooltip("%s", kOpenSceneHint);
 			}
 		}
 
@@ -1022,7 +1279,7 @@ namespace studio
 			const bool image = state.texture && state.width && state.height;
 			const auto frame = viewport::FitImage({pos.x, pos.y, size.x, size.y}, state.width, state.height);
 
-			if (state.scene || image)
+			if (!state.loading && (state.scene || image))
 			{
 				ImGui::InvisibleButton("##Preview input", size,
 					ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
@@ -1076,7 +1333,7 @@ namespace studio
 			if (Panel("Canvas", {0, -nav}, kCanvas, {0, 0}, kFixed))
 				Preview(ui, state, actions);
 			ImGui::EndChild();
-			if (showNavigation)
+			if (showNavigation && !state.loading)
 			{
 				ui.PushFont(12);
 				const bool wide = ImGui::GetContentRegionAvail().x >= ui.Px(370);
@@ -1147,6 +1404,7 @@ namespace studio
 	Actions Draw(PanelState& state)
 	{
 		Actions actions;
+		HistoryFrame history(state, actions);
 		const auto* viewport = ImGui::GetMainViewport();
 		// Use GLFW's monitor DPI as reported by ImGui, not the framebuffer resolution.
 		const float dpi = viewport->DpiScale;
@@ -1166,7 +1424,7 @@ namespace studio
 			const auto size = ImGui::GetContentRegionAvail();
 			const float header = ImGui::GetFrameHeight() + ui.Px(18);
 			const float footer = ImGui::GetTextLineHeight() + ui.Px(10);
-			TopBar(ui, header, actions);
+			TopBar(ui, state, header, actions);
 			if (!state.error.empty())
 			{
 				const float errorHeight = std::clamp(size.y * .20f, ui.Px(62), ui.Px(110));
@@ -1226,7 +1484,7 @@ namespace studio
 				ImGui::EndChild();
 				ImGui::SameLine(0, gap);
 				if (Panel("Inspector", {right, height}, kPanel, pad, kFixed))
-					Inspector(ui, state, actions);
+					Inspector(ui, state, actions, history);
 				ImGui::EndChild();
 				ImGui::PopStyleVar();
 			}
@@ -1241,7 +1499,7 @@ namespace studio
 				else if (tab == 2)
 				{
 					if (Panel("Inspector", {0, height}, kPanel, pad, kFixed))
-						Inspector(ui, state, actions);
+						Inspector(ui, state, actions, history);
 				}
 				else if (Panel("Viewport", {0, height}, kPanel, pad, kFixed))
 					Viewport(ui, state, actions);
@@ -1249,6 +1507,7 @@ namespace studio
 				ImGui::PopStyleVar();
 			}
 			StatusBar(ui, state, footer);
+			ProjectShortcuts(state, actions);
 			ImGui::PopFont();
 		}
 		ImGui::End();

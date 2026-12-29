@@ -1,3 +1,5 @@
+#include "DropTests.h"
+#include "ProjectSandbox.h"
 #include "../Display.h"
 #include "../Preview.h"
 #include "../Import.h"
@@ -15,10 +17,10 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -29,7 +31,7 @@ namespace
     using namespace std::chrono_literals;
     using Pixels = std::vector<std::uint32_t>;
     using Linear = std::vector<rt::Vec3>;
-    using PresentCallback = std::function<void(const rt::Frame&, unsigned, unsigned)>;
+    using PresentCallback = studio::Preview::Present;
     constexpr unsigned kWidth = 800, kHeight = 600;
 
     void Check(bool ok, const char* message)
@@ -202,8 +204,8 @@ namespace
         bool rejected = false;
         try
         {
-            Finish(preview, settings, [&](const rt::Frame& candidate, unsigned width, unsigned height) {
-                Check(width == kWidth && height == kHeight && DeviceOutput(candidate) != film
+            Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& image) {
+                Check(image.render.width == kWidth && image.render.height == kHeight && DeviceOutput(candidate) != film
                     && preview.Identity() == identity && preview.Document() == document,
                     "Replacement reached the presentation callback after publication or reused the old film");
                 throw InjectedFailure("Injected presentation failure");
@@ -225,7 +227,8 @@ namespace
         preview.Load(scene, hdr);
         unsigned callbacks = 0;
         const void* presentedFilm = nullptr;
-        Finish(preview, settings, [&](const rt::Frame& candidate, unsigned width, unsigned height) {
+        Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& image) {
+            const auto width = image.render.width, height = image.render.height;
             presentedFilm = DeviceOutput(candidate);
             Check(++callbacks == 1 && preview.Identity() == identity && width == kWidth && height == kHeight
                 && presentedFilm != film && SameLinear(original, ReadLinear(presentedFilm, original.size())),
@@ -342,6 +345,90 @@ namespace
         return extension == L".rayscene";
     }
 
+    void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
+        const studio::PreviewSettings& settings, const Linear& reference)
+    {
+        studio::test::ProjectSandbox sandbox;
+        const auto file = sandbox.root / "candidate.peanut";
+        const auto id = preview.Identity();
+        const auto* document = preview.Document();
+        const auto film = preview.Frame().deviceOutput;
+        const auto digest = display.LinearDigest(preview.Frame());
+        const auto hit = preview.Pick(kWidth / 2, kHeight / 2);
+        const auto opened = preview.OpenedSettings();
+        const auto source = preview.SourceFiles().scene;
+        auto changed = opened;
+        changed.exposure = 1.5f;
+        const auto saved = studio::SaveProject(file, preview.SourceFiles(), *document, changed);
+        const auto stillOriginal = [&] {
+            return preview.Identity() == id && preview.Document() == document
+                && preview.SourceFiles().project.empty() && preview.SourceFiles().scene == source
+                && preview.OpenedSettings() == opened && preview.Frame().deviceOutput == film;
+        };
+        struct Rejected {};
+        Pixels rgba;
+        for (bool reject : {true, false})
+        {
+            preview.Load(file, {});
+            try
+            {
+                Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& state) {
+                    Check(stillOriginal() && state == changed && candidate.deviceOutput != film
+                        && display.LinearDigest(candidate) == digest, "Project was published before presentation");
+                    if (reject)
+                        throw Rejected{};
+                    const auto result = display.Present(candidate, kWidth, kHeight, state.exposure, false, true, &rgba);
+                    display.Wait();
+                    CheckPresentationResult(result, false, true);
+                });
+                Check(!reject, "The failed project was accepted");
+            }
+            catch (const Rejected&)
+            {
+                Check(reject && stillOriginal() && !preview.Busy() && !preview.Loading() && preview.Pickable()
+                    && preview.Pick(kWidth / 2, kHeight / 2) == hit && display.LinearDigest(preview.Frame()) == digest,
+                    "Failed project presentation lost the active document, film or picks");
+            }
+        }
+        Check(preview.Identity() > id && preview.SourceFiles().project == saved.project
+            && preview.SourceFiles().revision == saved.revision && preview.OpenedSettings() == changed
+            && SameLinear(ReadLinear(preview), reference), "New project and display did not commit together");
+        CheckPreviewColor(reference, rgba, changed.exposure);
+        Check(preview.CanSave(), "A committed revision should be saveable");
+        // A failed edit is different from a failed Open: the document now
+        // contains an edit that the last successfully presented film lacks.
+        // Use the adopted camera, not the input orbit from the preceding drag.
+        auto editing = settings;
+        static_cast<studio::ProjectSettings&>(editing) = preview.OpenedSettings();
+        auto* selected = preview.Document()->Selected();
+        Check(selected != nullptr, "No object selected for failure injection");
+        const auto position = selected->position;
+        selected->position[0] += 0.125f;
+        preview.Request();
+        Check(!preview.CanSave(), "Pending edit allowed overwriting the saved project");
+        try
+        {
+            Finish(preview, editing, [](const auto&, const auto&) { throw Rejected{}; });
+            Check(false, "Expected failed edit presentation");
+        }
+        catch (const Rejected&)
+        {
+            Check(!preview.CanSave() && !preview.Busy() && !preview.Pickable()
+                && display.LinearDigest(preview.Frame()) == digest,
+                "A failed edit can overwrite the last good project");
+        }
+        selected->position = position;
+        preview.Request();
+        Finish(preview, editing, [&](const rt::Frame& candidate, const studio::ProjectSettings& state) {
+            const auto result = display.Present(candidate, kWidth, kHeight, state.exposure, false, true);
+            display.Wait();
+            CheckPresentationResult(result, false, true);
+        });
+        Check(preview.CanSave(), "Recovered edit is still blocked");
+        Check(display.LinearDigest(preview.Frame()) == digest, "Recovered edit differs from the saved project");
+        std::cout << "project_publication_rollback=1 edit_save_guard=1 project_exposure=1.5 linear=exact\n";
+    }
+
     void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Clock::time_point initStart)
     {
         // Unlike glTF import, loading compiled scenes needs no external process or temporary output.
@@ -376,6 +463,8 @@ namespace
         CheckMotion(display, preview, settings);
         CheckReloads(display, preview, settings, scene, hdr, other, reference, otherReference);
 
+        CheckProjectPublication(display, preview, settings, reference);
+
         // No more polling: exercise Preview's cancellation and join while Display still owns the buffers.
         display.Wait();
         preview.Request(false);
@@ -385,9 +474,11 @@ namespace
 
 int wmain(int argc, wchar_t** argv)
 {
-    if (argc != 3 && argc != 4)
+    const bool drop = argc >= 2 && std::wstring_view(argv[1]) == L"--drop";
+    if (drop ? (argc != 4 && argc != 5) : (argc != 3 && argc != 4))
     {
-        std::cerr << "Usage: <display-test> scene.rayscene environment.hdr [other.rayscene]\n";
+        std::cerr << "Usage: <display-test> scene.rayscene environment.hdr [other.rayscene]\n"
+                  << "       <display-test> --drop SHA256 (project.peanut | model.glb environment.hdr)\n";
         return 2;
     }
     try
@@ -395,7 +486,19 @@ int wmain(int argc, wchar_t** argv)
         const auto initStart = Clock::now();
         Peanut::Application app({"Studio display check", 800, 600});
         ImGui::GetIO().IniFilename = nullptr;
-        Run(argv[1], argv[2], argc == 4 ? fs::path(argv[3]) : fs::path{}, initStart);
+        if (drop)
+        {
+            std::string digest;
+            for (const wchar_t c : std::wstring_view(argv[2]))
+            {
+                Check(c < 128, "Expected an ASCII digest");
+                digest += static_cast<char>(c);
+            }
+            const std::vector<fs::path> files(argv + 3, argv + argc);
+            studio::test::CheckDrop(app, files, digest);
+        }
+        else
+            Run(argv[1], argv[2], argc == 4 ? fs::path(argv[3]) : fs::path{}, initStart);
     }
     catch (const std::exception& error)
     {
