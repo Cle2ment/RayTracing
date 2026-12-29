@@ -7,8 +7,9 @@ use anyhow::{Context, Result, bail, ensure};
 use glam::Mat4;
 use gltf::json::{camera::Type, validation::Checked::Valid};
 
+use crate::dependencies::Dependencies;
 use crate::geometry::{Mesh, read_mesh};
-use crate::material::{Materials, read_materials};
+use crate::material::{Materials, read_materials_with_dependencies};
 use crate::source;
 
 pub type ObjectId = u64;
@@ -370,11 +371,21 @@ impl Document {
 
 impl Scene {
     pub fn load(path: &Path) -> Result<Self> {
+        Self::load_impl(path, None)
+    }
+
+    pub fn load_with_dependencies(path: &Path) -> Result<(Self, Dependencies)> {
+        let mut dependencies = Dependencies(BTreeMap::new());
+        let scene = Self::load_impl(path, Some(&mut dependencies))?;
+        Ok((scene, dependencies))
+    }
+
+    fn load_impl(path: &Path, mut dependencies: Option<&mut Dependencies>) -> Result<Self> {
         let path = path
             .canonicalize()
             .with_context(|| format!("resolve {}", path.display()))?;
         let root = path.parent().context("asset has no parent directory")?;
-        let (doc, buffers) = source::load(&path, root)?;
+        let (doc, buffers) = source::load(&path, root, dependencies.as_deref_mut())?;
         let document = Document::import(&doc)?;
         let mut warnings = Vec::new();
         let meshes = doc
@@ -384,7 +395,7 @@ impl Scene {
                 read_mesh(mesh, &buffers, &mut warnings).with_context(|| format!("mesh {id}"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let materials = read_materials(&doc, &buffers, root)?;
+        let materials = read_materials_with_dependencies(&doc, &buffers, root, dependencies)?;
         let asset = Asset {
             source: path,
             meshes,

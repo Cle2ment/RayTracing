@@ -7,16 +7,19 @@ use std::path::Path;
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene";
+    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]";
     let file = args.next().context(usage)?;
     if file == "compile" || file == "compile-editor" {
         let input = args.next().context(usage)?;
         let output = args.next().context(usage)?;
+        let editor = file == "compile-editor";
+        let deps = if editor { args.next() } else { None };
         ensure!(args.next().is_none(), usage);
         return compile(
             Path::new(&input),
             Path::new(&output),
-            file == "compile-editor",
+            editor,
+            deps.as_deref().map(Path::new),
         );
     }
     ensure!(args.next().is_none(), usage);
@@ -25,7 +28,7 @@ fn main() -> Result<()> {
     inspect(&scene)
 }
 
-fn compile(input: &Path, output: &Path, editor: bool) -> Result<()> {
+fn compile(input: &Path, output: &Path, editor: bool, deps: Option<&Path>) -> Result<()> {
     ensure!(
         output
             .extension()
@@ -33,27 +36,49 @@ fn compile(input: &Path, output: &Path, editor: bool) -> Result<()> {
         "output must have the .rayscene extension"
     );
     #[cfg(windows)]
-    ensure!(
-        output.components().all(|part| match part {
-            std::path::Component::Normal(name) => !name.as_encoded_bytes().contains(&b':'),
-            _ => true,
-        }),
-        "output must not name a Windows alternate data stream"
-    );
-    let scene = Scene::load(input).with_context(|| format!("import {}", input.display()))?;
+    for output in std::iter::once(output).chain(deps) {
+        ensure!(
+            output.components().all(|part| match part {
+                std::path::Component::Normal(name) => !name.as_encoded_bytes().contains(&b':'),
+                _ => true,
+            }),
+            "output must not name a Windows alternate data stream"
+        );
+    }
+    let (scene, dependencies) = if deps.is_some() {
+        Scene::load_with_dependencies(input).map(|(scene, deps)| (scene, Some(deps)))
+    } else {
+        Scene::load(input).map(|scene| (scene, None))
+    }
+    .with_context(|| format!("import {}", input.display()))?;
+
+    write_new(output, |file| {
+        {
+            let mut writer = BufWriter::new(file);
+            if editor {
+                packet::write_editor(&scene, &mut writer)?;
+            } else {
+                packet::write(&scene, &mut writer)?;
+            }
+            writer.flush()?;
+        }
+        // A manifest failure also rolls back the packet created above.
+        if let Some((path, dependencies)) = deps.zip(dependencies) {
+            write_new(path, |file| {
+                let mut writer = BufWriter::new(file);
+                dependencies.write(&mut writer)?;
+                writer.flush()?;
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
+}
+
+fn write_new(output: &Path, write: impl FnOnce(File) -> Result<()>) -> Result<()> {
     // Exclusive creation protects existing files, including aliases of the input.
     let file = File::create_new(output).with_context(|| format!("create {}", output.display()))?;
-    let result: Result<()> = (|| {
-        let mut writer = BufWriter::new(file);
-        if editor {
-            packet::write_editor(&scene, &mut writer)?;
-        } else {
-            packet::write(&scene, &mut writer)?;
-        }
-        writer.flush()?;
-        Ok(())
-    })();
-    if let Err(error) = result {
+    if let Err(error) = write(file) {
         let error = match fs::remove_file(output) {
             Ok(()) => error,
             Err(cleanup) => error.context(format!("could not remove unfinished output: {cleanup}")),

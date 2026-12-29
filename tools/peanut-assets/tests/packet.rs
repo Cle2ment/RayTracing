@@ -14,6 +14,7 @@ use peanut_assets::{
     scene::{Camera, Scene},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const POSITIONS: [[f32; 3]; 3] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
 const NORMAL: [[f32; 3]; 3] = [[0., 0., 1.]; 3];
@@ -336,6 +337,153 @@ fn compile(input: &Path, output: &Path) -> io::Result<Output> {
         .arg(input)
         .arg(output)
         .output()
+}
+
+fn compile_editor(input: &Path, output: &Path, deps: Option<&Path>) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_peanut-assets"))
+        .arg("compile-editor")
+        .arg(input)
+        .arg(output)
+        .args(deps)
+        .output()
+}
+
+fn expected_deps(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut bytes = b"PNDEPS01".to_vec();
+    bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (path, data) in entries {
+        bytes.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.extend_from_slice(&Sha256::digest(data));
+    }
+    bytes
+}
+
+fn uri_bytes(value: &Value) -> Result<Vec<u8>> {
+    Ok(STANDARD.decode(value.as_str().unwrap().split_once(',').unwrap().1)?)
+}
+
+#[test]
+fn compile_editor_dependencies_embedded_only_keeps_legacy_packet() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("embedded.gltf", &document()?)?;
+    let output = temp.0.join("result.rayscene");
+    let deps = temp.0.join("result.deps");
+    let legacy = temp.0.join("legacy.rayscene");
+    let run = compile_editor(&input, &legacy, None)?;
+    assert!(run.status.success(), "{run:?}");
+    assert!(!deps.exists());
+    let run = compile_editor(&input, &output, Some(&deps))?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(fs::read(output)?, fs::read(legacy)?);
+    assert_eq!(fs::read(deps)?, expected_deps(&[("", &fs::read(input)?)]));
+    Ok(())
+}
+
+#[test]
+fn compile_editor_dependencies_external_gltf_and_glb() -> Result<()> {
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    let mut bin = uri_bytes(&doc["buffers"][0]["uri"])?;
+    let png = uri_bytes(&doc["images"][0]["uri"])?;
+    fs::create_dir(temp.0.join("textures"))?;
+    fs::write(temp.0.join("textures/色 map.png"), &png)?;
+    doc["images"][0]["uri"] = json!("./textures//./%E8%89%B2%20map.png");
+    doc["images"].as_array_mut().unwrap().push(json!({
+        "uri": "textures%2F色%20map.png"
+    }));
+
+    // GLB with an internal BIN chunk and external textures.
+    doc["buffers"][0].as_object_mut().unwrap().remove("uri");
+    let mut text = serde_json::to_vec(&doc)?;
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let mut glb = b"glTF".to_vec();
+    for word in [
+        2,
+        28 + text.len() as u32 + bin.len() as u32,
+        text.len() as u32,
+    ] {
+        glb.extend_from_slice(&word.to_le_bytes());
+    }
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&text);
+    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"BIN\0");
+    glb.extend_from_slice(&bin);
+    let input = temp.0.join("source.glb");
+    fs::write(&input, &glb)?;
+    let run = compile_editor(
+        &input,
+        &temp.0.join("glb.rayscene"),
+        Some(&temp.0.join("glb.deps")),
+    )?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        fs::read(temp.0.join("glb.deps"))?,
+        expected_deps(&[("", &glb), ("textures/色 map.png", &png)])
+    );
+
+    // A glTF external buffer file is hashed in full, before buffer truncation.
+    bin.extend_from_slice(b"trailing bytes");
+    fs::write(temp.0.join("z mesh.bin"), &bin)?;
+    doc["buffers"][0]["uri"] = json!(".%2Fz%20mesh.bin");
+    let input = temp.input("source.gltf", &doc)?;
+    let run = compile_editor(
+        &input,
+        &temp.0.join("gltf.rayscene"),
+        Some(&temp.0.join("gltf.deps")),
+    )?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        fs::read(temp.0.join("gltf.deps"))?,
+        expected_deps(&[
+            ("", &fs::read(input)?),
+            ("textures/色 map.png", &png),
+            ("z mesh.bin", &bin),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn compile_editor_dependencies_never_overwrite_and_rollback_new_packet() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let original = fs::read(&input)?;
+    let output = temp.0.join("result.rayscene");
+    let deps = temp.0.join("result.deps");
+    fs::write(&deps, b"existing deps")?;
+    assert!(
+        !compile_editor(&input, &output, Some(&deps))?
+            .status
+            .success()
+    );
+    assert!(!output.exists());
+    assert_eq!(fs::read(&deps)?, b"existing deps");
+    assert!(
+        !compile_editor(&input, &output, Some(&input))?
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&input)?, original);
+    assert!(!output.exists());
+    assert!(
+        !compile_editor(&input, &output, Some(&output))?
+            .status
+            .success()
+    );
+    assert!(!output.exists());
+
+    fs::write(&output, b"existing packet")?;
+    let unused = temp.0.join("unused.deps");
+    assert!(
+        !compile_editor(&input, &output, Some(&unused))?
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(output)?, b"existing packet");
+    assert!(!unused.exists());
+    Ok(())
 }
 
 #[test]

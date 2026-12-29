@@ -8,6 +8,8 @@ use gltf::{
 };
 use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
+use crate::dependencies::Dependencies;
+
 const MAX_DIMENSION: u32 = 8192;
 const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -121,6 +123,15 @@ impl Materials {
 
 /// Loads core glTF materials. For relative image URIs, `root` is the canonical asset directory.
 pub fn read_materials(doc: &gltf::Document, buffers: &[Vec<u8>], root: &Path) -> Result<Materials> {
+    read_materials_with_dependencies(doc, buffers, root, None)
+}
+
+pub(crate) fn read_materials_with_dependencies(
+    doc: &gltf::Document,
+    buffers: &[Vec<u8>],
+    root: &Path,
+    mut dependencies: Option<&mut Dependencies>,
+) -> Result<Materials> {
     // Read checked indices and enums explicitly: the higher-level glTF accessors can
     // panic on invalid references if the caller created an unvalidated Document.
     let json = doc.as_json();
@@ -164,8 +175,15 @@ pub fn read_materials(doc: &gltf::Document, buffers: &[Vec<u8>], root: &Path) ->
         .iter()
         .enumerate()
         .map(|(i, image)| {
-            read_image(image, json, buffers, root, &mut remaining)
-                .with_context(|| format!("image {i}"))
+            read_image(
+                image,
+                json,
+                buffers,
+                root,
+                &mut remaining,
+                dependencies.as_deref_mut(),
+            )
+            .with_context(|| format!("image {i}"))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(Materials { materials, images })
@@ -290,6 +308,7 @@ fn read_image(
     buffers: &[Vec<u8>],
     root: &Path,
     remaining: &mut u64,
+    dependencies: Option<&mut Dependencies>,
 ) -> Result<Image> {
     let mime = image.mime_type.as_ref().map(|mime| mime.0.as_str());
     let owned;
@@ -327,7 +346,8 @@ fn read_image(
                 .and_then(|data| data.split_once(','))
                 .and_then(|(header, _)| header.split(';').next())
                 .filter(|mime| !mime.is_empty());
-            owned = crate::source::read_uri(root, uri).context("reading image URI")?;
+            owned =
+                crate::source::read_uri(root, uri, dependencies).context("reading image URI")?;
             (owned.as_slice(), data_mime)
         }
         _ => bail!("image must specify exactly one of uri or bufferView"),

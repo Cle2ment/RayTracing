@@ -6,6 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use gltf::{Document, binary::Glb, json};
 use serde_json::Value;
 
+use crate::dependencies::Dependencies;
+
 const MAX_BYTES: usize = 256 * 1024 * 1024;
 const MAX_JSON: usize = 32 * 1024 * 1024;
 
@@ -40,7 +42,11 @@ fn decode_path(uri: &str) -> Result<String> {
     Ok(String::from_utf8(out)?)
 }
 
-pub(crate) fn read_uri(root: &Path, uri: &str) -> Result<Vec<u8>> {
+pub(crate) fn read_uri(
+    root: &Path,
+    uri: &str,
+    dependencies: Option<&mut Dependencies>,
+) -> Result<Vec<u8>> {
     if let Some(data) = uri.strip_prefix("data:") {
         let (header, payload) = data.split_once(',').context("missing data URI payload")?;
         ensure!(
@@ -70,7 +76,18 @@ pub(crate) fn read_uri(root: &Path, uri: &str) -> Result<Vec<u8>> {
         path.starts_with(root),
         "resource outside asset directory: {resource}"
     );
-    read_file(&path)
+    let bytes = read_file(&path)?;
+    if let Some(dependencies) = dependencies {
+        // Keep the decoded logical URI, not the canonical filesystem spelling.
+        let path = resource
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "."))
+            .collect::<Vec<_>>()
+            .join("/");
+        ensure!(!path.is_empty(), "empty dependency path: {resource}");
+        dependencies.record(path, &bytes)?;
+    }
+    Ok(bytes)
 }
 
 // gltf-json 1.4 narrows unsigned index tokens with `as u32`. Reject them
@@ -179,8 +196,18 @@ fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
     Ok((Document::from_json(root)?, bin))
 }
 
-pub(crate) fn load(path: &Path, root: &Path) -> Result<(Document, Vec<Vec<u8>>)> {
-    let (doc, mut bin) = parse(&read_file(path)?)?;
+pub(crate) fn load(
+    path: &Path,
+    root: &Path,
+    mut dependencies: Option<&mut Dependencies>,
+) -> Result<(Document, Vec<Vec<u8>>)> {
+    let (doc, mut bin) = {
+        let bytes = read_file(path)?;
+        if let Some(dependencies) = dependencies.as_deref_mut() {
+            dependencies.record(String::new(), &bytes)?;
+        }
+        parse(&bytes)?
+    };
     let mut buffers = Vec::new();
     let mut remaining = MAX_BYTES;
     for buffer in doc.buffers() {
@@ -197,9 +224,8 @@ pub(crate) fn load(path: &Path, root: &Path) -> Result<(Document, Vec<Vec<u8>>)>
                 ensure!(bytes.len() <= len + 3, "unexpected GLB BIN padding");
                 bytes
             }
-            gltf::buffer::Source::Uri(uri) => {
-                read_uri(root, uri).with_context(|| format!("buffer {id}"))?
-            }
+            gltf::buffer::Source::Uri(uri) => read_uri(root, uri, dependencies.as_deref_mut())
+                .with_context(|| format!("buffer {id}"))?,
         };
         ensure!(
             data.len() >= len,

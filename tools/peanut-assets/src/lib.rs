@@ -1,3 +1,4 @@
+pub mod dependencies;
 pub mod geometry;
 pub mod index;
 pub mod material;
