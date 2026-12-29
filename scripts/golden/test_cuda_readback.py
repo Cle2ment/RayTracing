@@ -16,7 +16,7 @@ EXPECTED = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "executable", type=Path, help="explicit CUDAReadback executable"
+        "executable", type=Path, help="explicit peanut-spheres-readback executable"
     )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:

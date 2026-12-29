@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Golden Image Regression Test for RayTracing
-============================================
+Golden image regression tests for the Peanut Studio sphere demo
+===============================================================
 CI mode: renders twice and compares for self-consistency within the same run.
 Local mode: compares against committed golden images in test/golden/.
 
@@ -44,17 +44,18 @@ SCENES = {
 
 
 def find_executable():
-    candidates = list(REPO_ROOT.glob("build/**/GoldenRenderer.exe"))
-    candidates += list(REPO_ROOT.glob("build/**/GoldenRenderer"))
+    candidates = list(REPO_ROOT.glob("build/**/peanut-spheres-golden.exe"))
+    candidates += list(REPO_ROOT.glob("build/**/peanut-spheres-golden"))
     if not candidates:
         raise FileNotFoundError(
-            "GoldenRenderer not found. Run 'xmake build GoldenRenderer' first."
+            "peanut-spheres-golden not found. "
+            "Run 'xmake build peanut-spheres-golden' first."
         )
     return str(candidates[0])
 
 
 def render_scene(exe_path, scene_name, config, suffix=""):
-    """Run GoldenRenderer and return path to output PNG."""
+    """Run peanut-spheres-golden and return path to output PNG."""
     label = f"{scene_name}{suffix}"
     output_path = GOLDEN_DIR / f"{label}.png"
     cmd = [
@@ -74,7 +75,9 @@ def render_scene(exe_path, scene_name, config, suffix=""):
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         print(f"  STDERR: {result.stderr}")
-        raise RuntimeError(f"GoldenRenderer failed with code {result.returncode}")
+        raise RuntimeError(
+            f"peanut-spheres-golden failed with code {result.returncode}"
+        )
     for line in result.stderr.strip().splitlines():
         if "Frame" in line or "saved" in line:
             print(f"  {line}")
@@ -209,7 +212,9 @@ def run_local_test(exe_path, tolerance):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="RayTracing Golden Image Test")
+    parser = argparse.ArgumentParser(
+        description="Golden image test for the Peanut Studio sphere demo"
+    )
     parser.add_argument(
         "--ci",
         action="store_true",

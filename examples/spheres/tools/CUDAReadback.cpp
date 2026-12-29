@@ -12,7 +12,7 @@ int main(int argc, char** argv)
 {
 	if (argc != 2)
 	{
-		std::fprintf(stderr, "Usage: CUDAReadback <existing-output-directory>\n");
+		std::fprintf(stderr, "Usage: peanut-spheres-readback <existing-output-directory>\n");
 		return 1;
 	}
 

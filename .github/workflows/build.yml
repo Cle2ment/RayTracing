@@ -58,7 +58,7 @@ jobs:
         with:
           arch: amd64
 
-      - name: Build Studio, CLI, device code and legacy example
+      - name: Build Studio, CLI, device code and the sphere demo
         shell: pwsh
         run: |
           $mode = $env:CONFIGURATION
@@ -68,7 +68,7 @@ jobs:
           } else {
             xmake f -m $mode --rt_cuda=on -y
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            foreach ($target in 'peanut-editor', 'peanut-cli', 'RayTracing') {
+            foreach ($target in 'peanut-editor', 'peanut-cli', 'peanut-spheres') {
               xmake build $target
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
@@ -78,7 +78,7 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           $bin = "build/windows/x64/$mode"
-          foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'RayTracing.exe') {
+          foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'peanut-spheres.exe') {
             if (!(Get-Item -LiteralPath "$bin/$name" -ErrorAction Stop).Length) {
               throw "Empty $mode artifact: $name"
             }
@@ -148,15 +148,15 @@ jobs:
         with:
           arch: amd64
 
-      - name: Build and Run Tests
+      - name: Build and run sphere demo tests
         shell: pwsh
         run: |
           $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
           xmake f -m $mode --rt_cuda=off -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake build RayTracing_test
+          xmake build peanut-spheres-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake run RayTracing_test
+          xmake run peanut-spheres-check
 
       - name: Check editing and portable projects without a GPU
         shell: pwsh
@@ -176,7 +176,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$bin/peanut-project-check.exe" "$fixtures/double_instance.glb" "$fixtures/environment.hdr" "$fixtures/double.rayscene"
 
-  # ── Golden Image Regression Test (CPU-only, Python + uv) ──
+  # ── Sphere demo golden image regression test (CPU-only, Python + uv) ──
   golden-test:
     name: Golden Image Test
     runs-on: windows-2025-vs2026
@@ -203,14 +203,14 @@ jobs:
         working-directory: scripts/golden
         run: uv sync --frozen
 
-      - name: Build GoldenRenderer
+      - name: Build peanut-spheres-golden
         shell: pwsh
         run: |
           xmake f -m release --rt_cuda=off -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake build GoldenRenderer
+          xmake build peanut-spheres-golden
 
-      - name: Run Golden Image Test
+      - name: Run sphere demo golden image test
         shell: pwsh
         working-directory: scripts/golden
         run: uv run --frozen python test_golden.py --ci

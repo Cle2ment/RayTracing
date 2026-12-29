@@ -20,7 +20,7 @@ if ($ExpectedCommit -and ($info.commit_sha -cne $ExpectedCommit -or $info.source
     throw 'Expected a clean Studio build at the requested revision'
 }
 
-foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'RayTracing.exe',
+foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'peanut-spheres.exe',
          'vcruntime140.dll', 'LICENSE', 'licenses/third-party-notices.txt',
          'licenses/Peanut.txt', 'licenses/ImGui.txt', 'licenses/Roboto.txt') {
     $file = Get-Item -LiteralPath "$root\$name"

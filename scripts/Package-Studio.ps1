@@ -31,7 +31,7 @@ Push-Location -LiteralPath $root
 try {
     xmake f -m release --rt_cuda=on -y
     if ($LASTEXITCODE) { throw 'Release configuration failed' }
-    foreach ($program in 'peanut-editor', 'peanut-cli', 'RayTracing') {
+    foreach ($program in 'peanut-editor', 'peanut-cli', 'peanut-spheres') {
         xmake build -r $program
         if ($LASTEXITCODE) { throw "Release build failed: $program" }
     }
@@ -68,7 +68,7 @@ try {
         'vulkan-1.dll', 'nvcuda.dll', 'nvoptix.dll'
     )
     $pending = [Collections.Generic.Queue[string]]::new()
-    foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'RayTracing.exe') {
+    foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'peanut-spheres.exe') {
         Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $stage
         $pending.Enqueue($name)
     }

@@ -135,8 +135,8 @@ local function add_cuda_session()
     end
 end
 
--- ── RayTracing (executable) ──
-target("RayTracing")
+-- ── Sphere demo ──
+target("peanut-spheres")
     set_kind("binary")
     set_default(false)
     if mode == "on" and not cuda then
@@ -191,7 +191,7 @@ target("RayTracing")
 
 -- Strict CUDA regression: no windowing, OptiX, or CPU fallback.
 if cuda then
-    target("CUDAReadback")
+    target("peanut-spheres-readback")
         set_kind("binary")
         set_default(false)
         add_packages("glm")
@@ -350,8 +350,8 @@ for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-displa
     target_end()
 end
 
--- ── Unit Tests (Catch2 v3) ──
-target("RayTracing_test")
+-- ── Sphere demo unit tests (Catch2 v3) ──
+target("peanut-spheres-check")
     set_kind("binary")
     set_default(false)
     set_languages("c++23")
@@ -362,8 +362,8 @@ target("RayTracing_test")
     add_includedirs("examples/spheres/src")
     add_packages("catch2", {components = {"main", "lib"}})
 
--- ── GoldenRenderer (headless CPU renderer for CI golden image testing) ──
-target("GoldenRenderer")
+-- ── Sphere demo golden images (headless CPU renderer) ──
+target("peanut-spheres-golden")
     set_kind("binary")
     set_default(false)
     set_languages("c++23")

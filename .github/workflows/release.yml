@@ -139,8 +139,8 @@ jobs:
 
           Requires Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5
           and OptiX 9.1, and the system Vulkan runtime. No SDK is bundled.
-          Run peanut.exe render for projects or snapshots. The legacy example
-          is RayTracing.exe; its optional ISPC path requires AVX2.
+          Run peanut.exe render for projects or snapshots. The sphere demo
+          is peanut-spheres.exe; its optional ISPC path requires AVX2.
 
           Source: $env:SOURCE_SHA
           SHA-256: $env:CHECKSUM

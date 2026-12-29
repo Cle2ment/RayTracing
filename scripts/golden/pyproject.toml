@@ -1,7 +1,7 @@
 [project]
-name = "raytracing-golden-test"
+name = "peanut-spheres-golden-test"
 version = "0.1.0"
-description = "RayTracing Golden Image Regression Test"
+description = "Golden image regression tests for the Peanut Studio sphere demo"
 requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.24",
