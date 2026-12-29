@@ -45,7 +45,7 @@ Get-FileHash -LiteralPath $zip
 构建与发布是两个工作流。通过本地打包或 CI 构建不代表已经允许公开分发。
 
 1. [构建](../.github/workflows/build.yml)使用 [setup-deps](../.github/actions/setup-deps/action.yml) 安装校验过的 CUDA 13.5.0 组件、Vulkan SDK 1.4.370.0 和固定提交的 [OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/f1f6dd803f3159992d248178f6e09421c6eb8b6d)。Release 等待 Debug、两种配置的单测与工程检查、CPU Golden 全部成功。常规 CI 不替代 RTX 实机验收。
-2. 仅在精确的 `refs/heads/master` 上，由推送或手动构建触发，且仓库变量 `PEANUT_DISTRIBUTION_APPROVED` 的值严格等于小写 `true` 时，才上传 `PeanutStudio-Release`。缺省不上传。工具链缓存与可下载的发行包是两类不同的产物。
+2. 仅在精确的 `refs/heads/master` 上，由推送或手动构建触发，且仓库变量 `PEANUT_DISTRIBUTION_APPROVED` 的值严格等于小写 `true` 时，才上传 `PeanutStudio-Release`。缺省不上传。来自分叉仓库的 PR 可以[读取基准分支缓存](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)。因此，构建任务直接从上游获取 CUDA、Vulkan SDK 和 OptiX 头文件，不把这些文件放进 Actions 共享缓存。
 3. [发布](../.github/workflows/release.yml)自动接收成功的 `master` 推送构建。手动重试前检查当前 `master` 的提交、已有标签、发行记录和未过期的 `PeanutStudio-Release` 制品。若自动翻译已推进 `master`，或原构建未获上传批准，须先在获批后为当前提交手动运行构建。再选择 `master`，在 `build-run-id` 填入与该提交一致的成功构建 ID。下载前会检查构建是否恰好有一份非空、未过期的同名制品。部署失败不改变来源构建的结论。检出前从 GitHub 核对工作流路径、来源仓库、分支、事件、提交和成功状态。
 4. 发布任务共用 `peanut-studio-release` 并发组。若该提交已有 `vYY.MM.DD.N` 标签则中止，避免重复发版。校验包来自干净提交后，压缩并解压复验，再预留 `vYY.MM.DD.N` 标签并上传 ZIP。标签冲突或上传失败会中止，不移动已有标签。若失败发生在标签创建后，先检查远端标签和可能残留的草稿，重试不会覆盖它们。
 

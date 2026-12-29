@@ -7,26 +7,13 @@ runs:
   using: composite
   steps:
     # ── CUDA Toolkit ──
-    - name: Cache CUDA compiler and runtime archives
-      uses: actions/cache@v4
-      with:
-        path: ${{ runner.temp }}\cuda-redist
-        key: cuda-redist-win64-${{ hashFiles('.github/actions/setup-deps/install-cuda.ps1') }}
-
+    # Pull requests can read base-branch caches. Keep SDKs on this runner.
     - name: Install and verify CUDA toolchain
       shell: pwsh
       run: '& "$env:GITHUB_ACTION_PATH\install-cuda.ps1"'
 
     # ── Vulkan SDK ──
-    - name: Cache Vulkan SDK
-      id: cache-vulkan
-      uses: actions/cache@v4
-      with:
-        path: C:\VulkanSDK\1.4.370.0
-        key: vulkan-1.4.370.0-windows-2025-vs2026-v2
-
     - name: Install Vulkan SDK
-      if: steps.cache-vulkan.outputs.cache-hit != 'true'
       shell: pwsh
       run: |
         $vulkanVersion = "1.4.370.0"
