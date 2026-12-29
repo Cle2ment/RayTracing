@@ -109,7 +109,7 @@ def double_instance_glb():
         for name, data in (("BaseColor", color), ("TangentNormal", normal))
     ]
     doc = {
-        "asset": {"version": "2.0", "generator": "RayTracing two-instance fixture"},
+        "asset": {"version": "2.0", "generator": "Peanut Studio two-instance fixture"},
         "scene": 0,
         "scenes": [{"nodes": [0, 1]}],
         "nodes": [
