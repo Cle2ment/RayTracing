@@ -1,4 +1,4 @@
-# Peanut Studio 与 RayTracing
+# Peanut Studio 与球体示例
 
 ## 构建与入口
 
@@ -6,9 +6,9 @@
 
 - 从仓库根目录用 Windows x64、MSVC 和 Xmake 构建。[构建说明](README.md#build-from-source)列出 SDK、环境变量和 Xmake 版本。`scripts\Setup.bat` 初始化缺失的子模块，要求 CUDA，构建 Release 版 Studio 和 CLI。
 - `xmake build` / `xmake run` 的唯一默认目标是 [Peanut Studio](docs/editor.md)（`peanut-editor`）。[CLI](docs/rtx-diagnostics.md) 用 `xmake build peanut-cli` 构建，产物为 `peanut.exe`。两者共用 `peanut-project`、`peanut-rtx`、`Probe.ptx`、相机和线性渲染路径，支持 HDR 环境与发光三角形。RTX 失败须报告，不能回退到球体示例。
-- 旧球体示例用 `xmake build RayTracing` / `xmake run RayTracing`。只做 CPU 检查时显式选择目标，例如 `xmake f -m debug --rt_cuda=off -y` 后运行 `xmake build RayTracing_test`、`xmake run RayTracing_test`。Xmake 会保留配置，检查后恢复 `xmake f -m release --rt_cuda=detect -y`。
+- 旧球体示例用 `xmake build peanut-spheres` / `xmake run peanut-spheres`。只做 CPU 检查时显式选择目标，例如 `xmake f -m debug --rt_cuda=off -y` 后运行 `xmake build peanut-spheres-check`、`xmake run peanut-spheres-check`。Xmake 会保留配置，检查后恢复 `xmake f -m release --rt_cuda=detect -y`。
 - GLM、GLFW、stb、Catch2 由 xrepo 管理。修改编译参数或 SDK 后重新构建目标，让 `xmake/clangd.lua` 刷新根目录的 `compile_commands.json`。不要把本机路径写进 `.clangd`，生成的头文件、PTX 和对象文件留在构建目录。
-- Peanut 是独立维护的框架，可修改其通用能力。渲染器和场景特有逻辑留在 `RayTracing/`。发布主仓 gitlink 前确认 Peanut 提交在远端可达。ImGui 固定到 Peanut 记录的提交；不要给 `git submodule update` 加 `--remote`，也不要改第三方源码。
+- Peanut 是独立维护的框架，可修改其通用能力。Studio 的编辑器、命令行、工程读写和 RTX 渲染分别在 `src/editor/`、`src/cli/`、`src/project/` 和 `src/rtx/`；与球体示例共用的 GPU 互操作和降噪代码在 `src/gpu/`。发布主仓 gitlink 前确认 Peanut 提交在远端可达。ImGui 固定到 Peanut 记录的提交；不要给 `git submodule update` 加 `--remote`，也不要改第三方源码。
 
 ## Studio：按改动选择验证
 
@@ -23,13 +23,13 @@
 
 ## 旧球体示例
 
-以下规则仅适用于 `RayTracing/src/` 的球体示例，不能套用到 Studio：
+球体示例的源码、单测和无窗口工具在 `examples/spheres/`，Studio 测试在 `test/studio/`。以下规则只适用于球体示例：
 
-- `PeanutApp.cpp` 负责场景和 ImGui；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
-- `CUDABackend` 管理互操作，`CUDASession` 负责场景上传、计算和回读。遵守 `OutputDelivered()` 和外部输出状态，不能假定主机输出缓冲可用。GPU 失败时丢弃失败帧，由 `Renderer` 重新从 CPU 首样本开始。`CUDAReadback` 测严格 GPU 路径，不能回退。
+- `SphereApp.cpp` 负责场景和 ImGui；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
+- `CUDABackend` 管理互操作，`CUDASession` 负责场景上传、计算和回读。遵守 `OutputDelivered()` 和外部输出状态，不能假定主机输出缓冲可用。GPU 失败时丢弃失败帧，由 `Renderer` 重新从 CPU 首样本开始。`peanut-spheres-readback` 测严格 GPU 路径，不能回退。
 - `PN_CUDA`、`PN_OPTIX` 和 `PN_ISPC` 分别控制可选后端功能。ISPC 需在配置前安装至 `vendor/ispc/bin/ispc.exe`，可运行 `scripts\Install-ISPC.ps1`。仅在系统支持 AVX2 时分派给 `PathTracer.ispc`；否则使用 `CPUBackend.cpp` 的并行 C++。两条路径的 Golden 基准不可混用。
 - `CUDARenderer.h` 的 `GPUPacked*` 和 `CUDATypes.cuh` 的 `GPU*` 结构必须同时更新，保留布局断言。球体 20 字节、材质 36 字节、`float3` 12 字节，对齐均为 4 字节；BVH 节点也要逐字段匹配。
-- 仅自发光材质照明。在更新路径权重前累加 `contribution * emission`。修改 GGX VNDF、BVH 或阈值时核对 `PathTracerCore.h`、`CPUBackend.cpp`、`CUDARenderer.cuh`、`PathTracer.ispc` 和 `Constants.h`，用 Catch2 和 `scripts/golden/` 下的对应回归验证。
+- 仅自发光材质照明。在更新路径权重前累加 `contribution * emission`。修改 GGX VNDF、BVH 或阈值时核对 `PathTracerCore.h`、`CPUBackend.cpp`、`CUDARenderer.cuh`、`PathTracer.ispc` 和 `Constants.h`，用 `peanut-spheres-check` 跑 Catch2，用 `peanut-spheres-golden` 配合 `scripts/golden/` 验证 CPU 图像。
 - 保持现有类名、`m_` 成员、`k` 常量、`GPUPacked` 主机类型、`GPU` 设备类型和 `CUDARenderer_` 接口约定。GLM 实验扩展在包含对应头文件前定义 `GLM_ENABLE_EXPERIMENTAL`。
 
 ### 球体示例历史改动

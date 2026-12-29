@@ -10,7 +10,7 @@
 | `peanut.exe` | [离线渲染与诊断](rtx-diagnostics.md) |
 | `peanut-assets.exe` | 导入 GLB、glTF，重开引用它们的工程 |
 | `Probe.ptx` | Studio 和 CLI 共用的 OptiX 设备程序 |
-| `RayTracing.exe` | 可选的旧球体示例，不是 RTX 失败后的备用入口 |
+| `peanut-spheres.exe` | 独立的球体示例，不是 RTX 失败后的备用入口 |
 | 运行库 DLL、`LICENSE`、`licenses/` | 由二进制依赖和许可清单确定，不能只拷贝 EXE |
 | `build-info.txt`、`SHA256SUMS` | 记录版本、构建特征和逐文件 SHA-256；清单自身不计入清单 |
 

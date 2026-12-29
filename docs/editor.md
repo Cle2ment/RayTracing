@@ -2,7 +2,7 @@
 
 `xmake run` 默认启动 Peanut Studio。编辑器和命令行共用 RTX 路径追踪器。
 把编辑结果保存为 [`.peanut` 工程](studio-project.md) 后，可以换目录继续编辑，也可以用 CLI 批量出图。
-旧球体示例保留为独立的 `xmake run RayTracing`。
+要单独启动球体示例，运行 `xmake run peanut-spheres`。
 
 ## 启动
 

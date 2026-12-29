@@ -71,14 +71,14 @@ Xmake 通过 xrepo 解析 GLM、GLFW、stb 和 Catch2，并为 clangd 刷新 `co
 
 ```powershell
 xmake f -m release --rt_cuda=off -y
-xmake build RayTracing_test
-xmake run RayTracing_test
+xmake build peanut-spheres-check
+xmake run peanut-spheres-check
 xmake build peanut-workspace-check
 xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-原始[球体演示](/screenshots/example-accumulate.png)仍可通过 `xmake build RayTracing` 和 `xmake run RayTracing` 使用。其 Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有此渲染器可以从 CUDA 回退到 CPU。CPU 路径在使用 `vendor/ispc/bin/ispc.exe` 构建并在支持 AVX2 的系统上运行时使用 ISPC，否则使用并行 C++。要安装可选编译器，请在配置前运行 `.\scripts\Install-ISPC.ps1`。
+[球体示例](/screenshots/example-accumulate.png)的源码在 [examples/spheres](/examples/spheres)。用 `xmake build peanut-spheres` 构建，再用 `xmake run peanut-spheres` 启动。其 Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有此渲染器可以从 CUDA 回退到 CPU。CPU 路径在使用 `vendor/ispc/bin/ispc.exe` 构建并在支持 AVX2 的系统上运行时使用 ISPC，否则使用并行 C++。要安装可选编译器，请在配置前运行 `.\scripts\Install-ISPC.ps1`。
 
 ## 技术指南
 

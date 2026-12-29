@@ -71,14 +71,14 @@ To run the CPU tests without NVIDIA SDKs, select the targets explicitly. The pro
 
 ```powershell
 xmake f -m release --rt_cuda=off -y
-xmake build RayTracing_test
-xmake run RayTracing_test
+xmake build peanut-spheres-check
+xmake run peanut-spheres-check
 xmake build peanut-workspace-check
 xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-The original [sphere demo](/screenshots/example-accumulate.png) is still available with `xmake build RayTracing` and `xmake run RayTracing`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU. The CPU path uses ISPC when built with `vendor/ispc/bin/ispc.exe` and run on an AVX2-capable system, otherwise parallel C++. To install the optional compiler, run `.\scripts\Install-ISPC.ps1` before configuring.
+Build the [sphere demo](/screenshots/example-accumulate.png) in [examples/spheres](/examples/spheres) with `xmake build peanut-spheres`, then start it with `xmake run peanut-spheres`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU. The CPU path uses ISPC when built with `vendor/ispc/bin/ispc.exe` and run on an AVX2-capable system, otherwise parallel C++. To install the optional compiler, run `.\scripts\Install-ISPC.ps1` before configuring.
 
 ## Technical guides
 

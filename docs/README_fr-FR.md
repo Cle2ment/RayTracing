@@ -71,14 +71,14 @@ Pour exécuter les tests CPU sans SDK NVIDIA, sélectionnez explicitement les ci
 
 ```powershell
 xmake f -m release --rt_cuda=off -y
-xmake build RayTracing_test
-xmake run RayTracing_test
+xmake build peanut-spheres-check
+xmake run peanut-spheres-check
 xmake build peanut-workspace-check
 xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-La [démo de sphère](/screenshots/example-accumulate.png) d'origine est toujours disponible avec `xmake build RayTracing` et `xmake run RayTracing`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
+Le code de la [démo de sphères](/screenshots/example-accumulate.png) se trouve dans [examples/spheres](/examples/spheres). Compilez-la avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
 
 ## Guides techniques
 
