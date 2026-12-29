@@ -5,12 +5,12 @@
 int main()
 {
     using namespace rt::display;
-    unsigned phase, event;
+    unsigned state, event;
     Version running, requested;
-    while (std::cin >> phase >> event >> running.document >> running.revision
+    while (std::cin >> state >> event >> running.document >> running.revision
                     >> requested.document >> requested.revision)
     {
-        const auto next = Next(static_cast<Phase>(phase), static_cast<Event>(event));
+        const auto next = Next(static_cast<BufferState>(state), static_cast<Event>(event));
         std::cout << static_cast<unsigned>(next) << ' ' << (running == requested) << '\n';
     }
     return std::cin.eof() ? 0 : 1;

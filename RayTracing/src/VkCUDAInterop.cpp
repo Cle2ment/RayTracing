@@ -13,14 +13,14 @@
 
 using rt::display::Event;
 using rt::display::Next;
-using rt::display::Phase;
+using rt::display::BufferState;
 
 namespace
 {
-Phase Require(Phase phase, Event event)
+BufferState Require(BufferState state, Event event)
 {
-    const auto next = Next(phase, event);
-    if (next == Phase::Invalid)
+    const auto next = Next(state, event);
+    if (next == BufferState::Invalid)
         throw std::logic_error("Out-of-order CUDA/Vulkan buffer handoff");
     return next;
 }
@@ -170,7 +170,7 @@ bool VkCUDAInterop::Release() noexcept
 {
     // Cancellation between the CUDA wait and the completion of its signal:
     // never reuse the slot or destroy imports until the work has drained.
-    if (m_Phase == Phase::Writing || m_Phase == Phase::Signaled)
+    if (m_BufferState == BufferState::Writing || m_BufferState == BufferState::Signaled)
     {
         const auto result = cudaDeviceSynchronize();
         if (result != cudaSuccess)
@@ -179,7 +179,7 @@ bool VkCUDAInterop::Release() noexcept
                 cudaGetErrorString(result));
             return false;
         }
-        m_Phase = Next(m_Phase, Event::Drain);
+        m_BufferState = Next(m_BufferState, Event::Drain);
     }
     const auto waitResult = WaitForSubmission();
     if (waitResult != VK_SUCCESS)
@@ -237,7 +237,7 @@ bool VkCUDAInterop::Release() noexcept
     // Device loss is terminal, not a successful fence or permission to write.
     if (waitResult == VK_ERROR_DEVICE_LOST)
         return destroy();
-    if (m_Phase == Phase::Pending)
+    if (m_BufferState == BufferState::Pending)
     {
         try
         {
@@ -250,14 +250,14 @@ bool VkCUDAInterop::Release() noexcept
             return false;
         }
     }
-    if (Next(m_Phase, Event::Destroy) != Phase::Destroyed)
+    if (Next(m_BufferState, Event::Destroy) != BufferState::Destroyed)
     {
         std::fprintf(stderr, "[Interop] Unsafe destruction rejected\n");
         return false;
     }
     if (!destroy())
         return false;
-    m_Phase = Phase::Destroyed;
+    m_BufferState = BufferState::Destroyed;
     return true;
 }
 
@@ -412,12 +412,12 @@ void VkCUDAInterop::CreateSubmissionResources()
 
 VkResult VkCUDAInterop::WaitForSubmission() noexcept
 {
-    if (m_Phase != Phase::Pending)
+    if (m_BufferState != BufferState::Pending)
         return VK_SUCCESS;
 
     const auto result = vkWaitForFences(Peanut::Application::GetDevice(), 1, &m_Fence, VK_TRUE, UINT64_MAX);
     if (result == VK_SUCCESS)
-        m_Phase = Next(m_Phase, Event::Fence);
+        m_BufferState = Next(m_BufferState, Event::Fence);
     return result;
 }
 
@@ -453,7 +453,7 @@ void VkCUDAInterop::RecordOwnershipTransfer(bool acquire)
 
 void VkCUDAInterop::SubmitCommands(VkSemaphore wait)
 {
-    const auto next = Require(m_Phase, wait ? Event::Copy : Event::Release);
+    const auto next = Require(m_BufferState, wait ? Event::Copy : Event::Release);
     CheckVulkan(vkEndCommandBuffer(m_CommandBuffer), "vkEndCommandBuffer");
     CheckVulkan(vkResetFences(Peanut::Application::GetDevice(), 1, &m_Fence), "vkResetFences");
 
@@ -478,7 +478,7 @@ void VkCUDAInterop::SubmitCommands(VkSemaphore wait)
     submit.signalSemaphoreInfoCount = 1;
     submit.pSignalSemaphoreInfos = &signalInfo;
     CheckVulkan(vkQueueSubmit2(Peanut::Application::GetQueue(), 1, &submit, m_Fence), "vkQueueSubmit2");
-    m_Phase = next;
+    m_BufferState = next;
 }
 
 void VkCUDAInterop::WaitBeforeCUDAWrite(cudaStream_t stream)
@@ -486,30 +486,30 @@ void VkCUDAInterop::WaitBeforeCUDAWrite(cudaStream_t stream)
     // Keep at most one submission in flight. Do not enqueue a CUDA wait unless
     // Vulkan has successfully released the buffer and signaled free.
     CheckVulkan(WaitForSubmission(), "vkWaitForFences");
-    const auto next = Require(m_Phase, Event::Acquire);
+    const auto next = Require(m_BufferState, Event::Acquire);
     cudaExternalSemaphoreWaitParams params = {};
     CheckCUDA(cudaWaitExternalSemaphoresAsync(&m_Free.cuda, &params, 1, stream),
         "cudaWaitExternalSemaphoresAsync");
-    m_Phase = next;
+    m_BufferState = next;
 }
 
 void VkCUDAInterop::SignalCUDAReady(cudaStream_t stream)
 {
-    const auto next = Require(m_Phase, Event::Signal);
+    const auto next = Require(m_BufferState, Event::Signal);
     cudaExternalSemaphoreSignalParams params = {};
     CheckCUDA(cudaSignalExternalSemaphoresAsync(&m_Ready.cuda, &params, 1, stream),
         "cudaSignalExternalSemaphoresAsync");
-    m_Phase = next;
+    m_BufferState = next;
 }
 
 void VkCUDAInterop::ConfirmCUDAReady()
 {
-    m_Phase = Require(m_Phase, Event::Sync);
+    m_BufferState = Require(m_BufferState, Event::Sync);
 }
 
 void VkCUDAInterop::SubmitUpload(VkImage destination)
 {
-    Require(m_Phase, Event::Copy); // Reject before resetting a possibly pending command pool.
+    Require(m_BufferState, Event::Copy); // Reject before resetting a possibly pending command pool.
     if (!destination)
         throw std::runtime_error("Missing Vulkan destination image");
     BeginCommands();

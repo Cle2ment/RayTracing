@@ -24,8 +24,8 @@ def main():
         (1, 2**32 + 2, 1, 2),
         (2**64 - 1, 2**64 - 1, 2**64 - 1, 2**64 - 1),
     ]
-    # Include invalid phase and event codes; 8 is the rejection sentinel.
-    cases = [(p, e, *v) for p, e, v in product(range(9), range(9), versions)]
+    # Include invalid buffer state and event codes; 8 is the rejection sentinel.
+    cases = [(state, e, *v) for state, e, v in product(range(9), range(9), versions)]
     data = "".join(" ".join(map(str, case)) + "\n" for case in cases)
     model = evaluate(["lake", "env", "lean", "--run", "InteropMain.lean"], data)
     with tempfile.TemporaryDirectory() as tmp:
@@ -64,7 +64,9 @@ def main():
         except ValueError:
             continue
         raise ValueError(f"mutant survived: {case}")
-    print(f"Lean/C++: {len(cases)} display cases passed, {len(mutants)} mutants rejected")
+    print(
+        f"Lean/C++: {len(cases)} display cases passed, {len(mutants)} mutants rejected"
+    )
 
 
 if __name__ == "__main__":

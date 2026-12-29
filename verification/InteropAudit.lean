@@ -2,51 +2,51 @@ import Lean
 import Interop
 
 -- Independent acceptance types: fix the whole transition table and frame gate.
-example (phase event next : Nat) :
-    Interop.transition phase event = some next ↔
-      (phase = 0 ∧ event = 0 ∧ next = 1) ∨
-      (phase = 1 ∧ event = 1 ∧ next = 2) ∨
-      (phase = 2 ∧ event = 2 ∧ next = 3) ∨
-      (phase = 3 ∧ event = 3 ∧ next = 4) ∨
-      (phase = 4 ∧ event = 4 ∧ next = 5) ∨
-      (phase = 5 ∧ event = 5 ∧ next = 1) ∨
-      ((phase = 3 ∨ phase = 4) ∧ event = 6 ∧ next = 6) ∨
-      ((phase = 0 ∨ phase = 2 ∨ phase = 5 ∨ phase = 6) ∧ event = 7 ∧ next = 7) :=
-  Interop.transition_iff phase event next
+example (state event next : Nat) :
+    Interop.transition state event = some next ↔
+      (state = 0 ∧ event = 0 ∧ next = 1) ∨
+      (state = 1 ∧ event = 1 ∧ next = 2) ∨
+      (state = 2 ∧ event = 2 ∧ next = 3) ∨
+      (state = 3 ∧ event = 3 ∧ next = 4) ∨
+      (state = 4 ∧ event = 4 ∧ next = 5) ∨
+      (state = 5 ∧ event = 5 ∧ next = 1) ∨
+      ((state = 3 ∨ state = 4) ∧ event = 6 ∧ next = 6) ∨
+      ((state = 0 ∨ state = 2 ∨ state = 5 ∨ state = 6) ∧ event = 7 ∧ next = 7) :=
+  Interop.transition_iff state event next
 
-example {phase event : Nat} (h : Interop.transition phase event = none) :
-    Interop.advance phase event = phase := Interop.rejected_stutters h
+example {state event : Nat} (h : Interop.transition state event = none) :
+    Interop.advance state event = state := Interop.rejected_stutters h
 
-example {phase event : Nat} (h : Interop.transition phase event = some 1) :
-    (phase = 0 ∧ event = 0) ∨ (phase = 5 ∧ event = 5) := Interop.submit_authorized h
+example {state event : Nat} (h : Interop.transition state event = some 1) :
+    (state = 0 ∧ event = 0) ∨ (state = 5 ∧ event = 5) := Interop.submit_authorized h
 
-example {phase event : Nat} (h : Interop.transition phase event = some 3) :
-    phase = 2 ∧ event = 2 := Interop.acquire_authorized h
+example {state event : Nat} (h : Interop.transition state event = some 3) :
+    state = 2 ∧ event = 2 := Interop.acquire_authorized h
 
 example {event next : Nat} (h : Interop.transition 1 event = some next) :
     event = 1 ∧ next = 2 := Interop.pending_requires_fence h
 
-example {phase event : Nat} (h : Interop.transition phase event = some 7) :
-    event = 7 ∧ (phase = 0 ∨ phase = 2 ∨ phase = 5 ∨ phase = 6) :=
+example {state event : Nat} (h : Interop.transition state event = some 7) :
+    event = 7 ∧ (state = 0 ∨ state = 2 ∨ state = 5 ∨ state = 6) :=
   Interop.destroy_requires_idle h
 
-example {phase event : Nat} (h : Interop.transition phase event = some 6) :
-    event = 6 ∧ (phase = 3 ∨ phase = 4) := Interop.retire_requires_drain h
+example {state event : Nat} (h : Interop.transition state event = some 6) :
+    event = 6 ∧ (state = 3 ∨ state = 4) := Interop.retire_requires_drain h
 
 example (event : Nat) : Interop.transition 7 event = none := Interop.destroyed_terminal event
 
 example (events : List Nat) : Interop.run 7 events = 7 := Interop.destroyed_absorbing events
 
-example {phase event next : Nat} (h : Interop.transition phase event = some next) :
+example {state event next : Nat} (h : Interop.transition state event = some next) :
     Interop.transition next event = none := Interop.duplicate_event_rejected h
 
-example (phase : Nat) (event : Nat) (rest : List Nat) :
-    Interop.run phase (event :: rest) =
-      Interop.run ((Interop.transition phase event).getD phase) rest := rfl
+example (state : Nat) (event : Nat) (rest : List Nat) :
+    Interop.run state (event :: rest) =
+      Interop.run ((Interop.transition state event).getD state) rest := rfl
 
-example {phase : Nat} (events : List Nat) (hp : phase = 3 ∨ phase = 4)
+example {state : Nat} (events : List Nat) (hp : state = 3 ∨ state = 4)
     (h : ∀ event ∈ events, event ≠ 4 ∧ event ≠ 6) :
-    Interop.run phase events = 3 ∨ Interop.run phase events = 4 :=
+    Interop.run state events = 3 ∨ Interop.run state events = 4 :=
   Interop.undrained_trace_keeps_cuda_ownership events hp h
 
 example : Interop.run 0 [0] = 1 ∧ Interop.run 1 [1, 2, 3, 4] = 5 ∧

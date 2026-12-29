@@ -62,5 +62,5 @@ private:
     VkCommandPool m_CommandPool = VK_NULL_HANDLE;
     VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
     VkFence m_Fence = VK_NULL_HANDLE;
-    rt::display::Phase m_Phase = rt::display::Phase::Initial;
+    rt::display::BufferState m_BufferState = rt::display::BufferState::Initial;
 };

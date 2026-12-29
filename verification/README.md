@@ -50,12 +50,12 @@ cargo +stable run --locked --manifest-path tools/peanut-assets/Cargo.toml --exam
 cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
 ```
 
-- FV2：`Assets.rebase` 要求整个图元区间能用 32 位计数表示，且局部索引小于顶点数。
+- **图元索引重定位**：`Assets.rebase` 要求整个图元区间能用 32 位计数表示，且局部索引小于顶点数。
   证明返回值在区间内、两次加法都精确、分离区间不产生相同索引。
   若整个区间位于顶点表内，返回值可构造为该表的有界索引 `Fin vertices.length`。
   `AssetMain.lean` 逐行读取 `base count local`。Rust 示例直接调用导入器的 `rebase`，
   并以第二个图元漏加基址为负例。材质和纹理等引用由导入器校验和测试覆盖。
-- FV3：给定每条父子边深度严格增加的证书，可推出无环；从非零且大于旧 ID 的值
+- **层级和实例身份**：给定每条父子边深度严格增加的证书，可推出无环；从非零且大于旧 ID 的值
   单调分配新 ID 不冲突。还验证了祖先路径函数组合的顺序，以及构建失败不替换旧文档。
   Rust 使用根遍历计数、检查过的整数加法和候选快照；数学模型不等于对这些实现或浮点误差的证明。
 - `AssetAudit.lean` 固定验收类型，对 `Assets` 的全部声明执行与像素证明相同的公理白名单检查。
@@ -88,7 +88,7 @@ uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py 
 这些证明不覆盖实际浮点舍入、完整 GGX 的能量守恒、随机源独立性或驱动。
 有限反弹上限会截断光路；单个场景通过误差阈值不表示整个渲染器无偏。
 
-## CUDA/Vulkan 显示交接（FV5）
+## CUDA/Vulkan 显示交接
 
 在仓库根目录执行 `python -B scripts/verify_interop.py`。需要 Lean 和支持 C++20 的 `g++`，不需要 GPU。
 `Interop.lean` 对单个共享缓冲区建模；`InteropAudit.lean` 独立检查转移表和定理类型，传递公理只允许 `propext`。

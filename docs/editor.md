@@ -60,7 +60,7 @@ uv run --frozen --project scripts/golden python -B test/fixtures/p0/generate.py 
 - 后台线程写入两个 GPU 线性缓冲区中未显示的一个。图形线程核对版本，再按需降噪、调整曝光并转换为 RGBA8。
   新场景首帧提交显示后才替换文档。仅互操作能力不兼容时，编辑器提示并切换到 GPU 回读；设备或求交错误直接报错，不使用球体后端。
 - 互操作模式下，CUDA 和 Vulkan 通过外部信号量轮流使用共享缓冲区。Vulkan 仍要把图像复制到采样纹理；
-  完整帧的拾取信息也仍需读回。同步协议的证明范围见 [FV5](../verification/README.md#cudavulkan-显示交接fv5)。
+  完整帧的拾取信息也仍需读回。同步协议的证明范围见 [CUDA/Vulkan 显示交接](../verification/README.md#cudavulkan-显示交接)。
 
 ## 回归检查
 
