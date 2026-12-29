@@ -23,7 +23,9 @@ Peanut Studio is a Windows editor and path tracer for NVIDIA RTX. Import a textu
 
 ## Open a scene
 
-If you have a Studio ZIP, extract the whole archive and launch `peanut-editor.exe`. Keep the asset compiler, `Probe.ptx`, DLLs and licenses together. You need Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5 and OptiX 9.1, and the Vulkan runtime. Running the package does not require the build tools.
+Download `PeanutStudio-camera-example.zip` from [Releases](https://github.com/Cle2ment/RayTracing/releases). It contains two editable projects, not the application. Extract it with both `assets-*` folders intact. Drop `camera-wide.peanut` or `camera-pair.peanut` into Studio to open the corresponding view.
+
+If the release includes a `PeanutStudio-*-win64.zip` application archive, extract it in full and launch `peanut-editor.exe`. Otherwise, follow the build instructions below. Keep the asset compiler, `Probe.ptx`, DLLs and licenses together. You need Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5 and OptiX 9.1, and the Vulkan runtime. Running the package does not require the build tools.
 
 1. Drop a static `.glb` or `.gltf` into the window, optionally with one `.hdr`. Keep external buffers and textures beside the model in their original folders. Without an HDR file, a new session starts with neutral lighting.
 2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate**. Select a material slot on the copy and change its base color. The original keeps its material.
@@ -47,6 +49,10 @@ EXR stores linear RGB before exposure and denoising. PNG applies exposure, Reinh
 Install [Xmake](https://xmake.io/) 3.1.3 or later, MSVC Build Tools with C++23 support, the Windows SDK and Rust stable via rustup. The asset compiler is a separate CPU tool built with Cargo and its lockfile.
 
 The CI build uses CUDA Toolkit 13.5.0 (`CUDA_PATH`), [OptiX 9.1 headers](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` points to the directory containing `include`) and [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). The GUI needs a Vulkan 1.3 driver with dynamic rendering and synchronization2.
+
+The source release does not bundle drivers or developer SDKs. Obtain them from their vendors under their respective licenses.
+
+Clone recursively as shown below. GitHub’s source archives omit the Peanut and Dear ImGui submodules.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git

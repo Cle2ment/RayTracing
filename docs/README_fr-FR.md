@@ -23,7 +23,9 @@ Peanut Studio est un éditeur de scènes et un moteur de tracé de chemins pour 
 
 ## Ouvrir une scène
 
-Si vous disposez de l’archive ZIP de Studio, décompressez-la entièrement et lancez `peanut-editor.exe`. Conservez ensemble le compilateur de ressources, `Probe.ptx`, les DLL et les licences. Il faut Windows x64, une carte NVIDIA RTX, un pilote compatible avec CUDA 13.5 et OptiX 9.1 et l’environnement d’exécution Vulkan. Les outils de compilation ne sont pas nécessaires pour utiliser l’archive.
+Téléchargez `PeanutStudio-camera-example.zip` depuis la [page des versions](https://github.com/Cle2ment/RayTracing/releases). Cette archive contient deux projets modifiables, pas l’application. Décompressez-la en conservant les deux dossiers `assets-*`, puis déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
+
+Si la version propose l’archive `PeanutStudio-*-win64.zip`, extrayez-la en entier et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Conservez ensemble le compilateur de ressources, `Probe.ptx`, les DLL et les licences. Il faut Windows x64, une carte NVIDIA RTX, un pilote compatible avec CUDA 13.5 et OptiX 9.1 et l’environnement d’exécution Vulkan. Les outils de compilation ne sont pas nécessaires pour utiliser l’archive.
 
 1. Déposez un modèle statique `.glb` ou `.gltf` dans la fenêtre, éventuellement avec un fichier `.hdr`. Respectez l’arborescence d’origine des tampons et textures externes. Sans HDR, une nouvelle session démarre avec un éclairage neutre.
 2. En mode **Auto frame**, faites glisser avec le bouton droit pour tourner autour du modèle et utilisez la molette pour zoomer. Cliquez sur le modèle, puis sur **Inspector → Object → Duplicate**. Modifiez la couleur de base d’un matériau de la copie. L’original garde son matériau.
@@ -47,6 +49,10 @@ L’EXR contient les valeurs RVB linéaires avant exposition et débruitage. Le 
 Installez [Xmake](https://xmake.io/) 3.1.3 ou ultérieur, les outils de compilation MSVC avec prise en charge de C++23, le SDK Windows et Rust stable via rustup. Le compilateur de ressources est un outil CPU distinct que Cargo construit à partir du fichier de verrouillage.
 
 La CI utilise CUDA Toolkit 13.5.0 (`CUDA_PATH`), les [en-têtes OptiX 9.1](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` désigne le dossier contenant `include`) et le [SDK Vulkan](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). L’interface requiert un pilote Vulkan 1.3 avec rendu dynamique et synchronization2.
+
+Les pilotes et les SDK ne sont pas inclus dans les sources. Procurez-vous-les auprès de leurs éditeurs et respectez leurs licences.
+
+Clonez le dépôt et ses sous-modules avec la commande ci-dessous. Les archives de sources générées par GitHub ne contiennent ni Peanut ni Dear ImGui.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git

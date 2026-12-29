@@ -23,7 +23,9 @@ Peanut Studio 是面向 NVIDIA RTX 的 Windows 场景编辑器和路径追踪器
 
 ## 打开场景
 
-如果已有 Studio 压缩包，请完整解压并启动 `peanut-editor.exe`，不要单独移出资产编译器、`Probe.ptx`、DLL 或许可证。运行环境为 Windows x64、NVIDIA RTX、兼容 CUDA 13.5 和 OptiX 9.1 的驱动以及 Vulkan 运行时，无需安装构建工具。
+在[发行页面](https://github.com/Cle2ment/RayTracing/releases)下载 `PeanutStudio-camera-example.zip`。这个压缩包包含两份可编辑工程，不含程序。完整解压并保留两个 `assets-*` 目录，再把 `camera-wide.peanut` 或 `camera-pair.peanut` 拖入 Studio 即可打开对应的视图。
+
+若发行版附带 `PeanutStudio-*-win64.zip` 程序包，请完整解压并启动 `peanut-editor.exe`。如未提供程序包，请按下文说明从源码构建。不要单独移出资产编译器、`Probe.ptx`、DLL 或许可证。运行环境为 Windows x64、NVIDIA RTX、兼容 CUDA 13.5 和 OptiX 9.1 的驱动以及 Vulkan 运行时，无需安装构建工具。
 
 1. 将静态 `.glb` 或 `.gltf` 拖入窗口，可同时拖入一个 `.hdr`。外部缓冲区和贴图要按原来的目录结构放在模型旁。新会话未指定 HDR 时使用中性环境光。
 2. 在 **Auto frame** 下按住右键拖动以环绕观察，滚轮缩放。点选模型，再选 **Inspector → Object → Duplicate**。选中副本的材质槽并修改基色，原件的材质保持不变。
@@ -47,6 +49,10 @@ EXR 保存曝光和降噪前的线性 RGB。PNG 依次应用曝光、Reinhard �
 安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools、Windows SDK，并通过 rustup 安装 Rust stable。资产编译器是独立的 CPU 工具，构建时由 Cargo 按锁文件解析依赖。
 
 CI 使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/v9.1.0)（`OptiX_ROOT` 指向包含 `include` 的目录）和 [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0（`VULKAN_SDK`）。图形界面需要支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动。
+
+源码发行版不含驱动和开发 SDK。请从官方渠道获取，并遵守各自的许可条款。
+
+请按下面的命令递归克隆仓库。GitHub 自动生成的源码压缩包不含 Peanut 和 Dear ImGui 子模块。
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
