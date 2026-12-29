@@ -50,12 +50,19 @@ jobs:
             throw 'Invalid build run ID or revision'
           }
           $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN"
-          $run = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $run = Invoke-RestMethod -Uri $url -Headers $headers
           if ($run.path -cne '.github/workflows/build.yml' -or $run.head_sha -cne $env:SOURCE_SHA -or
               $run.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or $run.head_branch -cne 'master' -or
               $run.conclusion -cne 'success' -or $run.event -cnotin 'push','workflow_dispatch' -or
               ($env:GITHUB_EVENT_NAME -ceq 'workflow_run' -and $run.event -cne 'push')) {
             throw 'Expected a successful master build for the requested revision'
+          }
+          $artifacts = Invoke-RestMethod -Uri "$url/artifacts?name=PeanutStudio-Release" -Headers $headers
+          if ($artifacts.total_count -ne 1 -or $artifacts.artifacts.Count -ne 1 -or
+              $artifacts.artifacts[0].name -cne 'PeanutStudio-Release' -or
+              $artifacts.artifacts[0].expired -ne $false -or $artifacts.artifacts[0].size_in_bytes -le 0) {
+            throw 'Expected one unexpired PeanutStudio-Release artifact. Check distribution approval and rebuild master.'
           }
 
       - name: Checkout verified revision
@@ -79,6 +86,13 @@ jobs:
         id: version
         shell: pwsh
         run: |
+          # A retry must not issue a second version or conceal a partial upload.
+          $reserved = git tag --list --points-at $env:SOURCE_SHA 'v??.??.??.*'
+          if ($LASTEXITCODE) { throw 'Cannot check release tags for the verified revision' }
+          if ($reserved -cmatch '^v\d{2}\.\d{2}\.\d{2}\.\d+$') {
+            throw "This revision already has a release tag: $reserved. Inspect the release or draft before retrying."
+          }
+
           $date = Get-Date -Format "yy.MM.dd"
 
           # Find highest existing sequence number for today
