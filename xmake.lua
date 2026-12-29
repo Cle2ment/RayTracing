@@ -72,6 +72,7 @@ local peanut_ready = os.isfile("Peanut/Peanut/src/Peanut/Application.cpp")
 -- ── Peanut (static library) ──
 target("Peanut")
     set_kind("static")
+    set_default(false)
     set_languages("c++17")
     before_build(function ()
         assert(peanut_ready, "Initialize Peanut and ImGui with git submodule update --init --recursive")
@@ -136,7 +137,7 @@ end
 -- ── RayTracing (executable) ──
 target("RayTracing")
     set_kind("binary")
-    set_default(true)
+    set_default(false)
     if mode == "on" and not cuda then
         on_load(function ()
             raise("CUDA required: set CUDA_PATH or pass --cuda=<Toolkit directory> with nvcc, headers and x64 libraries")
@@ -301,10 +302,10 @@ target("peanut-project-check")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 target_end()
 
--- Keep the legacy sphere application as the default until editor acceptance.
+-- Studio is the only default entry point; the legacy demo remains explicit.
 for _, program in ipairs({"peanut-editor", "peanut-editor-check", "peanut-display-check"}) do
     target(program)
-        set_default(false)
+        set_default(program == "peanut-editor")
         if cuda and optix and peanut_ready then
             set_kind("binary")
             local host = {languages = "c++23"}
@@ -352,6 +353,7 @@ end
 -- ── Unit Tests (Catch2 v3) ──
 target("RayTracing_test")
     set_kind("binary")
+    set_default(false)
     set_languages("c++23")
     add_packages("glm")
     add_files("RayTracing/src/Camera.cpp", "RayTracing/src/BVH.cpp", "RayTracing/src/CPUBackend.cpp")
@@ -363,6 +365,7 @@ target("RayTracing_test")
 -- ── GoldenRenderer (headless CPU renderer for CI golden image testing) ──
 target("GoldenRenderer")
     set_kind("binary")
+    set_default(false)
     set_languages("c++23")
 
     -- Core source files (CPU-only, no Peanut/GLFW/Vulkan dependencies)
