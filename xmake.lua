@@ -1,5 +1,5 @@
--- xmake.lua — RayTracing project
-set_project("RayTracing")
+-- Peanut Studio and the standalone sphere demo
+set_project("PeanutStudio")
 set_version("2.0")
 set_xmakever("3.1.3")
 

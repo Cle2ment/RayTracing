@@ -207,7 +207,7 @@ private:
 Peanut::Application* Peanut::CreateApplication(int argc, char** argv)
 {
 	Peanut::ApplicationSpecification spec;
-	spec.Name = "Ray Tracing";
+	spec.Name = "Peanut Studio - Sphere Demo";
 
 	auto app = new Peanut::Application(spec);
 	app->PushLayer<ExampleLayer>();
