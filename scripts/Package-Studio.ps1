@@ -25,7 +25,7 @@ if (!$dumpbin -or !$crt) { throw 'Install the MSVC x64 toolchain and redistribut
 # tie yesterday's binaries to the checkout whose SHA is recorded below.
 $sha = git -C $root rev-parse HEAD
 if ($LASTEXITCODE) { throw 'Cannot identify the source revision' }
-$changes = git -C $root status --porcelain=v1 --untracked-files=normal
+$changes = git -C $root status --porcelain=v1 --untracked-files=normal --ignore-submodules=none
 if ($LASTEXITCODE) { throw 'Cannot check the source tree' }
 Push-Location -LiteralPath $root
 try {
@@ -104,6 +104,7 @@ try {
     $licenses = New-Item -ItemType Directory -Path "$stage\licenses"
     Copy-Item -LiteralPath "$root\Peanut\LICENSE.txt" -Destination "$licenses\Peanut.txt"
     Copy-Item -LiteralPath "$root\Peanut\vendor\imgui\LICENSE.txt" -Destination "$licenses\ImGui.txt"
+    Copy-Item -LiteralPath "$root\Peanut\licenses\Roboto.txt" -Destination "$licenses\Roboto.txt"
     Copy-Item -LiteralPath "$root\docs\third-party-notices.txt" -Destination $licenses
     foreach ($package in ($metadata | ConvertFrom-Json).packages) {
         if (!$package.source) { continue }
@@ -115,7 +116,7 @@ try {
     }
     $revision = git -C $root rev-parse HEAD
     if ($LASTEXITCODE -or $revision -cne $sha) { throw 'Source revision changed while packaging' }
-    $after = git -C $root status --porcelain=v1 --untracked-files=normal
+    $after = git -C $root status --porcelain=v1 --untracked-files=normal --ignore-submodules=none
     if ($LASTEXITCODE) { throw 'Cannot recheck the source tree' }
     @(
         "build_date=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"

@@ -21,7 +21,8 @@ if ($ExpectedCommit -and ($info.commit_sha -cne $ExpectedCommit -or $info.source
 }
 
 foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'RayTracing.exe',
-         'vcruntime140.dll', 'LICENSE', 'licenses/third-party-notices.txt', 'licenses/Peanut.txt', 'licenses/ImGui.txt') {
+         'vcruntime140.dll', 'LICENSE', 'licenses/third-party-notices.txt',
+         'licenses/Peanut.txt', 'licenses/ImGui.txt', 'licenses/Roboto.txt') {
     $file = Get-Item -LiteralPath "$root\$name"
     if ($file.PSIsContainer -or !$file.Length) { throw "Empty or invalid release file: $name" }
 }

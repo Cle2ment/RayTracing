@@ -1,11 +1,28 @@
 Peanut Studio: third-party notices
 ==================================
 
-The application's MIT license does not replace the terms for the components
-listed below. The package also includes separate notices for Peanut, Dear
-ImGui and the dependencies of peanut-assets. NVIDIA CUDA, OptiX and the
-driver are subject to their respective NVIDIA terms; no driver, SDK headers
-or SDK installer is included.
+The MIT license at the root of this package covers the project's own
+code and preserves the original Walnut App Template notice (Copyright
+(c) 2022 Studio Cherno). The components below have their own terms.
+The licenses directory also contains Peanut.txt, ImGui.txt, Roboto.txt
+and the license files for the Rust dependencies of peanut-assets.
+
+Roboto Regular 2.137, embedded by Peanut
+---------------------------------------
+Copyright 2011 Google Inc. All Rights Reserved.
+Licensed under the Apache License, Version 2.0. See Roboto.txt.
+
+Microsoft and NVIDIA components
+-------------------------------
+The Microsoft Visual C++ runtime files remain subject to the applicable
+Microsoft license terms. The CUDA runtime and OptiX components remain
+subject to their respective licenses. The driver, developer tools and SDK
+headers are not included. Do not redistribute these components under the
+project's MIT license.
+
+Microsoft: https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution
+CUDA: https://docs.nvidia.com/cuda/archive/13.5.0/eula/index.html
+OptiX: https://github.com/NVIDIA/optix-dev/blob/f1f6dd803f3159992d248178f6e09421c6eb8b6d/LICENSE.txt
 
 GLFW 3.4 (https://www.glfw.org/)
 --------------------------------
