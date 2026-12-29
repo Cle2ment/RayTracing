@@ -5,7 +5,7 @@ $ProgressPreference = 'SilentlyContinue' # Avoid slow per-chunk updates in Windo
 $bin = Join-Path $PSScriptRoot '..\vendor\ispc\bin'
 $compiler = Join-Path $bin 'ispc.exe'
 if (Test-Path -LiteralPath $compiler -PathType Leaf) {
-    Write-Host '[ISPC] Keeping existing vendor/ispc/bin/ispc.exe.'
+    Write-Information -MessageData '[ISPC] Keeping existing vendor/ispc/bin/ispc.exe.' -InformationAction Continue
     return
 }
 
@@ -25,7 +25,7 @@ if ($CacheDirectory) {
 
 try {
     if ($cache -and (Test-Path -LiteralPath $cache)) {
-        Write-Host "[ISPC] Verifying cached $package.zip."
+        Write-Information -MessageData "[ISPC] Verifying cached $package.zip." -InformationAction Continue
         $archive = $cache
     } else {
         $downloadDirectory = [IO.Path]::GetTempPath()
@@ -34,7 +34,7 @@ try {
             $downloadDirectory = $CacheDirectory
         }
         $download = Join-Path $downloadDirectory "$package-$id.tmp"
-        Write-Host "[ISPC] Downloading $package.zip."
+        Write-Information -MessageData "[ISPC] Downloading $package.zip." -InformationAction Continue
         Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $download -TimeoutSec 120
         $archive = $download
     }
@@ -72,7 +72,7 @@ try {
     }
     # Publish the complete executable without replacing a file created by another install.
     [IO.File]::Move($stagedCompiler, $compiler)
-    Write-Host "[ISPC] Installed $version to vendor/ispc/bin/ispc.exe."
+    Write-Information -MessageData "[ISPC] Installed $version to vendor/ispc/bin/ispc.exe." -InformationAction Continue
 } finally {
     foreach ($temporaryFile in @($download, $stagedCompiler)) {
         if ($temporaryFile -and (Test-Path -LiteralPath $temporaryFile -PathType Leaf)) {
