@@ -4,8 +4,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](/LICENSE)
 
-[![Release](https://img.shields.io/github/v/release/Cle2ment/RayTracing?label=Release&color=blue)](https://github.com/Cle2ment/RayTracing/releases)
-[![Build](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Cle2ment/PeanutStudio?label=Release&color=blue)](https://github.com/Cle2ment/PeanutStudio/releases)
+[![Build](https://github.com/Cle2ment/PeanutStudio/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/PeanutStudio/actions/workflows/build.yml)
 
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/w/)
 [![CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
@@ -23,7 +23,7 @@ Peanut Studio 是一款面向 NVIDIA RTX 的 Windows 编辑器和路径追踪器
 
 ## 打开场景
 
-从 [Releases](https://github.com/Cle2ment/RayTracing/releases) 下载 `PeanutStudio-camera-example.zip`。其中包含两个可编辑项目，而非应用程序。解压时请保留两个 `assets-*` 文件夹。将 `camera-wide.peanut` 或 `camera-pair.peanut` 拖入 Studio 即可打开相应视图。
+从 [Releases](https://github.com/Cle2ment/PeanutStudio/releases) 下载 `PeanutStudio-camera-example.zip`。其中包含两个可编辑项目，而非应用程序。解压时请保留两个 `assets-*` 文件夹。将 `camera-wide.peanut` 或 `camera-pair.peanut` 拖入 Studio 即可打开相应视图。
 
 如果发布版本包含 `PeanutStudio-*-win64.zip` 应用程序压缩包，请完整解压并启动 `peanut-editor.exe`。否则，请按照下方的构建说明操作。请将资源编译器、`Probe.ptx`、DLL 和许可证文件放在一起。你需要 Windows x64、NVIDIA RTX、与 CUDA 13.5 和 OptiX 9.1 兼容的驱动程序，以及 Vulkan 运行时。运行该软件包不需要构建工具。
 
@@ -55,8 +55,8 @@ CI 构建使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](htt
 按如下所示递归克隆。GitHub 的源代码归档不包含 Peanut 和 Dear ImGui 子模块。
 
 ```powershell
-git clone --recursive https://github.com/Cle2ment/RayTracing.git
-cd RayTracing
+git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
+cd PeanutStudio
 .\scripts\Setup.bat
 xmake run
 ```

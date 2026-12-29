@@ -4,8 +4,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](/LICENSE)
 
-[![Release](https://img.shields.io/github/v/release/Cle2ment/RayTracing?label=Release&color=blue)](https://github.com/Cle2ment/RayTracing/releases)
-[![Build](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/Cle2ment/PeanutStudio?label=Release&color=blue)](https://github.com/Cle2ment/PeanutStudio/releases)
+[![Build](https://github.com/Cle2ment/PeanutStudio/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/PeanutStudio/actions/workflows/build.yml)
 
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/w/)
 [![CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
@@ -23,7 +23,7 @@ Peanut Studio est un éditeur Windows et un traceur de chemins pour NVIDIA RTX. 
 
 ## Ouvrir une scène
 
-Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/RayTracing/releases). Il contient deux projets modifiables, et non l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
+Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, et non l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
 
 Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
@@ -55,8 +55,8 @@ La version source n'inclut pas les pilotes ni les SDK de développement. Obtenez
 Clonez récursivement comme indiqué ci-dessous. Les archives source de GitHub omettent les sous-modules Peanut et Dear ImGui.
 
 ```powershell
-git clone --recursive https://github.com/Cle2ment/RayTracing.git
-cd RayTracing
+git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
+cd PeanutStudio
 .\scripts\Setup.bat
 xmake run
 ```
