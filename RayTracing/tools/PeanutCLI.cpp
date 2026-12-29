@@ -2,18 +2,18 @@
 #include "Exr.h"
 #include "ImageOutput.h"
 #include "Offline.h"
+#include "../editor/Import.h"
+#include "../editor/ProjectFiles.h"
+#include "../editor/ProjectScene.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
 #include "TraceSession.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <chrono>
+#include <optional>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -162,19 +162,16 @@ ProbeInput ReadProbe(std::istream& input)
 
 std::filesystem::path ProbePtx()
 {
-    std::wstring path(32'768, L'\0');
-    const auto capacity = static_cast<DWORD>(path.size());
-    const auto length = GetModuleFileNameW(nullptr, path.data(), capacity);
-    if (length == 0)
-        throw std::runtime_error("GetModuleFileNameW failed (Windows error "
-                                 + std::to_string(GetLastError()) + ")");
-    if (length >= capacity)
-        throw std::runtime_error("peanut executable path is too long");
-    path.resize(length);
-    const auto ptx = std::filesystem::path(path).parent_path() / L"Probe.ptx";
+    const auto ptx = studio::BinaryDirectory() / "Probe.ptx";
     if (!std::filesystem::is_regular_file(ptx))
         throw std::runtime_error("Probe.ptx was not found next to peanut.exe");
     return ptx;
+}
+
+std::filesystem::path File(std::string_view text)
+{
+    const auto* begin = reinterpret_cast<const char8_t*>(text.data());
+    return std::filesystem::path(begin, begin + text.size());
 }
 
 bool Equal(rt::Vec3 a, rt::Vec3 b)
@@ -307,7 +304,8 @@ void PrintIndices(const ProbeInput& probe, unsigned width, unsigned height)
 }
 
 constexpr std::string_view kRenderUsage =
-    "Usage: peanut render FILE.rayscene --environment FILE.hdr --output NEW.exr\n"
+    "Usage: peanut render FILE.peanut --output NEW.exr [options]\n"
+    "       peanut render FILE.rayscene --environment FILE.hdr --output NEW.exr\n"
     "       [--preview NEW.png] [--exposure EV] [--aovs] [--camera ID]\n"
     "       [--width W] [--height H] [--samples N] [--bounces N] [--seed N]\n"
     "       [--batch-spp N] [--intensity SCALE] [--rotation DEGREES] [--benchmark N]\n";
@@ -317,19 +315,25 @@ void CheckDestination(const std::filesystem::path& file, const char* extension)
     if (file.extension() != extension)
         throw std::invalid_argument(std::string("Expected output extension ") + extension);
     if (std::filesystem::exists(file))
-        throw std::invalid_argument("Output already exists: " + file.string());
+        throw std::invalid_argument("Output already exists: " + studio::project::Utf8(file));
     if (file.has_parent_path() && !std::filesystem::is_directory(file.parent_path()))
-        throw std::invalid_argument("Output directory does not exist: " + file.parent_path().string());
+        throw std::invalid_argument("Output directory does not exist: " + studio::project::Utf8(file.parent_path()));
 }
 
-void Render(int argc, char** argv)
+void Render(int argc, const std::string_view* argv)
 {
     if (argc < 3)
         throw std::invalid_argument(std::string(kRenderUsage));
-    rt::RenderSettings options;
+    const auto start = std::chrono::steady_clock::now();
+    const auto input = File(argv[2]);
+    std::optional<studio::Project> project;
+    if (studio::IsProject(input))
+        project = studio::OpenProject(input);
+    rt::RenderSettings options = project ? project->settings.render : rt::RenderSettings{};
+    options.aovs = false;
     rt::Benchmark benchmark;
     std::filesystem::path environment, output, preview;
-    float exposure = 0;
+    float exposure = project ? project->settings.exposure : 0;
     std::set<std::string_view> seen;
     for (int i = 3; i < argc; ++i)
     {
@@ -344,9 +348,9 @@ void Render(int argc, char** argv)
         if (++i == argc || std::string_view(argv[i]).starts_with("--"))
             throw std::invalid_argument("Missing value for " + std::string(key));
         const std::string_view value = argv[i];
-        if (key == "--environment") environment = value;
-        else if (key == "--output") output = value;
-        else if (key == "--preview") preview = value;
+        if (key == "--environment") environment = File(value);
+        else if (key == "--output") output = File(value);
+        else if (key == "--preview") preview = File(value);
         else if (key == "--width") options.width = ReadUnsigned(value, "width");
         else if (key == "--height") options.height = ReadUnsigned(value, "height");
         else if (key == "--samples") options.samples = ReadUnsigned(value, "samples");
@@ -354,13 +358,17 @@ void Render(int argc, char** argv)
         else if (key == "--bounces") options.bounces = ReadUnsigned(value, "bounces");
         else if (key == "--batch-spp") options.batchSamples = ReadUnsigned(value, "batch samples");
         else if (key == "--benchmark") benchmark.warmFrames = ReadUnsigned(value, "benchmark");
-        else if (key == "--camera") options.camera = ReadUnsigned<uint64_t>(value, "camera ID");
+        else if (key == "--camera") options.camera = ReadUnsigned<uint64_t>(value, "camera ID", project.has_value());
         else if (key == "--intensity") options.intensity = ReadFloat(value, "intensity");
         else if (key == "--rotation") options.rotationDegrees = ReadFloat(value, "rotation");
         else if (key == "--exposure") exposure = ReadFloat(value, "exposure");
         else throw std::invalid_argument("Unknown render option: " + std::string(key));
     }
-    if (environment.empty() || output.empty())
+    if (project && seen.contains("--environment"))
+        throw std::invalid_argument("A project already defines its environment");
+    if (project && output.empty())
+        throw std::invalid_argument("render requires --output");
+    if (!project && (environment.empty() || output.empty()))
         throw std::invalid_argument("render requires --environment and --output");
     if (std::abs(exposure) > 32 || (seen.contains("--exposure") && preview.empty()))
         throw std::invalid_argument("--exposure requires --preview and EV in [-32,32]");
@@ -369,15 +377,29 @@ void Render(int argc, char** argv)
         CheckDestination(preview, ".png");
 
     const auto progress = +[](unsigned percent) { std::cerr << "Render " << percent << "%\n"; };
-    const auto frame = rt::RenderOffline(argv[2], environment, ProbePtx(), options,
-        benchmark.warmFrames ? &benchmark : nullptr, benchmark.warmFrames ? nullptr : progress);
+    auto* stats = benchmark.warmFrames ? &benchmark : nullptr;
+    auto* report = stats ? nullptr : progress;
+    const auto ptx = ProbePtx();
+    auto frame = [&] {
+        if (!project)
+            return rt::RenderOffline(input, environment, ptx, options, stats, report);
+
+        project->settings.render = options;
+        studio::ProjectScene scene(std::move(project->packet), project->workspace.anchor);
+        const auto prepared = scene.Prepare(project->settings, project->workspace.ExportEdits(),
+                                             project->workspace.framing);
+        if (stats)
+            stats->loadMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+        return rt::RenderFrame(scene.Packet(), prepared.view, *project->sky, ptx, options, stats, report);
+    }();
     std::ofstream stream(output, std::ios::binary | std::ios::noreplace);
     if (!stream)
-        throw std::runtime_error("Cannot create " + output.string());
+        throw std::runtime_error("Cannot create " + studio::project::Utf8(output));
     WriteExr(stream, options.width, options.height, frame.beauty, frame.layers);
     stream.close();
     if (!stream)
-        throw std::runtime_error("Incomplete output: " + output.string());
+        throw std::runtime_error("Incomplete output: " + studio::project::Utf8(output));
     if (!preview.empty())
         SavePreview(preview, options.width, options.height, frame.beauty, exposure);
     if (benchmark.warmFrames)
@@ -393,11 +415,11 @@ void Render(int argc, char** argv)
         std::cout << "]}\n";
     }
     std::cout << "Render: " << options.width << 'x' << options.height << ", spp=" << options.samples
-              << ", bounces=" << options.bounces << ", seed=" << options.seed << ", output=" << output << '\n';
+              << ", bounces=" << options.bounces << ", seed=" << options.seed << ", output=" << studio::project::Utf8(output) << '\n';
 }
 } // namespace
 
-int Run(int argc, char** argv)
+int Run(int argc, const std::string_view* argv)
 {
     const std::string_view command = argc > 1 ? argv[1] : "";
     if (command == "render" && argc == 3 && std::string_view(argv[2]) == "--help")
@@ -438,19 +460,19 @@ int Run(int argc, char** argv)
             const int cameraArg = path ? 10 : 9;
             const unsigned batch = hasBatch ? ReadUnsigned(last.substr(batchFlag.size()), "batch samples") : 64;
             const auto camera = positional > cameraArg ? ReadUnsigned<uint64_t>(argv[cameraArg], "camera ID") : 0;
-            RenderLighting(argv[2], argv[3], argv[4], ReadUnsigned(argv[5], "width"),
+            RenderLighting(File(argv[2]), File(argv[3]), File(argv[4]), ReadUnsigned(argv[5], "width"),
                 ReadUnsigned(argv[6], "height"), ReadUnsigned(argv[7], "samples"),
                 ReadUnsigned(argv[8], "seed", true), bounces, batch, camera, ProbePtx());
         }
         else if (diagnose)
         {
             const auto camera = argc == 7 ? ReadUnsigned<uint64_t>(argv[6], "camera ID") : 0;
-            Diagnose(argv[2], argv[3], ReadUnsigned(argv[4], "width"), ReadUnsigned(argv[5], "height"),
+            Diagnose(File(argv[2]), File(argv[3]), ReadUnsigned(argv[4], "width"), ReadUnsigned(argv[5], "height"),
                 camera, ProbePtx(), materials);
         }
         else if (trace)
         {
-            const auto scene = rt::LoadScene(argv[2]);
+            const auto scene = rt::LoadScene(File(argv[2]));
             const unsigned count = ReadCount(std::cin, "ray count", 65'536);
             std::vector<rt::ProbeRay> rays(count);
             ReadRays(std::cin, rays);
@@ -480,7 +502,24 @@ int Run(int argc, char** argv)
 }
 } // namespace Peanut::CLI
 
-int main(int argc, char** argv)
+int wmain(int argc, wchar_t** argv)
 {
-    return Peanut::CLI::Run(argc, argv);
+    try
+    {
+        std::vector<std::u8string> storage;
+        std::vector<std::string_view> args;
+        storage.reserve(argc);
+        args.reserve(argc);
+        for (int i = 0; i < argc; ++i)
+        {
+            const auto& text = storage.emplace_back(std::filesystem::path(argv[i]).u8string());
+            args.emplace_back(reinterpret_cast<const char*>(text.data()), text.size());
+        }
+        return Peanut::CLI::Run(argc, args.data());
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "peanut: " << error.what() << '\n';
+        return 1;
+    }
 }

@@ -246,7 +246,7 @@ target("peanut-cli")
         set_kind("binary")
         set_basename("peanut")
         set_languages("c++23")
-        add_deps("peanut-rtx")
+        add_deps("peanut-rtx", "peanut-project", "peanut-assets")
         add_files("RayTracing/tools/PeanutCLI.cpp", "RayTracing/tools/Diagnostics.cpp", "RayTracing/tools/Exr.cpp")
         add_packages("glm", "stb")
         add_includedirs("RayTracing/optix")
@@ -260,7 +260,7 @@ target("peanut-cli")
     end
 target_end()
 
--- Stage the asset compiler alongside the editor and CPU project checks.
+-- The GUI and CLI ship a CPU asset compiler beside the executable.
 target("peanut-assets")
     set_kind("phony")
     set_default(false)

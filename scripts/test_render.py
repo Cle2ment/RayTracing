@@ -75,7 +75,7 @@ def fixture(directory: Path) -> Path:
 
 def command(*arguments: str | Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        arguments, capture_output=True, text=True, check=False, timeout=90
+        arguments, capture_output=True, encoding="utf-8", check=False, timeout=90
     )
 
 
