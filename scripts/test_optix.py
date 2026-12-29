@@ -1,4 +1,4 @@
-"""Verify the P1A peanut CLI probe against the generated triangle fixture."""
+"""Verify the peanut CLI probe against the instanced triangle fixture."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ import tempfile
 from copy import deepcopy
 from pathlib import Path
 
-FIXTURES = Path(__file__).resolve().parents[1] / "test" / "fixtures" / "p0"
+FIXTURES = Path(__file__).resolve().parents[1] / "test/fixtures/instanced-scene"
 
 
 def probe_input(scene):

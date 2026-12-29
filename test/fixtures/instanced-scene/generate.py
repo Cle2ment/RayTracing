@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the small P0 renderer fixtures without dependencies or downloads."""
+"""Generate the instanced scene fixtures without dependencies or downloads."""
 
 import argparse
 import hashlib
@@ -109,7 +109,7 @@ def double_instance_glb():
         for name, data in (("BaseColor", color), ("TangentNormal", normal))
     ]
     doc = {
-        "asset": {"version": "2.0", "generator": "RayTracing P0 fixture generator"},
+        "asset": {"version": "2.0", "generator": "RayTracing two-instance fixture"},
         "scene": 0,
         "scenes": [{"nodes": [0, 1]}],
         "nodes": [

@@ -42,7 +42,7 @@ def fixture(directory: Path) -> Path:
     doc["nodes"][1]["translation"] = [0, 0.2, 2]
 
     # A second camera sees only sky. At longitude 202.5 degrees and
-    # colatitude 67.5 degrees, it sees P0's bright texel after +90 rotation.
+    # colatitude 67.5 degrees, it sees the bright HDR texel after +90 rotation.
     phi, theta = map(math.radians, (202.5, 67.5))
     forward = (
         math.sin(theta) * math.cos(phi),

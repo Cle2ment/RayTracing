@@ -19,7 +19,7 @@ BASE = (0.5, 0.75, 1.0)
 METALLIC = 0.25
 EMISSIVE = (0.125, 0.0625, 0.25)
 HDR_HEADER = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n"
-P0_POINT = (4, 6)
+SOLID_TRIANGLE_PIXEL = (4, 6)
 
 
 def run(
@@ -253,9 +253,11 @@ def verify_plane(compiler: Path, exe: Path, directory: Path, black: Path) -> Non
     expect_rgb("receiver shadowed by solid MASK", shadow[3][1], EMISSIVE, 0.003)
 
 
-def verify_p0(exe: Path, packet: Path, hdr: Path, black: Path, directory: Path) -> None:
-    x, y = P0_POINT  # Solid triangle: world (2.4125, 0.4375, 0), normal +Z.
-    lit = render(exe, packet, hdr, directory / "p0-lit", 8, 8, 32_768, 0)
+def verify_instanced_scene(
+    exe: Path, packet: Path, hdr: Path, black: Path, directory: Path
+) -> None:
+    x, y = SOLID_TRIANGLE_PIXEL  # Solid triangle: world (2.4125, 0.4375, 0), normal +Z.
+    lit = render(exe, packet, hdr, directory / "instanced-scene-lit", 8, 8, 32_768, 0)
     # L is 0.25 everywhere plus one bright texel spanning polar theta=[pi/4,pi/2]
     # and azimuth phi=[pi/2,3pi/4]. For +Z, (n dot w) dOmega is
     # sin²(theta) sin(phi) dtheta dphi on this entire texel.
@@ -266,11 +268,13 @@ def verify_p0(exe: Path, packet: Path, hdr: Path, black: Path, directory: Path) 
         a * (0.25 + (bright - 0.25) * weight)
         for a, bright in zip((0.25, 0.5, 0.75), (8, 4, 2))
     )
-    print(f"P0 bright texel: measured={lit[y][x]}, expected={expected}")
-    expect_rgb("P0 solid under bright texel", lit[y][x], expected, 0.012)
-    dark = render(exe, packet, black, directory / "p0-black", 8, 8, 1, 0)
+    print(
+        f"Solid triangle under bright texel: measured={lit[y][x]}, expected={expected}"
+    )
+    expect_rgb("solid triangle under bright texel", lit[y][x], expected, 0.012)
+    dark = render(exe, packet, black, directory / "instanced-scene-black", 8, 8, 1, 0)
     if any(pixel != BLACK for row in dark for pixel in row):
-        raise ValueError("nonblack P0 output under zero environment")
+        raise ValueError("nonblack instanced-scene output under zero environment")
 
     first, repeated, different = (
         directory / name for name in ("seed", "repeat", "different")
@@ -316,7 +320,7 @@ def verify_rejections(exe: Path, packet: Path, hdr: Path, directory: Path) -> No
             and "Invalid RGBE RLE packet length" not in result.stderr
         ):
             raise ValueError(f"expected RLE packet length rejection: {result}")
-    existing = directory / "p0-lit"
+    existing = directory / "instanced-scene-lit"
     before = (existing / "linear.pfm").read_bytes()
     result = run(exe, packet, hdr, existing, 8, 8, 1, 0)
     if result.returncode != 1 or "already exists" not in result.stderr.lower():
@@ -333,13 +337,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         compiler, exe = args.compiler.resolve(), args.peanut.resolve()
-        p0 = make_fixture(compiler, directory)
+        instanced_scene = make_fixture(compiler, directory)
         hdr = directory / "environment.hdr"
         black = directory / "black.hdr"
         black.write_bytes(HDR_HEADER + b"-Y 2 +X 4\n" + bytes(32))
         verify_plane(compiler, exe, directory, black)
-        verify_p0(exe, p0, hdr, black, directory)
-        verify_rejections(exe, p0, hdr, directory)
+        verify_instanced_scene(exe, instanced_scene, hdr, black, directory)
+        verify_rejections(exe, instanced_scene, hdr, directory)
     print(
         "RTX environment: analytic Lambert radiance, MASK, outputs, seeds and rejection passed"
     )

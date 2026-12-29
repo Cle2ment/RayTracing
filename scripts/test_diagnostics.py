@@ -1,4 +1,4 @@
-"""Inspect known P0 pixels in all eight diagnostic PNGs, including camera clipping."""
+"""Check instanced-scene pixels in the diagnostic PNGs and test camera clipping."""
 
 import argparse
 import json
@@ -79,23 +79,23 @@ def verify(compiler, exe, directory):
     out = directory / "auto"
     render(exe, packet, out, 132, 110)
     # Orthographic bounds [-1.3,5.3] x [-0.25,5.25], 0.05 m per pixel.
-    p = (30, 100)  # World (0.225,0.225,0).
-    q = (115, 50)  # Mirrored instance, world (4.475,2.725,-2).
+    identity_pixel = (30, 100)  # World (0.225,0.225,0).
+    mirrored_pixel = (115, 50)  # Mirrored instance, world (4.475,2.725,-2).
     for name in ("normal", "geometric"):
-        pixel(out, name, p, (128, 128, 255))
-    pixel(out, "geometric", q, (128, 128, 0))
-    pixel(out, "normal", q, (128, 128, 255))
-    pixel(out, "barycentric", p, (140, 57, 57))
-    pixel(out, "uv", p, (57, 57, 0))
-    pixel(out, "depth", p, (255, 255, 255))
-    pixel(out, "depth", q, (1, 1, 1))
+        pixel(out, name, identity_pixel, (128, 128, 255))
+    pixel(out, "geometric", mirrored_pixel, (128, 128, 0))
+    pixel(out, "normal", mirrored_pixel, (128, 128, 255))
+    pixel(out, "barycentric", identity_pixel, (140, 57, 57))
+    pixel(out, "uv", identity_pixel, (57, 57, 0))
+    pixel(out, "depth", identity_pixel, (255, 255, 255))
+    pixel(out, "depth", mirrored_pixel, (1, 1, 1))
     pixel(out, "depth", (0, 0), (0, 0, 0))
-    pixel(out, "albedo", p, (128, 128, 128))
+    pixel(out, "albedo", identity_pixel, (128, 128, 128))
     pixel(out, "albedo", (38, 100), (255, 0, 0))
     pixel(out, "albedo", (30, 92), (0, 255, 0))
     pixel(out, "albedo", (70, 100), (137, 188, 225))
-    for name, point in [("material", (70, 100)), ("instance", q)]:
-        pixel(out, name, p, (158, 55, 121))
+    for name, point in [("material", (70, 100)), ("instance", mirrored_pixel)]:
+        pixel(out, name, identity_pixel, (158, 55, 121))
         pixel(out, name, point, (60, 110, 242))
     render(exe, packet, out, 132, 110, error="already exists")
     render(exe, packet, directory / "large", 8192, 8192, error="resolution")

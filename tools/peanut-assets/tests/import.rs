@@ -15,7 +15,7 @@ impl Fixture {
         let fixture = Self(dir);
         let python = if cfg!(windows) { "python" } else { "python3" };
         let result = Command::new(python)
-            .args(["-B", "../../test/fixtures/p0/generate.py"])
+            .args(["-B", "../../test/fixtures/instanced-scene/generate.py"])
             .arg(&fixture.0)
             .output()
             .unwrap();
@@ -69,8 +69,8 @@ impl Drop for Fixture {
 }
 
 fn verify(scene: &Scene) -> Result<()> {
-    let reference: Value =
-        serde_json::from_str(include_str!("../../../test/fixtures/p0/expected.json"))?;
+    let expected_json = include_str!("../../../test/fixtures/instanced-scene/expected.json");
+    let reference: Value = serde_json::from_str(expected_json)?;
     let expected = &reference["glb"];
     let asset = scene.asset();
     assert_eq!(asset.meshes.len(), 1);

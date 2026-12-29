@@ -13,7 +13,7 @@ xmake build peanut-assets
 $assets = "tools/peanut-assets/target/release/peanut-assets.exe"
 $peanut = "build/windows/x64/release/peanut.exe"
 $run = "build/diagnostics-" + (Get-Date -Format yyyyMMdd-HHmmss)
-python -B test/fixtures/p0/generate.py $run
+python -B test/fixtures/instanced-scene/generate.py $run
 & $assets compile "$run/double_instance.glb" "$run/double.rayscene"
 & $peanut diagnose "$run/double.rayscene" "$run/images" 960 800
 ```
@@ -127,7 +127,7 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
 对所有样本取平均，乘 `baseColor × (1 − metallic) / π`，最后加上表面自发光。
 无遮挡、法线一致的平面在常量环境 `L` 下应得到 `emissive + baseColor × (1 − metallic) × L`。
 这里不叠乘 AO，不计算镜面反射、间接光或发光三角形对其他物体的照明。
-因此纯金属在这个阶段只显示自身发光，不能以此判断最终的金属外观。
+因此在 `environment` 漫反射诊断图里，纯金属只显示自身发光。要看金属反射，请用 `render`。
 
 ## 多次反弹路径追踪
 
@@ -233,7 +233,7 @@ python -B scripts/verify_pixel_index.py --gpu $peanut
 第五项检查发光面、遮挡、间接光、镜面反射、路径终止与分批一致性。
 第六项用 OpenEXR 独立读取通道，校验线性图、分项光照、整数 ID、曝光和环境旋转。最后两项验证旧探针与像素索引。
 
-不依赖 GPU 的环境表、发光三角形和 GGX 校验可单独运行，第一项使用上文生成的 P0 样本：
+不依赖 GPU 的环境表、发光三角形和 GGX 校验可单独运行，第一项使用上文生成的 `environment.hdr`：
 
 ```powershell
 g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp RayTracing/optix/EnvironmentMap.cpp -o "$run/check-environment.exe"

@@ -24,7 +24,7 @@ int main(int argc, char** argv)
 			|| scene.materials.at(1).baseColor != rt::RGBA{0.25f, 0.5f, 0.75f, 1}
 			|| scene.materials.at(0).textures[3].image != 1
 			|| scene.images.at(0).pixels.at(0) != 128 || scene.images.at(1).pixels.at(4) != 204)
-			throw std::runtime_error("P0 scene does not match reference");
+			throw std::runtime_error("Instanced scene does not match reference");
 	}
 	catch (const std::exception& e)
 	{

@@ -17,7 +17,7 @@ xmake run peanut-editor
 也可以把场景和可选的 HDR 文件作为启动参数。下面生成项目的双实例场景，输出目录应专用于测试：
 
 ```powershell
-uv run --frozen --project scripts/golden python -B test/fixtures/p0/generate.py build/editor-fixture
+uv run --frozen --project scripts/golden python -B test/fixtures/instanced-scene/generate.py build/editor-fixture
 .\build\windows\x64\release\peanut-editor.exe build/editor-fixture/double_instance.glb build/editor-fixture/environment.hdr
 ```
 

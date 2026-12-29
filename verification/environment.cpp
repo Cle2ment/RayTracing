@@ -14,7 +14,7 @@ int main(int argc, char** argv)
 	{
 		const auto map = rt::LoadEnvironment(argv[1]);
 		if (map.width != 8 || map.height != 4 || map.texels.size() != 32)
-			throw std::runtime_error("Unexpected P0 environment shape");
+			throw std::runtime_error("Expected an 8x4 single-bright-texel environment");
 
 		// Reconstruct the exact probability of every outcome from the two
 		// branches of every alias column, independently of the stored PDF.
@@ -29,7 +29,7 @@ int main(int argc, char** argv)
 			mass[cell.alias] += (1 - keep) / mass.size();
 		}
 
-		// P0 has one bright texel at (2,1); the equatorial row boundaries
+		// The HDR fixture has one bright texel at (2,1); the equatorial row boundaries
 		// have cosines +/-sqrt(1/2) and the poles are +/-1.
 		const double pi = std::acos(-1.0);
 		const double equator = std::sqrt(0.5) * pi / 4;
@@ -48,7 +48,7 @@ int main(int argc, char** argv)
 			if (!(std::abs(cell.pdf - pdf) < 1e-7 && std::abs(mass[i] - pdf * area) < 1e-7))
 				throw std::runtime_error("Alias probabilities or solid-angle density disagree");
 		}
-		std::cout << "P0 HDR: 32 radiances, solid-angle PDFs and alias masses passed\n";
+		std::cout << "HDR bright texel: 32 radiances, solid-angle PDFs and alias masses passed\n";
 	}
 	catch (const std::exception& error)
 	{

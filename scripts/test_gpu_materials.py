@@ -107,7 +107,7 @@ def verify_images(exe: Path, packet: Path, output: Path) -> None:
     for channel in sorted(channels):
         pixel(output, channel, (0, 0), (0, 0, 0))
 
-    # Same auto framing as test_diagnostics.py: top-right texel of P0's
+    # Same auto framing as test_diagnostics.py: top-right texel of the
     # unmirrored textured triangle. Albedo/emissive are encoded for display.
     point = (38, 100)
     pixel(output, "albedo", point, (255, 0, 0))
@@ -122,10 +122,10 @@ def verify_images(exe: Path, packet: Path, output: Path) -> None:
     pixel(output, "emissive", point, (0, 0, 0))
 
 
-def verify_p0(compiler: Path, exe: Path, directory: Path) -> None:
+def verify_instance_materials(compiler: Path, exe: Path, directory: Path) -> None:
     packet = make_fixture(compiler, directory)
     front: Ray = (0.625, 0.125, 2, 0, 0, -1)
-    # P0 reflects X and scales X/Y; both rays address the same local UV.
+    # The mirrored instance reflects X and scales X/Y; both rays hit the same UV.
     mirror: Ray = (3.75, 2.375, 2, 0, 0, -1)
     back: Ray = (3.75, 2.375, -3, 0, 0, 1)
     original, mirrored, rejected = hits(exe, packet, front, mirror, back)
@@ -148,7 +148,7 @@ def verify_p0(compiler: Path, exe: Path, directory: Path) -> None:
     )
     expect(rejected, hit=False)
 
-    # Same P0 v1 object record as test_scene_trace.py; override slot 0 only
+    # Same v1 scene packet object record as test_scene_trace.py; override slot 0 only
     # on the identity instance, replacing the textured material with Solid.
     data = bytearray(packet.read_bytes())
     struct.pack_into("<I", data, 448, 1)
@@ -369,7 +369,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        verify_p0(args.compiler.resolve(), args.exe.resolve(), directory)
+        verify_instance_materials(
+            args.compiler.resolve(), args.exe.resolve(), directory
+        )
         verify_layered(args.compiler.resolve(), args.exe.resolve(), directory)
         verify_wrap(args.compiler.resolve(), args.exe.resolve(), directory)
     print("RTX materials: sampling, visibility, overrides, wrap modes and PNGs passed")

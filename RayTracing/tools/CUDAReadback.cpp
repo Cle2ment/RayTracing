@@ -1,4 +1,4 @@
-// P0: use the legacy viewport's exact scene, camera, sampling order and RGBA layout.
+// Match the sphere viewport's scene, camera, sampling order and RGBA layout for pixel comparisons.
 #include "CUDASession.h"
 #include "Camera.h"
 #include "DefaultScene.h"

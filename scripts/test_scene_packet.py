@@ -1,4 +1,4 @@
-"""Compile the real P0 fixture with Rust and check the native reader without a GPU."""
+"""Compile the instanced scene with Rust and check the native reader without a GPU."""
 
 import argparse
 import json
@@ -17,7 +17,12 @@ def compile_packet(compiler, source, destination, command="compile"):
 
 def make_fixture(compiler, directory):
     subprocess.run(
-        [sys.executable, "-B", ROOT / "test/fixtures/p0/generate.py", directory],
+        [
+            sys.executable,
+            "-B",
+            ROOT / "test/fixtures/instanced-scene/generate.py",
+            directory,
+        ],
         check=True,
         timeout=30,
     )
@@ -227,7 +232,7 @@ def verify(compiler, cxx, directory):
         bad = bytearray(data)
         struct.pack_into("<I", bad, offset, value)
         reject(bad, message)
-    print("Rust/C++ scene packet: P0 attributes and 14 corruption checks passed")
+    print("Rust/C++ scene packet: instancing and 14 corruption checks passed")
     verify_editor(compiler, cxx, directory, check, reject)
 
 

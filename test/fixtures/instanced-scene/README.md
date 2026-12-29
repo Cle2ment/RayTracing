@@ -1,13 +1,13 @@
-# P0 自制测试资产
+# 实例化场景测试资产
 
 需要 Python 3，仅用标准库。生成时会覆盖输出目录里的同名资产；`--check` 只读，逐文件检查固定字节数、SHA-256 和内容，有缺失或不一致时返回非零。`expected.json` 同时供后续求交、导入和贴图解码测试读取；`--check` 不调用渲染器或导入器。
 
 ```powershell
-python test/fixtures/p0/generate.py "test/fixtures/p0/generated"
-python test/fixtures/p0/generate.py "test/fixtures/p0/generated" --check
+python test/fixtures/instanced-scene/generate.py build/instanced-scene
+python test/fixtures/instanced-scene/generate.py build/instanced-scene --check
 ```
 
-可将 `generated` 换成构建或临时目录里的路径，无需提交生成物。
+从仓库根目录运行。生成物写入 `build/instanced-scene/`，不需要提交。
 
 | 生成物 | 用途和约定 |
 | --- | --- |
