@@ -3,12 +3,26 @@
 #include "PathTracerCore.h"
 #include "Constants.h"
 
-#ifdef PN_ISPC
-#include <ispc/PathTracer_ispc.h>
-#else
 #include <algorithm>
 #include <execution>
 #include <numeric>
+
+#ifdef PN_ISPC
+#include <ispc/PathTracer_ispc.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+
+namespace
+{
+	bool CanUseISPC()
+	{
+		// PathTracer_ispc is compiled for AVX2 only.
+		static const bool supported = ::IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != FALSE;
+		return supported;
+	}
+}
 #endif
 
 // ──────────────────────────────────────────────
@@ -25,14 +39,17 @@ void CPUBackend::OnResize(uint32_t width, uint32_t height)
 	const size_t pixelCount = static_cast<size_t>(width) * height;
 	m_AccumulationData.resize(pixelCount);
 #ifdef PN_ISPC
-	m_ISPCOutputR.resize(pixelCount);
-	m_ISPCOutputG.resize(pixelCount);
-	m_ISPCOutputB.resize(pixelCount);
-	m_ISPCOutputA.resize(pixelCount);
-#else
+	if (CanUseISPC())
+	{
+		m_ISPCOutputR.resize(pixelCount);
+		m_ISPCOutputG.resize(pixelCount);
+		m_ISPCOutputB.resize(pixelCount);
+		m_ISPCOutputA.resize(pixelCount);
+		return;
+	}
+#endif
 	m_Rows.resize(height);
 	std::ranges::iota(m_Rows, 0u);
-#endif
 }
 
 // ──────────────────────────────────────────────
@@ -51,22 +68,29 @@ void CPUBackend::Render(
 	m_ActiveCamera = &camera;
 	m_MaxBounces = maxBounces;
 	m_AccumFrameIndex = frameIndex;
+#ifdef PN_ISPC
+	const bool useISPC = CanUseISPC();
+#endif
 	if (scene.Version != m_LastBvhSceneVersion)
 	{
 		m_BVH.Build(scene);
 #ifdef PN_ISPC
-		PackISPCScene(scene);
+		if (useISPC)
+			PackISPCScene(scene);
 #endif
 		m_LastBvhSceneVersion = scene.Version;
 	}
 
 #ifdef PN_ISPC
-	if (m_LastRayDirectionsVersion != camera.GetRayDirectionsVersion())
-		PackISPCDirections(camera);
-	RenderISPC(camera, outputBuffer);
-#else
-	RenderCPUFallback(outputBuffer);
+	if (useISPC)
+	{
+		if (m_LastRayDirectionsVersion != camera.GetRayDirectionsVersion())
+			PackISPCDirections(camera);
+		RenderISPC(camera, outputBuffer);
+		return;
+	}
 #endif
+	RenderCPUFallback(outputBuffer);
 }
 
 uint32_t CPUBackend::AccumulatePixel(size_t index, const glm::vec4& sample)
@@ -201,7 +225,8 @@ void CPUBackend::RenderISPC(const Camera& camera, uint32_t* outputBuffer)
 		outputBuffer[i] = AccumulatePixel(i, sample);
 	}
 }
-#else
+#endif
+
 void CPUBackend::RenderCPUFallback(uint32_t* outputBuffer)
 {
 	std::for_each(std::execution::par, m_Rows.begin(), m_Rows.end(),
@@ -212,7 +237,6 @@ void CPUBackend::RenderCPUFallback(uint32_t* outputBuffer)
 				outputBuffer[row + x] = AccumulatePixel(row + x, PerPixel(x, y));
 		});
 }
-#endif
 
 // ──────────────────────────────────────────────
 // PerPixel / TraceRay / ClosestHit / Miss

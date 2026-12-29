@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include <stdint.h>
 
 // ──────────────────────────────────────────────
 // GPU-compatible data structures (mirror Scene.h)

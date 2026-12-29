@@ -2,163 +2,147 @@
 
 #include "OptiXDenoiser.h"
 
-#include <cuda.h>  // Driver API for context bridging
+#if !defined(PN_SHARED_OPTIX_TABLE) || !PN_SHARED_OPTIX_TABLE
+#include <optix_function_table_definition.h>
+#endif
+#include <optix_stubs.h>
 
 #include "Constants.h"
 
-// Define the global OptiX function table (required by optix_stubs.h)
-// Must be defined in exactly one translation unit.
-OptixFunctionTable g_optixFunctionTable_118 = {};
-
+#include <algorithm>
 #include <cstdio>
+#include <limits>
+#include <utility>
 
-// ── Error-checking helper ──
-
-#define OPTIX_CHECK(call) \
-    do { \
-        OptixResult res = (call); \
-        if (res != OPTIX_SUCCESS) { \
-            std::fprintf(stderr, \
-                "[OptiX] Error at %s:%d - %s (code: %d)\n", \
-                __FILE__, __LINE__, optixGetErrorString(res), \
-                static_cast<int>(res)); \
-        } \
-    } while (0)
-
-#define CUDA_CHECK(call)                                                       \
-    do {                                                                       \
-        cudaError_t _e = (call);                                               \
-        if (_e != cudaSuccess) {                                               \
-            std::fprintf(stderr, "[CUDA] Error at %s:%d — %s (code %d)\n",     \
-                         __FILE__, __LINE__, cudaGetErrorString(_e), static_cast<int>(_e)); \
-        }                                                                      \
-    } while (0)
-
-// ── RAII Lifecycle ──
-
-OptiXDenoiser::OptiXDenoiser()
+namespace
 {
-    OptixResult result = optixInit();
-    if (result != OPTIX_SUCCESS)
+    bool Check(OptixResult result, const char* operation) noexcept
     {
-        std::fprintf(stderr, "[OptiX] optixInit failed: %s\n",
-                     optixGetErrorString(result));
+        if (result == OPTIX_SUCCESS)
+            return true;
+        std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n",
+                     operation, optixGetErrorString(result), static_cast<int>(result));
+        return false;
     }
-    // Context creation is deferred to Initialize() —
-    // the Runtime API CUDA context must exist first (CUDARenderer_Init).
+
+    bool Check(cudaError_t result, const char* operation) noexcept
+    {
+        if (result == cudaSuccess)
+            return true;
+        std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n",
+                     operation, cudaGetErrorString(result), static_cast<int>(result));
+        return false;
+    }
+
+    bool Check(CUresult result, const char* operation) noexcept
+    {
+        if (result == CUDA_SUCCESS)
+            return true;
+        std::fprintf(stderr, "[OptiX] %s failed (CUDA driver code %d)\n",
+                     operation, static_cast<int>(result));
+        return false;
+    }
+
+    bool OptixReady()
+    {
+#if defined(PN_SHARED_OPTIX_TABLE) && PN_SHARED_OPTIX_TABLE
+        // Studio calls this only after TraceSession has initialized and
+        // published its first RTX frame. Do not write the shared table.
+        if (OPTIX_FUNCTION_TABLE_SYMBOL.optixDeviceContextCreate)
+            return true;
+        std::fprintf(stderr, "[OptiX] Shared function table is not initialized\n");
+        return false;
+#else
+        static const OptixResult result = optixInit();
+        return Check(result, "optixInit");
+#endif
+    }
 }
 
 OptiXDenoiser::~OptiXDenoiser() noexcept
 {
-    Cleanup();
-    if (m_optixContext)
-        optixDeviceContextDestroy(m_optixContext);
+    Cleanup(true);
 }
-
-// ── Initialize / Resize ──
 
 bool OptiXDenoiser::Initialize(uint32_t width, uint32_t height, cudaStream_t stream)
 {
-    if (width == 0 || height == 0)
+    m_valid = false;
+    if (width == 0 || height == 0 ||
+        width > (std::numeric_limits<uint32_t>::max)() / sizeof(float4) ||
+        !OptixReady())
         return false;
 
-    // ── Lazy context creation: bridge Runtime API GPU to Driver API ──
+    CUcontext current = nullptr;
+    if (!Check(cuCtxGetCurrent(&current), "cuCtxGetCurrent"))
+        return false;
+    if (!current || (m_cudaContext && current != m_cudaContext))
+    {
+        std::fprintf(stderr, "[OptiX] Initialize requires the caller's CUDA context\n");
+        return false;
+    }
+
+    if (!Cleanup())
+        return false;
+
     if (!m_optixContext)
     {
-        // Get the Runtime API's current device (CUDARenderer_Init must have been called)
-        int runtimeDevice = 0;
-        cudaError_t cudaErr = cudaGetDevice(&runtimeDevice);
-        if (cudaErr != cudaSuccess)
-        {
-            std::fprintf(stderr, "[OptiX] cudaGetDevice failed: %s\n",
-                         cudaGetErrorString(cudaErr));
+        OptixDeviceContext context = nullptr;
+        OptixDeviceContextOptions options = {};
+        if (!Check(optixDeviceContextCreate(current, &options, &context), "optixDeviceContextCreate"))
             return false;
-        }
-
-        // Bridge: Runtime API device → Driver API device → primary context
-        CUdevice cuDevice = 0;
-        CUresult cuRes = cuDeviceGet(&cuDevice, runtimeDevice);
-        if (cuRes != CUDA_SUCCESS)
-        {
-            std::fprintf(stderr, "[OptiX] cuDeviceGet failed (code %d)\n",
-                         static_cast<int>(cuRes));
-            return false;
-        }
-
-        CUcontext cuCtx = nullptr;
-        cuRes = cuDevicePrimaryCtxRetain(&cuCtx, cuDevice);
-        if (cuRes != CUDA_SUCCESS)
-        {
-            std::fprintf(stderr, "[OptiX] cuDevicePrimaryCtxRetain failed (code %d)\n",
-                         static_cast<int>(cuRes));
-            return false;
-        }
-
-        OptixDeviceContextOptions ctxOpts = {};
-        OptixResult optixRes = optixDeviceContextCreate(cuCtx, &ctxOpts, &m_optixContext);
-        if (optixRes != OPTIX_SUCCESS)
-        {
-            std::fprintf(stderr, "[OptiX] optixDeviceContextCreate failed: %s\n",
-                         optixGetErrorString(optixRes));
-            return false;
-        }
-
-        std::printf("[OptiX] Context created successfully (device %d)\n", runtimeDevice);
+        m_optixContext = context;
+        m_cudaContext = current;
     }
-
-    // ── Lazy denoiser creation: resolve width/height ──
-
-    Cleanup();  // Free previous denoiser resources
-
-    m_width  = width;
-    m_height = height;
 
     OptixDenoiserOptions opts = {};
-    opts.guideAlbedo   = 0;
-    opts.guideNormal   = 0;
-    opts.denoiseAlpha  = OPTIX_DENOISER_ALPHA_MODE_COPY;
-
-    OPTIX_CHECK(optixDenoiserCreate(
-        m_optixContext, OPTIX_DENOISER_MODEL_KIND_HDR,
-        &opts, &m_denoiser));
-
-    if (!m_denoiser) return false;
-
-    OPTIX_CHECK(optixDenoiserComputeMemoryResources(
-        m_denoiser, width, height, &m_sizes));
-
-    CUDA_CHECK(cudaMalloc(&m_dStateBuffer,  m_sizes.stateSizeInBytes));
-    CUDA_CHECK(cudaMalloc(&m_dScratchBuffer, m_sizes.withoutOverlapScratchSizeInBytes));
-    CUDA_CHECK(cudaMalloc(&m_dHdrIntensity,  sizeof(float)));
-
-    // Guard: CUDA_CHECK only prints — bail on allocation failure
-    if (!m_dStateBuffer || !m_dScratchBuffer || !m_dHdrIntensity)
+    opts.denoiseAlpha = OPTIX_DENOISER_ALPHA_MODE_COPY;
+    if (!Check(optixDenoiserCreate(m_optixContext, OPTIX_DENOISER_MODEL_KIND_HDR,
+                                  &opts, &m_denoiser), "optixDenoiserCreate") ||
+        !Check(optixDenoiserComputeMemoryResources(m_denoiser, width, height, &m_sizes),
+               "optixDenoiserComputeMemoryResources"))
     {
-        std::fprintf(stderr, "[OptiX] CUDA allocation failed — denoiser unavailable\n");
         Cleanup();
         return false;
     }
 
-    OptixResult setupRes = optixDenoiserSetup(
-        m_denoiser, reinterpret_cast<CUstream>(stream),
-        width, height,
-        reinterpret_cast<CUdeviceptr>(m_dStateBuffer),  m_sizes.stateSizeInBytes,
-        reinterpret_cast<CUdeviceptr>(m_dScratchBuffer), m_sizes.withoutOverlapScratchSizeInBytes);
-    if (setupRes != OPTIX_SUCCESS)
+    const auto scratchSize = (std::max)(m_sizes.withoutOverlapScratchSizeInBytes,
+                                        m_sizes.computeIntensitySizeInBytes);
+    if (m_sizes.stateSizeInBytes == 0 || scratchSize == 0)
     {
-        std::fprintf(stderr, "[OptiX] optixDenoiserSetup failed: %s (code: %d)\n",
-                     optixGetErrorString(setupRes), static_cast<int>(setupRes));
+        std::fprintf(stderr, "[OptiX] Invalid denoiser resource sizes\n");
         Cleanup();
         return false;
     }
 
+    if (!Check(cudaMalloc(&m_dStateBuffer, m_sizes.stateSizeInBytes), "cudaMalloc(denoiser state)") ||
+        !Check(cudaMalloc(&m_dScratchBuffer, scratchSize), "cudaMalloc(denoiser scratch)") ||
+        !Check(cudaMalloc(&m_dHdrIntensity, sizeof(float)), "cudaMalloc(HDR intensity)"))
+    {
+        Cleanup();
+        return false;
+    }
+
+    // Treat setup as potentially in flight even if its submission reports an error.
+    m_workPending = true;
+    if (!Check(optixDenoiserSetup(
+                   m_denoiser, reinterpret_cast<CUstream>(stream), width, height,
+                   reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
+                   reinterpret_cast<CUdeviceptr>(m_dScratchBuffer), scratchSize),
+               "optixDenoiserSetup") ||
+        !Check(cudaStreamSynchronize(stream), "cudaStreamSynchronize(denoiser setup)"))
+    {
+        Cleanup();
+        return false;
+    }
+    m_workPending = false;
+
+    m_width = width;
+    m_height = height;
     m_valid = true;
 
-    std::printf("[OptiX] Denoiser ready (%ux%u, %.1f MB scratch)\n",
-                width, height,
-                static_cast<float>(m_sizes.withoutOverlapScratchSizeInBytes
-                                   + m_sizes.stateSizeInBytes
-                                   + sizeof(float)) / static_cast<float>(kBytesPerMB));
+    std::printf("[OptiX] Denoiser ready (%ux%u, %.1f MB scratch)\n", width, height,
+                static_cast<float>(scratchSize + m_sizes.stateSizeInBytes + sizeof(float)) /
+                    static_cast<float>(kBytesPerMB));
     return true;
 }
 
@@ -169,62 +153,115 @@ void OptiXDenoiser::Resize(uint32_t width, uint32_t height, cudaStream_t stream)
     Initialize(width, height, stream);
 }
 
-// ── Per-Frame Denoise ──
-
-void OptiXDenoiser::Denoise(float4* d_input, float4* d_output,
-                             uint32_t width, uint32_t height,
-                             cudaStream_t stream)
+bool OptiXDenoiser::Denoise(float4* d_input, float4* d_output,
+                           uint32_t width, uint32_t height, cudaStream_t stream)
 {
-    if (!m_valid || !m_denoiser || width != m_width || height != m_height)
-        return;
+    if (!m_valid || !d_input || !d_output || width != m_width || height != m_height)
+        return false;
+
+    CUcontext current = nullptr;
+    if (!Check(cuCtxGetCurrent(&current), "cuCtxGetCurrent") || current != m_cudaContext)
+        return false;
+
+    // Scratch and intensity storage are shared by all invocations. A single
+    // stream already orders access; drain before using either from a new stream.
+    if (m_workPending && stream != m_lastStream)
+    {
+        if (!Check(cuCtxSynchronize(), "cuCtxSynchronize(denoiser stream change)"))
+        {
+            m_valid = false;
+            return false;
+        }
+        m_workPending = false;
+    }
 
     OptixImage2D inputLayer = {};
     inputLayer.data               = reinterpret_cast<CUdeviceptr>(d_input);
     inputLayer.width              = width;
     inputLayer.height             = height;
-    inputLayer.rowStrideInBytes   = width * sizeof(float4);
+    inputLayer.rowStrideInBytes   = static_cast<uint32_t>(width * sizeof(float4));
     inputLayer.pixelStrideInBytes = sizeof(float4);
     inputLayer.format             = OPTIX_PIXEL_FORMAT_FLOAT4;
 
     OptixImage2D outputLayer = inputLayer;
     outputLayer.data = reinterpret_cast<CUdeviceptr>(d_output);
 
-    // Compute HDR intensity for brightness normalization
-    OPTIX_CHECK(optixDenoiserComputeIntensity(
-        m_denoiser, reinterpret_cast<CUstream>(stream),
-        &inputLayer,
-        reinterpret_cast<CUdeviceptr>(m_dHdrIntensity),
-        reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
-        m_sizes.withoutOverlapScratchSizeInBytes));
+    m_lastStream = stream;
+    m_workPending = true;
+    if (!Check(optixDenoiserComputeIntensity(
+                   m_denoiser, reinterpret_cast<CUstream>(stream), &inputLayer,
+                   reinterpret_cast<CUdeviceptr>(m_dHdrIntensity),
+                   reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
+                   m_sizes.computeIntensitySizeInBytes),
+               "optixDenoiserComputeIntensity"))
+    {
+        m_valid = false;
+        return false;
+    }
 
     OptixDenoiserParams params = {};
-    params.blendFactor   = 0.0f;
-    params.hdrIntensity  = reinterpret_cast<CUdeviceptr>(m_dHdrIntensity);
+    params.hdrIntensity = reinterpret_cast<CUdeviceptr>(m_dHdrIntensity);
 
     OptixDenoiserGuideLayer guideLayer = {};
     OptixDenoiserLayer layer = {};
     layer.input  = inputLayer;
     layer.output = outputLayer;
 
-    OPTIX_CHECK(optixDenoiserInvoke(
-        m_denoiser, reinterpret_cast<CUstream>(stream),
-        &params,
-        reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
-        &guideLayer, &layer, 1,
-        0, 0,
-        reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
-        m_sizes.withoutOverlapScratchSizeInBytes));
+    m_valid = Check(optixDenoiserInvoke(
+                        m_denoiser, reinterpret_cast<CUstream>(stream), &params,
+                        reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
+                        &guideLayer, &layer, 1, 0, 0,
+                        reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
+                        m_sizes.withoutOverlapScratchSizeInBytes),
+                    "optixDenoiserInvoke");
+    return m_valid;
 }
 
-// ── Cleanup ──
-
-void OptiXDenoiser::Cleanup()
+bool OptiXDenoiser::Cleanup(bool destroyContext) noexcept
 {
-    if (m_dHdrIntensity)  { cudaFree(m_dHdrIntensity);  m_dHdrIntensity  = nullptr; }
-    if (m_dScratchBuffer) { cudaFree(m_dScratchBuffer); m_dScratchBuffer = nullptr; }
-    if (m_dStateBuffer)   { cudaFree(m_dStateBuffer);   m_dStateBuffer   = nullptr; }
-    if (m_denoiser)       { optixDenoiserDestroy(m_denoiser); m_denoiser = nullptr; }
     m_valid = false;
+    if (!m_optixContext)
+        return true;
+
+    CUcontext current = nullptr;
+    if (!Check(cuCtxGetCurrent(&current), "cuCtxGetCurrent(cleanup)"))
+        return false;
+    const bool pushed = current != m_cudaContext;
+    if (pushed && !Check(cuCtxPushCurrent(m_cudaContext), "cuCtxPushCurrent(cleanup)"))
+        return false;
+
+    // Drain the owning context rather than relying on a borrowed stream handle
+    // still being live. If draining fails, leave potentially in-use resources alone.
+    bool ok = !m_workPending || Check(cuCtxSynchronize(), "cuCtxSynchronize(denoiser cleanup)");
+    if (ok)
+    {
+        m_workPending = false;
+        m_lastStream = nullptr;
+        if (m_denoiser)
+            ok &= Check(optixDenoiserDestroy(std::exchange(m_denoiser, nullptr)), "optixDenoiserDestroy");
+        if (m_dHdrIntensity)
+            ok &= Check(cudaFree(std::exchange(m_dHdrIntensity, nullptr)), "cudaFree(HDR intensity)");
+        if (m_dScratchBuffer)
+            ok &= Check(cudaFree(std::exchange(m_dScratchBuffer, nullptr)), "cudaFree(denoiser scratch)");
+        if (m_dStateBuffer)
+            ok &= Check(cudaFree(std::exchange(m_dStateBuffer, nullptr)), "cudaFree(denoiser state)");
+
+        m_sizes = {};
+        m_width = m_height = 0;
+        if (destroyContext)
+        {
+            ok &= Check(optixDeviceContextDestroy(std::exchange(m_optixContext, nullptr)),
+                        "optixDeviceContextDestroy");
+            m_cudaContext = nullptr;
+        }
+    }
+
+    if (pushed)
+    {
+        CUcontext popped = nullptr;
+        ok &= Check(cuCtxPopCurrent(&popped), "cuCtxPopCurrent(cleanup)");
+    }
+    return ok;
 }
 
 #endif // PN_OPTIX

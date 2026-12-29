@@ -1,8 +1,8 @@
-# Ray Tracing: Accelerated RT Demo
+# Peanut Studio
 
 [English](/README.md) | [中文](/docs/README_zh-CN.md) | [Français](/docs/README_fr-FR.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](/LICENSE)
 
 [![Release](https://img.shields.io/github/v/release/Cle2ment/RayTracing?label=Release&color=blue)](https://github.com/Cle2ment/RayTracing/releases)
 [![Build](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml/badge.svg)](https://github.com/Cle2ment/RayTracing/actions/workflows/build.yml)
@@ -17,167 +17,73 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-## Overview
+Peanut Studio is a Windows editor and path tracer for NVIDIA RTX. Import a textured Blender export, light it with an HDR environment, edit instances and save a portable project. The editor and `peanut.exe` render the same scene with the same OptiX integrator.
 
-A real-time interactive path tracer built with C++23 on the [Peanut](https://github.com/Cle2ment/Peanut) application framework. **GPU-accelerated via NVIDIA CUDA** and **CPU-accelerated via Intel ISPC** — the entire path tracing pipeline runs on the GPU when CUDA is available, with CPU SIMD fallback via ISPC (AVX2).
+![A textured camera rendered in Peanut Studio](/screenshots/studio-camera.png)
 
-### Rendering Backends
+## Open a scene
 
-| Backend | Acceleration | When Used |
-|---------|-------------|-----------|
-| **CUDA GPU** | NVIDIA GPU (SM 7.5+) | Detected CUDA Toolkit |
-| **ISPC CPU** | AVX2 SIMD | `vendor/ispc/bin/ispc.exe` detected |
-| **C++ CPU** | `std::execution::par` multi-threaded | Fallback |
+Download `PeanutStudio-camera-example.zip` from [Releases](https://github.com/Cle2ment/RayTracing/releases). It contains two editable projects, not the application. Extract it with both `assets-*` folders intact. Drop `camera-wide.peanut` or `camera-pair.peanut` into Studio to open the corresponding view.
 
-### Architecture
+If the release includes a `PeanutStudio-*-win64.zip` application archive, extract it in full and launch `peanut-editor.exe`. Otherwise, follow the build instructions below. Keep the asset compiler, `Probe.ptx`, DLLs and licenses together. You need Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5 and OptiX 9.1, and the Vulkan runtime. Running the package does not require the build tools.
 
-| Component | CPU | GPU (CUDA) |
-|-----------|-----|------------|
-| Ray Generation | ISPC `foreach` or `std::execution::par` | CUDA kernel — one thread per pixel |
-| Ray-Sphere Intersection | Brute-force loop | `__device__` function |
-| Path Tracing (5 bounces) | GGX Microfacet BRDF | GGX Microfacet BRDF |
-| Random Number Generation | PCG Hash | PCG Hash (`__device__`) |
-| Russian Roulette | After 3 bounces | After 3 bounces |
-| Display | Peanut::Image (Vulkan) | Vulkan–CUDA external memory and semaphores, with D2H fallback |
+1. Drop a static `.glb` or `.gltf` into the window, optionally with one `.hdr`. Keep external buffers and textures beside the model in their original folders. Without an HDR file, a new session starts with neutral lighting.
+2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate**. Select a material slot on the copy and change its base color. The original keeps its material.
+3. Wait for the full preview and press `Ctrl+S`. Save as `camera.peanut` in a new folder. To move the project, copy that folder, including **all** its `assets-*` directories. Reopen the `.peanut` file on its own.
 
-**GPU Kernel Layout**: 16×16 thread blocks, one CUDA thread per pixel.
+![Two instances with different base colors, rendered at 256 samples per pixel](/screenshots/studio-pair.png)
 
-## Quick Start
+## Render a saved project
 
-Windows x64: install [Xmake](https://xmake.io/) 3.1.3 or newer, MSVC Build Tools with C++23 support and the Windows SDK. The interactive renderer also needs the [Vulkan SDK](https://vulkan.lunarg.com/) (`VULKAN_SDK`) and a Vulkan 1.3 driver with dynamic rendering and synchronization2. The CI SDK is 1.4.370.0; a 1.4 driver is not required.
+Run from the extracted directory or `build/windows/x64/release`. Use a new output name for each render. The first command uses the saved camera and sampling settings. The second overrides resolution and sampling for this render only.
+
+```powershell
+.\peanut.exe render "C:\Scenes\camera.peanut" --output camera.exr --preview camera.png
+.\peanut.exe render "C:\Scenes\camera.peanut" --width 1280 --height 960 --samples 256 --aovs --output final.exr --preview final.png
+```
+
+EXR stores linear RGB before exposure and denoising. PNG applies exposure, Reinhard tone mapping and sRGB encoding. A project supplies its own environment. For a `.rayscene` snapshot, pass `--environment` and a path to an HDR file. Neither RTX program falls back to the CPU sphere demo.
+
+## Build from source
+
+Install [Xmake](https://xmake.io/) 3.1.3 or later, MSVC Build Tools with C++23 support, the Windows SDK and Rust stable via rustup. The asset compiler is a separate CPU tool built with Cargo and its lockfile.
+
+The CI build uses CUDA Toolkit 13.5.0 (`CUDA_PATH`), [OptiX 9.1 headers](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` points to the directory containing `include`) and [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). The GUI needs a Vulkan 1.3 driver with dynamic rendering and synchronization2.
+
+The source release does not bundle drivers or developer SDKs. Obtain them from their vendors under their respective licenses.
+
+Clone recursively as shown below. GitHub’s source archives omit the Peanut and Dear ImGui submodules.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/RayTracing.git
 cd RayTracing
 .\scripts\Setup.bat
-xmake run RayTracing
+xmake run
 ```
 
-## Build & Run
+`Setup.bat` initializes missing submodules, requires CUDA and builds Studio and the CLI in Release mode. `xmake build` and `xmake run` default to `peanut-editor`. To rebuild just the CLI, use `xmake build peanut-cli`. Close running programs before rebuilding.
 
-Run the commands below from the repository root. `scripts\Setup.bat` initializes missing submodules, sets up optional ISPC acceleration and builds Release. Close the app before rebuilding.
+Xmake resolves GLM, GLFW, stb and Catch2 through xrepo and refreshes `compile_commands.json` for clangd. After changing SDKs, run `xmake f -c -m release --rt_cuda=on -y` and rebuild. Keep [Peanut](https://github.com/Cle2ment/Peanut) at the recorded commit and ImGui at the revision selected by Peanut.
 
-Xmake installs GLM 1.0.3, GLFW 3.4, stb 2026.03.18 and Catch2 3.11.0 from xrepo. Update shared package versions in both `xmake.lua` and `Peanut/xmake.lua`; only the test target links Catch2.
+## Tests and the sphere demo
 
-```powershell
-xmake f -m debug -y
-xmake build RayTracing
-xmake run RayTracing
-```
-
-### Syncing the Peanut fork
-
-Peanut follows `Cle2ment/Peanut` on `master`. Fresh recursive clones and CI use the commit recorded by RayTracing. Local builds use the current Peanut working tree without pulling or switching branches.
-
-To update a clean checkout, run these commands from the RayTracing root. If you have local work in Peanut or ImGui, finish it first.
+To run the CPU tests without NVIDIA SDKs, select the targets explicitly. The project check also needs Rust and a fixture, as described in the [editor guide](/docs/editor.md). Xmake remembers the configuration.
 
 ```powershell
-git -C Peanut switch master
-git -C Peanut pull --ff-only origin master
-git -C Peanut submodule update --init --recursive
-.\scripts\Setup.bat
-```
-
-ImGui stays at the revision selected by Peanut. After verifying the build, stage the new revision with `git add Peanut`. If you also changed Peanut, publish its commit before sharing the RayTracing update.
-
-### Acceleration and editor support
-
-Xmake remembers options. `--rt_cuda=detect` (default) checks the configured SDK, `CUDA_PATH` or `nvcc.exe` on PATH. `--rt_cuda=on` requires CUDA; use `--cuda="C:\path\to\toolkit"` to select a specific installation. NVCC compiles the device code as C++20. Choose a toolkit supporting the configured architectures, including `sm_120`.
-
-```powershell
-# CPU-only
 xmake f -m release --rt_cuda=off -y
-xmake build RayTracing
-
-# Restore auto-detection
+xmake build RayTracing_test
+xmake run RayTracing_test
+xmake build peanut-workspace-check
+xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
-xmake build RayTracing
 ```
 
-OptiX is optional (`OptiX_ROOT`, `OPTIX_PATH` or the default ProgramData installation). Setup and CI use `scripts/Install-ISPC.ps1` to download ISPC 1.30.0 and verify the archive with SHA-256. Setup preserves any existing `vendor/ispc/bin/ispc.exe`. Direct Xmake builds do not download ISPC: without it, the CPU backend uses parallel C++. Generated headers and objects live under `build/`.
+The original [sphere demo](/screenshots/example-accumulate.png) is still available with `xmake build RayTracing` and `xmake run RayTracing`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU. The CPU path uses ISPC when built with `vendor/ispc/bin/ispc.exe` and run on an AVX2-capable system, otherwise parallel C++. To install the optional compiler, run `.\scripts\Install-ISPC.ps1` before configuring.
 
-Build `RayTracing` once before opening the folder in Winc or another clangd client. Xmake refreshes the root `compile_commands.json` on build when inputs change. Keep `.clangd` in Git, not the generated database. After an SDK change, run `xmake f -c -m release -y` and rebuild.
+## Technical guides
 
-## File Structure
+- [Editor controls and RTX checks](/docs/editor.md) · [Project format and recovery](/docs/studio-project.md) · [CLI and EXR channels](/docs/rtx-diagnostics.md)
+- [Supported glTF features](/tools/peanut-assets/README.md) · [Snapshot format](/docs/scene-packet.md) · [Lean models and differential tests](/verification/README.md)
+- [Windows packaging and release checks](/docs/distribution.md) · [Third-party notices](/docs/third-party-notices.txt)
 
-```
-RayTracing/
-├── RayTracing/src/             # Application source
-│   ├── PeanutApp.cpp           # Entry point, ImGui UI, scene setup
-│   ├── Renderer.h/cpp          # Renderer (CPU/GPU/ISPC dispatch)
-│   ├── Camera.h/cpp            # FPS camera, ray direction pre-computation
-│   ├── Ray.h                   # Ray struct
-│   ├── Scene.h                 # Material, Sphere, Scene data
-│   ├── PathTracer.ispc         # ISPC SIMD path tracing kernel
-│   ├── CUDATypes.cuh           # GPU data structures
-│   ├── CUDARenderer.cuh        # GPU kernels + device functions
-│   ├── CUDARenderer.cu         # CUDA host wrappers (C linkage)
-│   ├── CUDARenderer.h          # Host C++ interface + packing helpers
-│   ├── VkCUDAInterop.h/cpp     # Vulkan-CUDA zero-copy memory sharing
-│   └── OptiXDenoiser.h/cpp     # OptiX AI denoiser integration
-├── xmake.lua                   # Build config (CUDA + ISPC + OptiX detection)
-├── scripts/
-│   ├── Setup.bat               # Release build
-│   ├── Install-ISPC.ps1        # Optional SIMD compiler setup (local + CI)
-│   └── golden/                  # Python Golden Image Test (uv managed)
-│       ├── pyproject.toml
-│       ├── test_golden.py        # SSIM/MSE regression test
-│       └── uv.lock
-├── test/golden/                 # CPU reference images
-├── RayTracing/tools/            # Headless renderer
-│   └── GoldenRenderer.cpp       # CLI CPU path tracer for CI
-├── Peanut/                     # Git submodule (independent fork, modifiable for general-purpose improvements)
-│   ├── Peanut/src/             # Peanut framework
-│   └── vendor/imgui/           # ImGui docking submodule
-├── .clangd                    # clangd + compile_commands.json
-└── .github/workflows/          # CI/CD (build, test, golden image, release)
-```
-
-## Key Bindings
-
-| Key | Action |
-|-----|--------|
-| Right Mouse + Drag | Rotate camera |
-| W/A/S/D | Move camera |
-| Q/E | Move down/up |
-| Render button | Trigger re-render |
-| Accumulate | Toggle progressive rendering |
-| Reset | Clear accumulation buffer |
-
-## Testing
-
-### Unit Tests
-```bash
-xmake build RayTracing_test && xmake run RayTracing_test
-```
-
-### Golden Image Regression
-```bash
-xmake build GoldenRenderer
-cd scripts/golden
-uv sync                    # Install deps (numpy, scikit-image, Pillow)
-uv run python test_golden.py    # Compare against golden images
-uv run python test_golden.py --generate  # Generate new golden images
-```
-CI runs golden-test in self-consistency mode: renders twice within the same run and compares SSIM.
-
-## Demonstration
-
-![Random Sampling](/screenshots/example-random.png)
-![Accumulated](/screenshots/example-accumulate.png)
-
-## Troubleshooting
-
-| Symptom | Cause | Solution |
-|---------|-------|----------|
-| `Peanut\Peanut\src\...` not found | Submodule not initialized | `git submodule update --init --recursive` |
-| Viewport is black | CUDA architecture mismatch | Check GPU supports `sm_XX` in `xmake.lua` |
-| `no kernel image is available` | nvcc not targeting your GPU | Add matching `add_cugencodes("compute_XX", "sm_XX")` in `xmake.lua` |
-
-## License
-
-MIT License. See [LICENSE](LICENSE) for details.
-
-## Copyright
-
-Copyright (c) 2026 Cle2ment
+[MIT License](/LICENSE) · Copyright (c) 2026 Cle2ment

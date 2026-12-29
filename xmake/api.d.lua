@@ -1,6 +1,5 @@
 ---@meta _
--- Xmake injects this DSL and its sandbox extensions. LuaLS only: the build
--- includes ispc.lua and clangd.lua explicitly, never this declaration file.
+-- Editor-only declarations. Xmake injects its DSL and sandbox extensions at runtime.
 
 function set_project(name) end
 function set_version(version) end
@@ -22,8 +21,11 @@ function is_plat(...) end
 function is_mode(...) end
 
 function target(name) end
+function target_end() end
 function rule(name) end
+function rule_end() end
 function set_kind(kind) end
+function set_basename(name) end
 function set_extensions(...) end
 function set_languages(...) end
 function add_requires(...) end
@@ -40,6 +42,8 @@ function add_cuflags(...) end
 function add_cugencodes(...) end
 function on_config(callback) end
 function on_load(callback) end
+function on_build(callback) end
+function on_run(callback) end
 function before_build(callback) end
 function before_buildcmd_file(callback) end
 function after_build(callback) end
@@ -49,9 +53,18 @@ function raise(message, ...) end
 function os.isfile(filename) end
 ---@return string[]
 function os.dirs(pattern) end
+---@param options? table
+---@return string[]
+function os.files(pattern, options) end
+---@param options? table
+function os.vrunv(program, argv, options) end
+---@param options? table
+function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
 function os.mkdir(directory) end
+---@param options? table
+function os.cp(source, destination, options) end
 ---@return number
 function os.mtime(filename) end
 ---@return table
@@ -70,6 +83,9 @@ function table.contains(values, value, ...) end
 path = {}
 
 -- Modules bound by import() in the project rule.
+---@overload fun(name: "core.base.option"): { get: fun(key: string): string[]|nil }
+---@param name string
+---@return table
 function import(name) end
 ---@class XmakeConfig
 ---@field builddir fun(): string
@@ -87,3 +103,7 @@ task = {}
 ---@field loadfile fun(filename: string): table
 ---@field savefile fun(filename: string, data: table): boolean
 json = {}
+
+-- These two globals are supplied by Premake, not Xmake (Peanut/PeanutExternal.lua).
+function group(name) end
+function include(directory) end

@@ -69,6 +69,7 @@ $null
 copilot*.md
 !/.github/copilot-instructions.md
 docs/language-refactoring-analysis.md
+/docs/plans/
 
 # Keep local working notes private, except for the published analysis.
 **/superpowers/**

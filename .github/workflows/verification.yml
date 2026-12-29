@@ -1,0 +1,48 @@
+name: Renderer and asset verification
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
+        with:
+          lake-package-directory: verification
+          auto-config: false
+          use-github-cache: false
+      - name: Check the proof, specification, axioms and production C++ arithmetic
+        run: python3 -B scripts/verify_pixel_index.py
+      - name: Compare the exact transport model with production shading arithmetic
+        run: python3 -B scripts/verify_transport.py
+      - name: Compare display ownership and frame acceptance with Lean
+        run: python3 -B scripts/verify_interop.py
+      - name: Compare project identities and little-endian records with Lean
+        run: python3 -B scripts/verify_project.py
+      - name: Check the CPU asset importer and compare indexing with Lean
+        working-directory: tools/peanut-assets
+        run: |
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
+          cargo +stable run --locked --example verify-indices
+      - name: Validate the Rust to C++ scene packet on CPU
+        run: python3 -B scripts/test_scene_packet.py tools/peanut-assets/target/debug/peanut-assets
+      - name: Check RGBE decoding, solid-angle densities and alias probabilities on CPU
+        run: |
+          python3 -B test/fixtures/instanced-scene/generate.py "$RUNNER_TEMP/instanced-scene"
+          g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp RayTracing/optix/EnvironmentMap.cpp -o "$RUNNER_TEMP/check-environment"
+          "$RUNNER_TEMP/check-environment" "$RUNNER_TEMP/instanced-scene/environment.hdr"
+      - name: Verify triangle light sampling and the GGX estimator on CPU
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror verification/triangle_lights.cpp RayTracing/optix/TriangleLights.cpp RayTracing/optix/ScenePacket.cpp -o "$RUNNER_TEMP/check-lights"
+          "$RUNNER_TEMP/check-lights"
+          g++ -std=c++20 -Wall -Wextra -Werror verification/bsdf.cpp -o "$RUNNER_TEMP/check-bsdf"
+          "$RUNNER_TEMP/check-bsdf"

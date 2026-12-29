@@ -1,0 +1,510 @@
+#include "DropTests.h"
+#include "ProjectSandbox.h"
+#include "../Display.h"
+#include "../Preview.h"
+#include "../Import.h"
+#include "../ViewportInput.h"
+#include "../../tools/ImageOutput.h"
+
+#include <Peanut/Application.h>
+#include <cuda_runtime_api.h>
+#include <imgui.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace
+{
+    namespace fs = std::filesystem;
+    using Clock = std::chrono::steady_clock;
+    using namespace std::chrono_literals;
+    using Pixels = std::vector<std::uint32_t>;
+    using Linear = std::vector<rt::Vec3>;
+    using PresentCallback = studio::Preview::Present;
+    constexpr unsigned kWidth = 800, kHeight = 600;
+
+    void Check(bool ok, const char* message)
+    {
+        if (!ok)
+            throw std::runtime_error(message);
+    }
+
+    void CheckCuda(cudaError_t result, const char* call)
+    {
+        if (result != cudaSuccess)
+            throw std::runtime_error(std::string(call) + ": " + cudaGetErrorString(result));
+    }
+
+    double Milliseconds(Clock::duration duration)
+    {
+        return std::chrono::duration<double, std::milli>(duration).count();
+    }
+
+    // Nearest-rank percentiles: pass a sorted, nonempty sample.
+    double Percentile(const std::vector<double>& sorted, unsigned percent)
+    {
+        return sorted[(percent * sorted.size() + 99) / 100 - 1];
+    }
+
+    void Finish(studio::Preview& preview, const studio::PreviewSettings& settings,
+        const PresentCallback& present = {})
+    {
+        const auto deadline = Clock::now() + 60s;
+        unsigned published = 0;
+        while (preview.Busy())
+        {
+            if (preview.Update(settings, present))
+                ++published;
+            if (preview.Busy())
+            {
+                Check(Clock::now() < deadline, "Preview timed out");
+                std::this_thread::sleep_for(1ms);
+            }
+        }
+        Check(published == 1, "Expected exactly one settled preview frame");
+        Check(preview.Pickable() && preview.Width() == kWidth && preview.Height() == kHeight,
+            "Settled preview is not full-resolution and pickable");
+        Check(preview.Frame().layers.size() == kWidth * kHeight, "Settled preview has missing AOVs");
+    }
+
+    const void* DeviceOutput(const rt::Frame& frame)
+    {
+        Check(frame.deviceOutput != 0 && frame.beauty.empty(), "Preview did not publish device-only beauty");
+        return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(frame.deviceOutput));
+    }
+
+    Linear ReadLinear(const void* device, std::size_t count)
+    {
+        Linear linear(count);
+        CheckCuda(cudaMemcpy(linear.data(), device, linear.size() * sizeof(rt::Vec3),
+            cudaMemcpyDeviceToHost), "cudaMemcpy(device beauty)");
+        return linear;
+    }
+
+    Linear ReadLinear(const studio::Preview& preview)
+    {
+        return ReadLinear(DeviceOutput(preview.Frame()), static_cast<std::size_t>(preview.Width()) * preview.Height());
+    }
+
+    bool SameLinear(const Linear& a, const Linear& b)
+    {
+        return a.size() == b.size() && (a.empty() ||
+            std::memcmp(a.data(), b.data(), a.size() * sizeof(rt::Vec3)) == 0);
+    }
+
+    void CheckPresentationResult(const studio::Presentation& result, bool denoise, bool interop)
+    {
+        if (result.interop != interop || !result.texture || (denoise && !result.warning.empty()))
+            throw std::runtime_error(std::string("Presentation failed: requested interop=") +
+                (interop ? "on" : "off") + ", actual=" + (result.interop ? "on" : "off") +
+                ", denoise=" + (denoise ? "on" : "off") + ", warning=" + result.warning);
+    }
+
+    double Present(studio::Display& display, const studio::Preview& preview,
+        float exposure, bool denoise, bool interop, Pixels* capture = nullptr)
+    {
+        DeviceOutput(preview.Frame());
+        const auto start = Clock::now();
+        const auto result = display.Present(preview.Frame(), preview.Width(), preview.Height(),
+            exposure, denoise, interop, capture);
+        display.Wait();
+        const auto elapsed = Milliseconds(Clock::now() - start);
+        CheckPresentationResult(result, denoise, interop);
+        if (capture)
+            Check(capture->size() == static_cast<std::size_t>(preview.Width()) * preview.Height(),
+                "RGBA8 capture has the wrong size");
+        return elapsed;
+    }
+
+    void CheckPreviewColor(const Linear& linear, const Pixels& rgba, float exposure)
+    {
+        Check(linear.size() == rgba.size(), "RGBA8 and linear image sizes differ");
+        const double gain = std::exp2(static_cast<double>(exposure));
+        for (std::size_t i = 0; i < linear.size(); ++i)
+        {
+            const auto c = linear[i];
+            if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)
+                || c.x < 0 || c.y < 0 || c.z < 0)
+                throw std::runtime_error("Invalid linear color at pixel " + std::to_string(i));
+            const auto expected = Peanut::CLI::PreviewColor(c, gain);
+            if ((rgba[i] >> 24) != 255)
+                throw std::runtime_error("Invalid alpha at pixel " + std::to_string(i));
+            for (unsigned channel = 0; channel < 3; ++channel)
+            {
+                const int actual = static_cast<int>((rgba[i] >> (8 * channel)) & 255u);
+                if (std::abs(actual - expected[channel]) > 1)
+                    throw std::runtime_error("PreviewColor differs at pixel " + std::to_string(i)
+                        + ", channel " + std::to_string(channel) + ", exposure " + std::to_string(exposure));
+            }
+        }
+    }
+
+    void CheckPresentation(studio::Display& display, const studio::Preview& preview, const Linear& original)
+    {
+        Pixels interop, readback;
+        for (float exposure : {0.f, 1.5f})
+        {
+            Present(display, preview, exposure, false, true, &interop);
+            Present(display, preview, exposure, false, false, &readback);
+            Check(interop == readback, "Raw interop and readback RGBA8 differ");
+            CheckPreviewColor(original, interop, exposure);
+
+            const auto interopMs = Present(display, preview, exposure, true, true, &interop);
+            Check(SameLinear(original, ReadLinear(preview)), "Interop denoising modified device beauty");
+            const auto readbackMs = Present(display, preview, exposure, true, false, &readback);
+            Check(SameLinear(original, ReadLinear(preview)), "Readback denoising modified device beauty");
+            Check(interop == readback, "Denoised interop and readback RGBA8 differ");
+            if (exposure == 0.f)
+                std::cout << "first_denoise_capture_interop_ms=" << interopMs
+                          << " first_denoise_capture_readback_ms=" << readbackMs << '\n';
+        }
+    }
+
+    void CheckPresentationBurst(studio::Display& display, const studio::Preview& preview)
+    {
+        constexpr std::array modes{true, true, false, true, false, false, true};
+        std::array<studio::Presentation, modes.size()> results;
+        for (std::size_t i = 0; i < modes.size(); ++i)
+            results[i] = display.Present(preview.Frame(), preview.Width(), preview.Height(),
+                i % 2 ? 1.5f : 0.f, false, modes[i]);
+        display.Wait();
+        for (std::size_t i = 0; i < modes.size(); ++i)
+            CheckPresentationResult(results[i], false, modes[i]);
+        std::cout << "burst_presentations=" << modes.size() << '\n';
+    }
+
+    void CheckPublication(studio::Display& display, studio::Preview& preview,
+        const studio::PreviewSettings& settings, const fs::path& scene, const fs::path& hdr,
+        const fs::path& alternate, const Linear& original)
+    {
+        const auto identity = preview.Identity();
+        const auto* document = preview.Document();
+        const auto* film = DeviceOutput(preview.Frame());
+        const auto& layers = preview.Frame().layers;
+        const auto hit = std::find_if(layers.begin(), layers.end(),
+            [](const auto& layer) { return layer.objectLow || layer.objectHigh; });
+        const auto pixel = hit == layers.end() ? 0u : static_cast<unsigned>(hit - layers.begin());
+        const auto picked = preview.Pick(pixel % kWidth, pixel / kWidth);
+        Pixels before, after;
+        Present(display, preview, 0.f, false, true, &before);
+
+        struct InjectedFailure : std::runtime_error { using std::runtime_error::runtime_error; };
+        preview.Load(alternate, hdr);
+        bool rejected = false;
+        try
+        {
+            Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& image) {
+                Check(image.render.width == kWidth && image.render.height == kHeight && DeviceOutput(candidate) != film
+                    && preview.Identity() == identity && preview.Document() == document,
+                    "Replacement reached the presentation callback after publication or reused the old film");
+                throw InjectedFailure("Injected presentation failure");
+            });
+        }
+        catch (const InjectedFailure&)
+        {
+            rejected = true;
+        }
+        Check(rejected && !preview.Busy() && preview.Identity() == identity && preview.Document() == document
+            && preview.SceneFile() == scene && preview.SkyFile() == hdr && DeviceOutput(preview.Frame()) == film
+            && preview.Pickable() && preview.Pick(pixel % kWidth, pixel / kWidth) == picked
+            && SameLinear(original, ReadLinear(preview)), "Failed presentation did not preserve the original preview");
+        Present(display, preview, 0.f, false, true, &after);
+        Check(before == after, "Failed presentation changed the redisplayed image");
+
+        preview.Load(alternate, hdr);
+        Check(!preview.Update(settings) && preview.Busy(), "Expected an in-flight replacement to supersede");
+        preview.Load(scene, hdr);
+        unsigned callbacks = 0;
+        const void* presentedFilm = nullptr;
+        Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& image) {
+            const auto width = image.render.width, height = image.render.height;
+            presentedFilm = DeviceOutput(candidate);
+            Check(++callbacks == 1 && preview.Identity() == identity && width == kWidth && height == kHeight
+                && presentedFilm != film && SameLinear(original, ReadLinear(presentedFilm, original.size())),
+                "Superseded replacement reached the presentation callback");
+            const auto result = display.Present(candidate, width, height, 0.f, false, true);
+            display.Wait();
+            CheckPresentationResult(result, false, true);
+        });
+        Check(callbacks == 1 && preview.Identity() > identity && preview.SceneFile() == scene
+            && preview.SkyFile() == hdr && DeviceOutput(preview.Frame()) == presentedFilm
+            && SameLinear(original, ReadLinear(film, original.size())),
+            "Resubmission did not publish only the newest replacement and preserve the old film");
+        std::cout << "publication_rollback=1 superseded_callbacks=0\n";
+    }
+
+    void TimeHotPresentation(studio::Display& display, const studio::Preview& preview, bool interop)
+    {
+        constexpr unsigned kSamples = 32;
+        Present(display, preview, 0.f, false, interop);
+        std::vector<double> samples;
+        samples.reserve(kSamples);
+        for (unsigned i = 0; i < kSamples; ++i)
+            samples.push_back(Present(display, preview, 0.f, false, interop));
+        std::sort(samples.begin(), samples.end());
+        std::cout << "hot_mode=" << (interop ? "interop" : "readback") << " samples=" << samples.size()
+                  << " p50_ms=" << Percentile(samples, 50) << " p95_ms=" << Percentile(samples, 95) << '\n';
+    }
+
+    void CopyView(studio::PreviewSettings& settings, studio::viewport::ViewInput view)
+    {
+        settings.yaw = view.yaw;
+        settings.pitch = view.pitch;
+        settings.zoom = view.zoom;
+    }
+
+    void CheckMotion(studio::Display& display, studio::Preview& preview, studio::PreviewSettings& settings)
+    {
+        const auto document = preview.Identity();
+        studio::viewport::ViewInput view;
+        std::vector<double> intervals;
+        unsigned delivered = 0;
+        const auto start = Clock::now();
+        auto previous = start;
+        for (int i = 0; i < 120; ++i)
+        {
+            std::this_thread::sleep_until(start + std::chrono::microseconds(i * 1'000'000 / 60));
+            const auto next = studio::viewport::OrbitDrag(view, 2.f, .25f, true, i == 0);
+            if (next != view)
+            {
+                view = next;
+                CopyView(settings, view);
+                preview.Motion();
+            }
+            if (preview.Update(settings))
+            {
+                Check(preview.Identity() == document && preview.Interactive()
+                    && preview.Width() == kWidth / 2 && preview.Height() == kHeight / 2,
+                    "Motion published an unexpected frame");
+                Present(display, preview, 0.f, false, true);
+                const auto now = Clock::now();
+                if (delivered++)
+                    intervals.push_back(Milliseconds(now - previous));
+                previous = now;
+            }
+        }
+        std::sort(intervals.begin(), intervals.end());
+        std::cout << "motion_steps=120 delivered=" << delivered << " interval_p95_ms=";
+        if (intervals.empty())
+            std::cout << "n/a\n";
+        else
+            std::cout << Percentile(intervals, 95) << '\n';
+        Check(delivered != 0, "Motion delivered no frames");
+
+        const auto release = Clock::now();
+        preview.Request(false);
+        Finish(preview, settings);
+        Present(display, preview, 0.f, false, true);
+        Check(preview.Identity() == document, "Motion convergence changed document identity");
+        std::cout << "settle_ms=" << Milliseconds(Clock::now() - release) << '\n';
+    }
+
+    void CheckReloads(studio::Display& display, studio::Preview& preview,
+        const studio::PreviewSettings& settings, const fs::path& scene, const fs::path& hdr,
+        const fs::path& other, const Linear& reference, const Linear& otherReference)
+    {
+        auto document = preview.Identity();
+        // Keep the orbit settings from the drag: Load must reset the camera itself.
+        for (unsigned i = 0; i < 8; ++i)
+        {
+            const bool alternate = !other.empty() && i % 2 == 0;
+            const auto& path = alternate ? other : scene;
+            preview.Load(path, hdr);
+            Finish(preview, settings);
+            Check(preview.Identity() > document && preview.SceneFile() == path && preview.SkyFile() == hdr,
+                "Reload did not publish a new document for the requested scene and environment");
+            document = preview.Identity();
+            Present(display, preview, 0.f, false, true);
+            Check(SameLinear(ReadLinear(preview), alternate ? otherReference : reference),
+                "Reload did not match the scene's independent offline beauty");
+            std::size_t freeBytes{}, totalBytes{};
+            CheckCuda(cudaMemGetInfo(&freeBytes, &totalBytes), "cudaMemGetInfo");
+            std::cout << "reload=" << i + 1 << " document=" << document
+                      << " scene=" << (alternate ? "other" : "primary")
+                      << " free_bytes=" << freeBytes << " total_bytes=" << totalBytes << '\n';
+        }
+    }
+
+    bool IsScene(const fs::path& path)
+    {
+        auto extension = path.extension().native();
+        for (auto& c : extension)
+            if (c >= L'A' && c <= L'Z')
+                c += L'a' - L'A';
+        return extension == L".rayscene";
+    }
+
+    void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
+        const studio::PreviewSettings& settings, const Linear& reference)
+    {
+        studio::test::ProjectSandbox sandbox;
+        const auto file = sandbox.root / "candidate.peanut";
+        const auto id = preview.Identity();
+        const auto* document = preview.Document();
+        const auto film = preview.Frame().deviceOutput;
+        const auto digest = display.LinearDigest(preview.Frame());
+        const auto hit = preview.Pick(kWidth / 2, kHeight / 2);
+        const auto opened = preview.OpenedSettings();
+        const auto source = preview.SourceFiles().scene;
+        auto changed = opened;
+        changed.exposure = 1.5f;
+        const auto saved = studio::SaveProject(file, preview.SourceFiles(), *document, changed);
+        const auto stillOriginal = [&] {
+            return preview.Identity() == id && preview.Document() == document
+                && preview.SourceFiles().project.empty() && preview.SourceFiles().scene == source
+                && preview.OpenedSettings() == opened && preview.Frame().deviceOutput == film;
+        };
+        struct Rejected {};
+        Pixels rgba;
+        for (bool reject : {true, false})
+        {
+            preview.Load(file, {});
+            try
+            {
+                Finish(preview, settings, [&](const rt::Frame& candidate, const studio::ProjectSettings& state) {
+                    Check(stillOriginal() && state == changed && candidate.deviceOutput != film
+                        && display.LinearDigest(candidate) == digest, "Project was published before presentation");
+                    if (reject)
+                        throw Rejected{};
+                    const auto result = display.Present(candidate, kWidth, kHeight, state.exposure, false, true, &rgba);
+                    display.Wait();
+                    CheckPresentationResult(result, false, true);
+                });
+                Check(!reject, "The failed project was accepted");
+            }
+            catch (const Rejected&)
+            {
+                Check(reject && stillOriginal() && !preview.Busy() && !preview.Loading() && preview.Pickable()
+                    && preview.Pick(kWidth / 2, kHeight / 2) == hit && display.LinearDigest(preview.Frame()) == digest,
+                    "Failed project presentation lost the active document, film or picks");
+            }
+        }
+        Check(preview.Identity() > id && preview.SourceFiles().project == saved.project
+            && preview.SourceFiles().revision == saved.revision && preview.OpenedSettings() == changed
+            && SameLinear(ReadLinear(preview), reference), "New project and display did not commit together");
+        CheckPreviewColor(reference, rgba, changed.exposure);
+        Check(preview.CanSave(), "A committed revision should be saveable");
+        // A failed edit is different from a failed Open: the document now
+        // contains an edit that the last successfully presented film lacks.
+        // Use the adopted camera, not the input orbit from the preceding drag.
+        auto editing = settings;
+        static_cast<studio::ProjectSettings&>(editing) = preview.OpenedSettings();
+        auto* selected = preview.Document()->Selected();
+        Check(selected != nullptr, "No object selected for failure injection");
+        const auto position = selected->position;
+        selected->position[0] += 0.125f;
+        preview.Request();
+        Check(!preview.CanSave(), "Pending edit allowed overwriting the saved project");
+        try
+        {
+            Finish(preview, editing, [](const auto&, const auto&) { throw Rejected{}; });
+            Check(false, "Expected failed edit presentation");
+        }
+        catch (const Rejected&)
+        {
+            Check(!preview.CanSave() && !preview.Busy() && !preview.Pickable()
+                && display.LinearDigest(preview.Frame()) == digest,
+                "A failed edit can overwrite the last good project");
+        }
+        selected->position = position;
+        preview.Request();
+        Finish(preview, editing, [&](const rt::Frame& candidate, const studio::ProjectSettings& state) {
+            const auto result = display.Present(candidate, kWidth, kHeight, state.exposure, false, true);
+            display.Wait();
+            CheckPresentationResult(result, false, true);
+        });
+        Check(preview.CanSave(), "Recovered edit is still blocked");
+        Check(display.LinearDigest(preview.Frame()) == digest, "Recovered edit differs from the saved project");
+        std::cout << "project_publication_rollback=1 edit_save_guard=1 project_exposure=1.5 linear=exact\n";
+    }
+
+    void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Clock::time_point initStart)
+    {
+        // Unlike glTF import, loading compiled scenes needs no external process or temporary output.
+        Check(IsScene(scene) && (other.empty() || IsScene(other)), "Expected .rayscene inputs");
+        studio::Display display(kWidth, kHeight);
+        studio::Preview preview;
+        studio::PreviewSettings settings;
+        settings.render = {kWidth, kHeight, 8, 42, 4, 64, 0, 1, 0, true};
+        settings.targets = display.Targets();
+        preview.Load(scene, hdr);
+        Finish(preview, settings);
+        Check(preview.Document() && preview.Identity() != 0, "Initial preview has no document");
+        Present(display, preview, 0.f, false, true);
+        std::cout << "init_to_first_frame_ms=" << Milliseconds(Clock::now() - initStart) << '\n';
+
+        cudaPointerAttributes attributes{};
+        CheckCuda(cudaPointerGetAttributes(&attributes, DeviceOutput(preview.Frame())), "cudaPointerGetAttributes");
+        Check(attributes.type == cudaMemoryTypeDevice, "Frame output is not CUDA device memory");
+        CheckCuda(cudaSetDevice(attributes.device), "cudaSetDevice");
+        const auto original = ReadLinear(preview);
+        const auto ptx = studio::BinaryDirectory() / "Probe.ptx";
+        const auto reference = rt::RenderOffline(scene, hdr, ptx, settings.render).beauty;
+        Check(SameLinear(original, reference), "Device beauty differs byte-for-byte from the offline beauty");
+        const auto otherReference = other.empty() ? Linear{} : rt::RenderOffline(other, hdr, ptx, settings.render).beauty;
+        if (!other.empty())
+            std::cout << "offline_references_differ=" << !SameLinear(reference, otherReference) << '\n';
+        CheckPresentation(display, preview, original);
+        CheckPresentationBurst(display, preview);
+        TimeHotPresentation(display, preview, true);
+        TimeHotPresentation(display, preview, false);
+        CheckPublication(display, preview, settings, scene, hdr, other.empty() ? scene : other, original);
+        CheckMotion(display, preview, settings);
+        CheckReloads(display, preview, settings, scene, hdr, other, reference, otherReference);
+
+        CheckProjectPublication(display, preview, settings, reference);
+
+        // No more polling: exercise Preview's cancellation and join while Display still owns the buffers.
+        display.Wait();
+        preview.Request(false);
+        Check(!preview.Update(settings) && preview.Busy(), "Expected a pending render at shutdown");
+    }
+}
+
+int wmain(int argc, wchar_t** argv)
+{
+    const bool drop = argc >= 2 && std::wstring_view(argv[1]) == L"--drop";
+    if (drop ? (argc != 4 && argc != 5) : (argc != 3 && argc != 4))
+    {
+        std::cerr << "Usage: <display-test> scene.rayscene environment.hdr [other.rayscene]\n"
+                  << "       <display-test> --drop SHA256 (project.peanut | model.glb environment.hdr)\n";
+        return 2;
+    }
+    try
+    {
+        const auto initStart = Clock::now();
+        Peanut::Application app({"Studio display check", 800, 600});
+        ImGui::GetIO().IniFilename = nullptr;
+        if (drop)
+        {
+            std::string digest;
+            for (const wchar_t c : std::wstring_view(argv[2]))
+            {
+                Check(c < 128, "Expected an ASCII digest");
+                digest += static_cast<char>(c);
+            }
+            const std::vector<fs::path> files(argv + 3, argv + argc);
+            studio::test::CheckDrop(app, files, digest);
+        }
+        else
+            Run(argv[1], argv[2], argc == 4 ? fs::path(argv[3]) : fs::path{}, initStart);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "Studio display check: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "Studio display check passed\n";
+    return 0;
+}

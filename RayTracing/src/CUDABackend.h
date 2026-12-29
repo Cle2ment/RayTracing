@@ -3,27 +3,12 @@
 #ifdef PN_CUDA
 
 #include "IRenderBackend.h"
-
-#include "VkCUDAInterop.h"  // Must precede CUDARenderer.h — defines CUDART_VERSION so float3 guard works
-#include "CUDARenderer.h"
-#include "BVH.h"
-
-#ifdef PN_OPTIX
-#include "OptiXDenoiser.h"
-#endif
+#include "CUDASession.h"
+#include "VkCUDAInterop.h"
 
 #include <memory>
-#include <vector>
-#include <cstdint>
 
-#include <glm/glm.hpp>
-
-struct Scene;
-class Camera;
-
-/// GPU (CUDA) rendering backend. Implements IRenderBackend.
-/// Owns all device-side resources: CUDA state, interop buffers, OptiX denoiser.
-/// Extracted from Renderer to support IRenderBackend abstraction (MOD-02b CPU fallback).
+/// Viewport adapter. The CUDA session can also run without Vulkan.
 class CUDABackend : public IRenderBackend
 {
 public:
@@ -33,13 +18,12 @@ public:
 #endif
 	bool EnableInterop = true;
 
-	CUDABackend();
+	CUDABackend() = default;
 	~CUDABackend() noexcept override;
 
 	[[nodiscard]] bool IsValid() const noexcept
 	{
-		return !m_InteropFailed && m_ViewportSizeValid
-			&& m_CUDAState != nullptr && CUDARenderer_IsReady(m_CUDAState.get());
+		return !m_Failed && m_Session.IsValid();
 	}
 
 	CUDABackend(const CUDABackend&) = delete;
@@ -64,46 +48,17 @@ public:
 	void SetDestinationImage(VkImage image) noexcept { m_DestinationImage = image; }
 
 private:
-	// ── Scene upload (host → GPU packing + cudaMemcpy) ──
-	void UploadSceneToGPU(const Scene& scene);
-	void UploadSceneAndBVHIfChanged(const Scene& scene);
-
-	// ── Vulkan interop output ──
 	void FailInterop(const char* reason) noexcept;
 	void SubmitInteropFrame(cudaStream_t stream);
 	void ResetInterop() noexcept;
 
-	// ── CUDA state ──
-	std::unique_ptr<CUDARenderState, CUDARenderStateDeleter> m_CUDAState;
+	CUDASession m_Session;
 	std::unique_ptr<VkCUDAInterop> m_Interop;
-	bool m_InteropFailed = false;
+	bool m_Failed = false;
 	bool m_InteropOutputSubmitted = false;
 	bool m_InteropLogged = false;
-
-	// ── Host-side GPU packing buffers ──
-	std::vector<GPUPackedSphere>   m_GPUSpheres;
-	std::vector<GPUPackedMaterial> m_GPUMaterials;
-	std::vector<GPUPackedBVHNode>  m_GPUBVHNodes;    // Packed BVH nodes for cudaMemcpy
-	std::vector<int>               m_GPUSphereIndices; // Sorted sphere indices for leaf resolution
-
-	// ── Dirty tracking ──
-	uint32_t m_LastSceneVersion = UINT32_MAX;  // Force first upload
-	uint64_t m_LastRayDirectionsVersion = 0;
-
-	// ── BVH ──
-	BVH m_BVH;
-
-	// ── Viewport ──
-	uint32_t m_ImageWidth  = 0;
-	uint32_t m_ImageHeight = 0;
-	bool m_ViewportSizeValid = true;
-
 	// ── Interop destination (VkImage from Peanut::Image) ──
 	VkImage m_DestinationImage = VK_NULL_HANDLE;
-
-#ifdef PN_OPTIX
-	OptiXDenoiser m_Denoiser;
-#endif
 };
 
 #endif // PN_CUDA

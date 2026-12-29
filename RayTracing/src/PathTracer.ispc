@@ -25,13 +25,13 @@ static const float kONBThreshold = 0.9999f;
 
 // ── RNG: PCG Hash (matches Renderer.cpp Utils::PCG_Hash exactly) ──
 // Use unsigned int32: PCG hash relies on unsigned overflow behavior (well-defined).
-// ISPC's unsigned int32→float conversion is efficient on modern targets (AVX2/AVX512).
+// The masked seed fits in int32, so use a signed conversion for AVX2.
 
 static inline float RandomFloat(varying unsigned int32& seed) {
     varying unsigned int32 state = seed * 747796405u + 2891336453u;
     varying unsigned int32 word  = ((state >> ((state >> 28) + 4)) ^ state) * 277803737u;
     seed = (word >> 22) ^ word;
-    return (float)(seed & 0x7fffffffu) * 2.3283064365386963e-10f;  // 1.0f / 2^31
+    return (float)(int32)(seed & 0x7fffffffu) * 2.3283064365386963e-10f;  // 1.0f / 2^32
 }
 
 static inline void RandomInUnitSphere(
@@ -144,7 +144,7 @@ static inline void SampleGGX_VNDF(
 // Returns: hitDistance (>0 = hit, <0 = miss), and sets closestSphere index
 // The quadratic: a*t^2 + b*t + c = 0  where a = dot(dir,dir) ≈ 1
 
-// ── BVH-accelerated ray traversal (stack-based, per-lane varying stack) ──
+// ── BVH-accelerated ray traversal (one stack per SIMD gang) ──
 // Uses the same BVH encoding as CPU/GPU paths:
 //   Internal: LeftFirst = left child index, Count = right child index
 //   Leaf:     LeftFirst < 0 (encoded ~begin into bvhSphereIndices), Count = sphere count
@@ -153,7 +153,7 @@ static inline float TraceRayBVH(
     varying float rayOrigX, varying float rayOrigY, varying float rayOrigZ,
     varying float rayDirX,  varying float rayDirY,  varying float rayDirZ,
     uniform float sphPosX[], uniform float sphPosY[], uniform float sphPosZ[],
-    uniform float sphRadius[], uniform int   sphMatIdx[],
+    uniform float sphRadius[],
     uniform float bvhMinX[], uniform float bvhMinY[], uniform float bvhMinZ[],
     uniform float bvhMaxX[], uniform float bvhMaxY[], uniform float bvhMaxZ[],
     uniform int   bvhLeftFirst[], uniform int bvhCount[],
@@ -173,13 +173,17 @@ static inline float TraceRayBVH(
     varying bool negY = (invY < 0.0f);
     varying bool negZ = (invZ < 0.0f);
 
-    // Per-lane varying stack (ISPC handles varying arrays efficiently)
-    varying int stack[kBVHMaxStackDepth];
-    varying int stackPtr = 0;
-    stack[stackPtr++] = 0;  // root node
+    // Visit nodes in the same left-first order for all rays. Each pending
+    // node carries the mask of rays that passed its parent's slab test.
+    uniform int stack[kBVHMaxStackDepth];
+    varying bool masks[kBVHMaxStackDepth];
+    uniform int stackPtr = 1;
+    stack[0] = 0;
+    masks[0] = true;
 
     while (stackPtr > 0) {
-        varying int nodeIdx = stack[--stackPtr];
+        --stackPtr;
+        uniform int nodeIdx = stack[stackPtr];
 
         // AABB slab test
         varying float t1x = (bvhMinX[nodeIdx] - rayOrigX) * invX;
@@ -197,19 +201,18 @@ static inline float TraceRayBVH(
         varying float tmin = max(max(t1x, t1y), t1z);
         varying float tmax = min(min(t2x, t2y), t2z);
 
-        // AABB miss — skip this node
-        if (tmin > tmax || tmax < 0.0f || tmin > hitDist)
+        varying bool active = masks[stackPtr] & !(tmin > tmax || tmax < 0.0f || tmin > hitDist);
+        if (!any(active))
             continue;
 
-        varying int leftFirst = bvhLeftFirst[nodeIdx];
-        varying int count     = bvhCount[nodeIdx];
+        uniform int leftFirst = bvhLeftFirst[nodeIdx];
+        uniform int count     = bvhCount[nodeIdx];
 
         if (leftFirst < 0) {
-            // Leaf node: intersect spheres (max 2, BVH threshold)
-            varying int first = ~leftFirst;
-            for (uniform int j = 0; j < 2; j++) {
-                if (j < count) {
-                    varying int sphereIdx = bvhSphereIndices[first + j];
+            uniform int first = ~leftFirst;
+            if (active) {
+                for (uniform int j = 0; j < count; ++j) {
+                    uniform int sphereIdx = bvhSphereIndices[first + j];
 
                     varying float ox = rayOrigX - sphPosX[sphereIdx];
                     varying float oy = rayOrigY - sphPosY[sphereIdx];
@@ -231,11 +234,11 @@ static inline float TraceRayBVH(
                 }
             }
         } else {
-            // Internal node: push children (far first, then near)
-            varying int left  = leftFirst;
-            varying int right = count;
-            stack[stackPtr++] = right;
-            stack[stackPtr++] = left;
+            // Push right first so the left child wins equal-distance ties.
+            masks[stackPtr] = active;
+            stack[stackPtr++] = count;
+            masks[stackPtr] = active;
+            stack[stackPtr++] = leftFirst;
         }
     }
 
@@ -332,7 +335,7 @@ export void ISPCRenderPixels(
                 rOrigX, rOrigY, rOrigZ,
                 rDirX, rDirY, rDirZ,
                 sphPosX, sphPosY, sphPosZ,
-                sphRadius, sphMatIdx,
+                sphRadius,
                 bvhMinX, bvhMinY, bvhMinZ,
                 bvhMaxX, bvhMaxY, bvhMaxZ,
                 bvhLeftFirst, bvhCount,
@@ -344,11 +347,23 @@ export void ISPCRenderPixels(
             if (hitDist < 0.0f)
                 break;
 
-            // ── Load hit data once (avoid repeated gathers on varying indices) ──
-            varying float hsx = sphPosX[hitObj];
-            varying float hsy = sphPosY[hitObj];
-            varying float hsz = sphPosZ[hitObj];
-            varying int   hmi = sphMatIdx[hitObj];
+            // Broadcast the sphere and material once to all lanes with the same hit.
+            varying float hsx, hsy, hsz;
+            varying float emR, emG, emB, alR, alG, alB, roughVal, metalVal;
+            foreach_unique (obj in hitObj) {
+                hsx = sphPosX[obj];
+                hsy = sphPosY[obj];
+                hsz = sphPosZ[obj];
+                uniform int mat = sphMatIdx[obj];
+                emR = matEmissionR[mat] * matEmissionPower[mat];
+                emG = matEmissionG[mat] * matEmissionPower[mat];
+                emB = matEmissionB[mat] * matEmissionPower[mat];
+                alR = matAlbedoR[mat];
+                alG = matAlbedoG[mat];
+                alB = matAlbedoB[mat];
+                roughVal = max(matRoughness[mat], kRoughnessMin);
+                metalVal = matMetallic[mat];
+            }
 
             // ── Compute hit position & normal using loaded locals ──
             varying float hitPosX = rOrigX - hsx + rDirX * hitDist;
@@ -368,14 +383,6 @@ export void ISPCRenderPixels(
             hitPosX += hsx;
             hitPosY += hsy;
             hitPosZ += hsz;
-
-            // ── Load material data once ──
-            varying float emR = matEmissionR[hmi] * matEmissionPower[hmi];
-            varying float emG = matEmissionG[hmi] * matEmissionPower[hmi];
-            varying float emB = matEmissionB[hmi] * matEmissionPower[hmi];
-            varying float alR = matAlbedoR[hmi];
-            varying float alG = matAlbedoG[hmi];
-            varying float alB = matAlbedoB[hmi];
 
             // ── Accumulate emission ──
             lightR += contribR * emR;
@@ -403,9 +410,6 @@ export void ISPCRenderPixels(
             rOrigY = hitPosY + normY * kSelfIntersectionEpsilon;
             rOrigZ = hitPosZ + normZ * kSelfIntersectionEpsilon;
 
-            // Load roughness + metallic for GGX
-            varying float roughVal = max(matRoughness[hmi], kRoughnessMin);
-            varying float metalVal = matMetallic[hmi];
             varying float a = roughVal * roughVal;
 
 

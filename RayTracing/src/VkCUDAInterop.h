@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InteropProtocol.h"
 #include <vulkan/vulkan.h>
 #include <cuda_runtime.h>
 #include <cstdint>
@@ -8,7 +9,8 @@
 class VkCUDAInterop
 {
 public:
-    struct UnrecoverableCUDAError : std::runtime_error
+    // Only capability and handle-compatibility failures permit readback.
+    struct Unavailable : std::runtime_error
     {
         using std::runtime_error::runtime_error;
     };
@@ -25,6 +27,7 @@ public:
     // before submitting the corresponding Vulkan wait.
     void WaitBeforeCUDAWrite(cudaStream_t stream);
     void SignalCUDAReady(cudaStream_t stream);
+    void ConfirmCUDAReady(); // Only after successful compute-stream synchronization.
     void SubmitUpload(VkImage destination);
     [[nodiscard]] VkResult WaitForSubmission() noexcept;
 
@@ -59,5 +62,5 @@ private:
     VkCommandPool m_CommandPool = VK_NULL_HANDLE;
     VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
     VkFence m_Fence = VK_NULL_HANDLE;
-    bool m_SubmissionPending = false;
+    rt::display::BufferState m_BufferState = rt::display::BufferState::Initial;
 };
