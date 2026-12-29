@@ -1,14 +1,7 @@
 name: Setup Build Dependencies
 description: >
-  Cache + install CUDA 13.5.0, Vulkan SDK 1.4.370.0, OptiX SDK 9.1.
-  Sets CUDA_PATH, VULKAN_SDK, OptiX_ROOT environment variables.
-  OptiX download is best-effort — build continues without denoiser if unavailable.
-
-inputs:
-  setup-optix:
-    description: Whether to attempt OptiX SDK setup
-    required: false
-    default: 'true'
+  Install CUDA 13.5.0, Vulkan 1.4.370.0 and pinned OptiX 9.1 headers for Studio.
+  Set CUDA_PATH, VULKAN_SDK and OptiX_ROOT. Only legacy ISPC is optional.
 
 runs:
   using: composite
@@ -57,48 +50,28 @@ runs:
         }
         "VULKAN_SDK=$installRoot" >> $env:GITHUB_ENV
 
-    # ── OptiX Denoiser SDK (best-effort) ──
-    # Minimal install: only include/ + lib/ needed for WL_OPTIX build.
-    # Runtime nvoptix.dll ships with NVIDIA driver — not bundled.
-    #
-    # To enable OptiX in CI (one-time setup):
-    # 1. Download OptiX SDK 9.1 from https://developer.nvidia.com/designworks/optix/downloads
-    # 2. Zip only the include/ and lib/ directories → optix-sdk-minimal.zip
-    # 3. Create a GitHub Release with tag "ci-deps" (mark as pre-release)
-    # 4. Upload optix-sdk-minimal.zip to that release
-    # 5. Re-run this workflow — cache auto-populates thereafter
-    - name: Cache OptiX SDK
-      if: inputs.setup-optix == 'true'
-      id: cache-optix
-      uses: actions/cache@v4
+    # Build against NVIDIA's pinned public headers, not a repackaged SDK.
+    - name: Check out OptiX 9.1 headers
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       with:
-        path: C:\OptiXSDK
-        key: optix-sdk-9.1.0-windows-2025-vs2026-v1
+        repository: NVIDIA/optix-dev
+        ref: f1f6dd803f3159992d248178f6e09421c6eb8b6d # v9.1.0
+        path: build/optix-dev
+        persist-credentials: false
 
-    - name: Download OptiX SDK
-      if: inputs.setup-optix == 'true' && steps.cache-optix.outputs.cache-hit != 'true'
+    - name: Verify OptiX host and device headers
       shell: pwsh
       run: |
-        try {
-          gh release download ci-deps --pattern "optix-sdk-minimal.zip" --dir "$env:RUNNER_TEMP" --clobber
-          Expand-Archive "$env:RUNNER_TEMP\optix-sdk-minimal.zip" -DestinationPath "C:\OptiXSDK"
-          Write-Host "OptiX SDK downloaded from ci-deps release"
-        } catch {
-          Write-Host "OptiX SDK not available — build will proceed without denoiser"
+        $root = Join-Path $env:GITHUB_WORKSPACE 'build\optix-dev'
+        foreach ($name in 'optix.h', 'optix_stubs.h', 'optix_device.h', 'optix_function_table_definition.h') {
+          if (!(Test-Path -LiteralPath "$root\include\$name" -PathType Leaf)) {
+            throw "Missing OptiX header: $name"
+          }
         }
-      env:
-        GH_TOKEN: ${{ github.token }}
-
-    - name: Set OptiX Environment
-      if: inputs.setup-optix == 'true'
-      shell: pwsh
-      run: |
-        if (Test-Path "C:\OptiXSDK\include\optix.h") {
-          echo "OptiX_ROOT=C:\OptiXSDK" >> $env:GITHUB_ENV
-          Write-Host "OptiX SDK detected — WL_OPTIX will be enabled"
-        } else {
-          Write-Host "OptiX SDK not detected — WL_OPTIX will be disabled"
+        if (!(Select-String -LiteralPath "$root\include\optix.h" -Pattern '^#define\s+OPTIX_VERSION\s+90100\s*$' -Quiet)) {
+          throw 'Expected OptiX 9.1 headers'
         }
+        "OptiX_ROOT=$root" >> $env:GITHUB_ENV
 
     # ── ISPC (CPU SIMD compiler, best-effort) ──
     # Cache the original ZIP so the installer can verify it on every cache hit.

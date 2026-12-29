@@ -21,14 +21,14 @@ function Get-VerifiedFile($path, $name, $sha256) {
     return $dest
 }
 
-$manifest = Get-VerifiedFile "redistrib_$version.json" 'manifest.json' $manifestHash
+$manifest = Get-VerifiedFile -Path "redistrib_$version.json" -Name 'manifest.json' -Sha256 $manifestHash
 $release = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
 if ($release.release_label -ne $version) { throw "Expected CUDA $version" }
 
 foreach ($name in 'cuda_nvcc', 'cuda_crt', 'cuda_cudart', 'libnvvm', 'cccl') {
     $component = $release.$name.'windows-x86_64'
-    $archive = Get-VerifiedFile $component.relative_path "$name.zip" $component.sha256
-    Write-Host "Extracting $name $($release.$name.version)"
+    $archive = Get-VerifiedFile -Path $component.relative_path -Name "$name.zip" -Sha256 $component.sha256
+    Write-Information -MessageData "Extracting $name $($release.$name.version)" -InformationAction Continue
     & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $cuda --strip-components 1
     if ($LASTEXITCODE) { throw "Failed to extract $name" }
     Rename-Item -LiteralPath "$cuda\LICENSE" -NewName "LICENSE-$name"

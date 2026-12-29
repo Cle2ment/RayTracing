@@ -8,7 +8,7 @@ on:
       - '.clangd'
       - 'README.md'
       - 'AGENTS.md'
-      - 'docs/**'
+      - 'docs/**/*.md'
       - '.github/scripts/**'
       - '.github/workflows/translate-readme.yml'
       - '.github/workflows/opencode*.yml'
@@ -19,7 +19,7 @@ on:
       - '.clangd'
       - 'README.md'
       - 'AGENTS.md'
-      - 'docs/**'
+      - 'docs/**/*.md'
       - '.github/copilot-instructions.md'
       - '.github/scripts/**'
       - '.github/workflows/translate-readme.yml'
@@ -28,25 +28,21 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  build:
-    name: Build (${{ matrix.configuration }})
+  debug:
+    name: Build (Debug)
     runs-on: windows-2025-vs2026
-
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [ Debug, Release ]
-
-    steps:
+    env:
+      CONFIGURATION: debug
+    steps: &studio-steps
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           submodules: recursive
+          persist-credentials: false
 
-      # ── Build Dependencies: CUDA 13.5.0 + Vulkan 1.4 + OptiX (best-effort) ──
       - name: Setup Build Dependencies
         uses: ./.github/actions/setup-deps
 
@@ -62,113 +58,69 @@ jobs:
         with:
           arch: amd64
 
-      - name: Build and verify ${{ matrix.configuration }}
-        id: build
+      - name: Build Studio, CLI, device code and legacy example
         shell: pwsh
         run: |
-          $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
-          xmake f -m $mode --rt_cuda=on -y
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-          $buildDir = "build/windows/x64/$mode"
-          if (-not (Test-Path "$buildDir/RayTracing.exe" -PathType Leaf)) {
-            throw "Missing $mode executable in $buildDir"
+          $mode = $env:CONFIGURATION
+          if ($mode -eq 'release') {
+            ./scripts/Package-Studio.ps1 -Destination build/studio
+            ./scripts/Test-StudioPackage.ps1 -Directory build/studio -ExpectedCommit $env:GITHUB_SHA
+          } else {
+            xmake f -m $mode --rt_cuda=on -y
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            foreach ($target in 'peanut-editor', 'peanut-cli', 'RayTracing') {
+              xmake build $target
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+          foreach ($target in 'peanut-editor-check', 'peanut-display-check') {
+            xmake build $target
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $bin = "build/windows/x64/$mode"
+          foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'RayTracing.exe') {
+            if (!(Get-Item -LiteralPath "$bin/$name" -ErrorAction Stop).Length) {
+              throw "Empty $mode artifact: $name"
+            }
           }
           $commands = Get-Content compile_commands.json -Raw | ConvertFrom-Json
-          $cuda = $commands | Where-Object { $_.file -like '*CUDARenderer.cu' }
-          if (-not $cuda -or $cuda.arguments[0] -ne "$env:CUDA_PATH\bin\nvcc.exe") {
-            throw "Expected CUDARenderer.cu to use the verified CUDA toolchain"
-          }
-          "build_dir=$buildDir" >> $env:GITHUB_OUTPUT
-
-      - name: Compile the headless RTX probe when the OptiX SDK is available
-        if: github.ref == 'refs/heads/dev' || github.event_name == 'pull_request'
-        shell: pwsh
-        run: |
-          if (-not $env:OptiX_ROOT) {
-            Write-Host "::notice::OptiX SDK unavailable; skipping peanut-cli and Probe.ptx"
-            exit 0
-          }
-          xmake build peanut-cli
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in 'peanut.exe', 'Probe.ptx') {
-            if (-not (Test-Path "${{ steps.build.outputs.build_dir }}/$name" -PathType Leaf)) {
-              throw "Missing RTX artifact: $name"
+          foreach ($source in 'CUDARenderer.cu', 'DisplayKernel.cu') {
+            $entry = $commands | Where-Object { $_.file -like "*$source" } | Select-Object -First 1
+            if (!$entry -or $entry.arguments[0] -ne "$env:CUDA_PATH\bin\nvcc.exe") {
+              throw "Expected $source to use the verified CUDA toolchain"
             }
           }
 
-      # ── Bundle runtime DLLs into build output (Release only) ──
-      - name: Collect Runtime DLLs (Release)
-        if: matrix.configuration == 'Release'
+      # GitHub expression comparisons ignore case. Require the exact approved
+      # branch and value before an artifact leaves the runner.
+      - name: Check distribution scope
+        if: env.CONFIGURATION == 'release'
+        id: distribution
+        env:
+          APPROVAL: ${{ vars.PEANUT_DISTRIBUTION_APPROVED }}
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Continue"
-          $buildDir = "${{ steps.build.outputs.build_dir }}"
-
-          # Vulkan runtime — search SDK tree (CI), then System32 (driver fallback)
-          $vulkanDll = Get-ChildItem "$env:VULKAN_SDK" -Recurse -Filter "vulkan-1.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $vulkanDll) {
-            $vulkanDll = Get-ChildItem "C:\Windows\System32" -Filter "vulkan-1.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-          }
-          if ($vulkanDll) {
-            Copy-Item $vulkanDll.FullName $buildDir\
-            Write-Host "Bundled: vulkan-1.dll (from $($vulkanDll.DirectoryName))"
-          } else {
-            Write-Warning "vulkan-1.dll not found — user will need Vulkan runtime installed"
+          if ($env:GITHUB_REF -ceq 'refs/heads/master' -and $env:APPROVAL -ceq 'true' -and
+              $env:GITHUB_EVENT_NAME -cin 'push', 'workflow_dispatch') {
+            'approved=true' >> $env:GITHUB_OUTPUT
           }
 
-          # CUDA 13.5 places the x64 runtime under bin\x64.
-          $cudaRuntime = Join-Path $env:CUDA_PATH "bin\x64\cudart64_13.dll"
-          if (-not (Test-Path -LiteralPath $cudaRuntime -PathType Leaf)) {
-            throw "CUDA runtime DLL not found at $cudaRuntime"
-          }
-          Copy-Item -LiteralPath $cudaRuntime -Destination $buildDir -ErrorAction Stop
-          Write-Host "Bundled: cudart64_13.dll"
-
-          # MSVC runtime (vcruntime + msvcp)
-          try {
-            $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-            $redistDirs = Get-ChildItem "$vsPath\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
-            $redistDir = $redistDirs | Select-Object -First 1
-            if ($redistDir) {
-              $crtDir = "$($redistDir.FullName)\x64\Microsoft.VC143.CRT"
-              if (Test-Path "$crtDir\vcruntime140.dll") {
-                Copy-Item "$crtDir\vcruntime140.dll" $buildDir\
-                Copy-Item "$crtDir\msvcp140.dll" $buildDir\
-                Write-Host "Bundled: vcruntime140.dll, msvcp140.dll"
-              }
-            }
-          } catch {
-            Write-Warning "MSVC runtime DLL collection failed: $_"
-          }
-
-          # ── Build metadata (for CD verification) ──
-          $buildDate  = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $wlCuda     = [bool](Test-Path env:CUDA_PATH)
-          $wlOptix    = Test-Path "C:\OptiXSDK\include\optix.h"
-          $wlIspc     = Test-Path "vendor\ispc\bin\ispc.exe"
-          $commitSha  = (git rev-parse --short HEAD) ?? "unknown"
-
-          $metaPath = Join-Path $buildDir "build-info.txt"
-          @" 
-          build_date=$buildDate
-          wl_cuda=$wlCuda
-          cuda_toolkit_version=$env:CUDA_TOOLKIT_VERSION
-          wl_optix=$wlOptix
-          wl_ispc=$wlIspc
-          commit_sha=$commitSha
-          "@.Trim() | Out-File $metaPath -Encoding UTF8
-          Write-Host "build-info.txt written: CUDA=$wlCuda, OptiX=$wlOptix, ISPC=$wlIspc"
-
-      - name: Upload Build Artifacts
-        if: matrix.configuration == 'Release'
-        uses: actions/upload-artifact@v4
+      - name: Upload the verified Studio package
+        if: steps.distribution.outputs.approved == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: RayTracing-Release
-          path: ${{ steps.build.outputs.build_dir }}/
+          name: PeanutStudio-Release
+          path: build/studio/
           if-no-files-found: error
+
+  # Keep the payload on its builder until all other checks have passed.
+  release:
+    name: Build (Release)
+    needs: [debug, test, golden-test]
+    runs-on: windows-2025-vs2026
+    env:
+      CONFIGURATION: release
+    steps: *studio-steps
 
   # ── Unit Tests (GLM + Catch2, no CUDA/OptiX/Vulkan needed) ──
   test:
@@ -182,7 +134,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -197,11 +149,30 @@ jobs:
       - name: Build and Run Tests
         shell: pwsh
         run: |
-          xmake f -m ${{ matrix.configuration }} --rt_cuda=off -y
+          $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
+          xmake f -m $mode --rt_cuda=off -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build RayTracing_test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake run RayTracing_test
+
+      - name: Check editing and portable projects without a GPU
+        shell: pwsh
+        run: |
+          $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
+          $bin = "build/windows/x64/$mode"
+          $fixtures = Join-Path $env:RUNNER_TEMP 'instanced-scene'
+          python -B test/fixtures/instanced-scene/generate.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake build peanut-workspace-check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin/peanut-workspace-check.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake build peanut-project-check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin/peanut-assets.exe" compile "$fixtures/double_instance.glb" "$fixtures/double.rayscene"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin/peanut-project-check.exe" "$fixtures/double_instance.glb" "$fixtures/environment.hdr" "$fixtures/double.rayscene"
 
   # ── Golden Image Regression Test (CPU-only, Python + uv) ──
   golden-test:
@@ -210,7 +181,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -227,7 +198,8 @@ jobs:
 
       - name: Install Python Dependencies
         shell: pwsh
-        run: cd scripts/golden && uv sync
+        working-directory: scripts/golden
+        run: uv sync --frozen
 
       - name: Build GoldenRenderer
         shell: pwsh
@@ -238,15 +210,5 @@ jobs:
 
       - name: Run Golden Image Test
         shell: pwsh
-        run: cd scripts/golden && uv run python test_golden.py --ci
-
-  # ── CD: trigger release workflow after successful build on master ──
-  release:
-    name: Trigger CD Release
-    needs: [build, test, golden-test]
-    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-    uses: ./.github/workflows/release.yml
-    permissions:
-      contents: write
-    with:
-      build-run-id: ${{ github.run_id }}
+        working-directory: scripts/golden
+        run: uv run --frozen python test_golden.py --ci
