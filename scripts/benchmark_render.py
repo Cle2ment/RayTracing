@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 from test_render import colors, read_exr
 
-PHASES = ("load_ms", "setup_ms", "gas_ms", "ias_ms", "upload_ms", "first_ms")
+TIMING_KEYS = ("load_ms", "setup_ms", "gas_ms", "ias_ms", "upload_ms", "first_ms")
 DEVICE = re.compile(r"^\[OptiX\] device=(.+?) SDK=(\S+)\s*$", re.MULTILINE)
 
 
@@ -38,7 +38,7 @@ def telemetry(stdout: str, warm: int) -> dict[str, Any]:
     frames = data.get("frames_ms")
     if not isinstance(frames, list) or len(frames) != 1 + warm:
         raise ValueError(f"expected {1 + warm} BENCH frame times, got {frames!r}")
-    for label, value in [(key, data.get(key)) for key in PHASES] + [
+    for label, value in [(key, data.get(key)) for key in TIMING_KEYS] + [
         ("frames_ms", ms) for ms in frames
     ]:
         if (
@@ -183,9 +183,9 @@ def benchmark(args: argparse.Namespace) -> None:
     summary = {
         "hardware": reference["hardware"],
         "performance": performance(runs, args.width * args.height * args.samples),
-        "phases": {
+        "render_metrics": {
             key: stats([run["bench"][key] for run in runs])
-            for key in (*PHASES, "peak_bytes", "rays")
+            for key in (*TIMING_KEYS, "peak_bytes", "rays")
         },
         "quality": quality,
     }
