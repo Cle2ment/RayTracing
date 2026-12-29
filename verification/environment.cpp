@@ -1,4 +1,4 @@
-#include "../RayTracing/optix/EnvironmentMap.h"
+#include "../src/rtx/EnvironmentMap.h"
 
 #include <array>
 #include <cmath>

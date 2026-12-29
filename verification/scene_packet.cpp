@@ -1,4 +1,4 @@
-#include "../RayTracing/optix/ScenePacket.h"
+#include "../src/rtx/ScenePacket.h"
 
 #include <iostream>
 #include <stdexcept>

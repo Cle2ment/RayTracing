@@ -1,4 +1,4 @@
-#include "../RayTracing/src/InteropProtocol.h"
+#include "../src/gpu/InteropProtocol.h"
 
 #include <iostream>
 

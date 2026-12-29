@@ -28,9 +28,9 @@ bin-int/
 nvcc_temp/
 
 # ─── ISPC Generated ───
-RayTracing/src/PathTracer.ispc.obj
-RayTracing/src/PathTracer_ispc.h
-RayTracing/src/PathTracer_ispc_*.h
+examples/spheres/src/PathTracer.ispc.obj
+examples/spheres/src/PathTracer_ispc.h
+examples/spheres/src/PathTracer_ispc_*.h
 
 # ─── IDE & Editor ───
 .cache/

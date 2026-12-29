@@ -84,8 +84,10 @@ jobs:
             }
           }
           $commands = Get-Content compile_commands.json -Raw | ConvertFrom-Json
-          foreach ($source in 'CUDARenderer.cu', 'DisplayKernel.cu') {
-            $entry = $commands | Where-Object { $_.file -like "*$source" } | Select-Object -First 1
+          foreach ($source in 'examples/spheres/src/CUDARenderer.cu', 'src/editor/DisplayKernel.cu') {
+            $entry = $commands | Where-Object {
+              ('/' + $_.file.Replace('\', '/')) -like "*/$source"
+            } | Select-Object -First 1
             if (!$entry -or $entry.arguments[0] -ne "$env:CUDA_PATH\bin\nvcc.exe") {
               throw "Expected $source to use the verified CUDA toolchain"
             }

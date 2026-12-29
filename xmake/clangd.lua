@@ -13,8 +13,8 @@ rule("rt.clangd")
         local staging = path.join(config.builddir(), ".gens", "clangd")
         local sources = {}
         local device_entries = {}
-        local launch_params = "RayTracing/optix/LaunchParams.h"
-        local cuda_headers = os.files("RayTracing/src/*.cuh")
+        local launch_params = "src/rtx/LaunchParams.h"
+        local cuda_headers = os.files("examples/spheres/src/*.cuh")
         table.join2(sources, cuda_headers)
         for _, target in pairs(project.targets()) do
             table.join2(sources, (target:sourcefiles()))
@@ -53,7 +53,7 @@ rule("rt.clangd")
                     table.insert(headless, entry)
                 end
                 -- Use the RTX host flags for this shared header, not a CPU-only inference.
-                if ("/" .. entry.file:gsub("\\", "/")):match("/RayTracing/optix/TraceSession%.cpp$") then
+                if ("/" .. entry.file:gsub("\\", "/")):match("/src/rtx/TraceSession%.cpp$") then
                     local header_args = {}
                     for i, arg in ipairs(args) do
                         header_args[i] = arg == entry.file and launch_params or arg

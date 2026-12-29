@@ -1,4 +1,4 @@
-#include "../RayTracing/optix/PixelIndex.h"
+#include "../src/rtx/PixelIndex.h"
 
 #include <iostream>
 

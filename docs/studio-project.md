@@ -28,7 +28,7 @@ Studio 直接打开 `.rayscene`，或 Studio 和 CLI 打开引用这种快照的
 
 ## PNSTUDIO v1
 
-读写顺序见 [Project.cpp](../RayTracing/editor/Project.cpp)，文件操作见 [ProjectFiles.cpp](../RayTracing/editor/ProjectFiles.cpp)。整数默认小端 `u32`；下文的 ID、来源和父级为 `u64`。浮点为有限的 IEEE 754 小端 `f32`。无填充，数组以元素数开头，字符串以 UTF-8 字节数开头，不带终止符。单个字符串最多 32,767 字节，不含 NUL，工程含校验和最多 128 MiB。
+读写顺序见 [Project.cpp](../src/project/Project.cpp)，文件操作见 [ProjectFiles.cpp](../src/project/ProjectFiles.cpp)。整数默认小端 `u32`；下文的 ID、来源和父级为 `u64`。浮点为有限的 IEEE 754 小端 `f32`。无填充，数组以元素数开头，字符串以 UTF-8 字节数开头，不带终止符。单个字符串最多 32,767 字节，不含 NUL，工程含校验和最多 128 MiB。
 
 | 顺序 | 字段 |
 | --- | --- |

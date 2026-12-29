@@ -1,12 +1,12 @@
 # clang-cl otherwise treats MSVC's /std:c++23 as C++14 on some LLVM versions.
 If:
-  PathMatch: 'RayTracing/.*\.(cpp|h)'
+  PathMatch: '(src|examples/spheres|test/studio)/.*\.(cpp|h)'
 CompileFlags:
   Remove: ['/std:*']
   Add: ['/clang:-std=c++23']
 ---
 If:
-  PathMatch: 'RayTracing/.*\.cu(h)?'
+  PathMatch: '(src|examples/spheres|test/studio)/.*\.cu(h)?'
 CompileFlags:
   # NVCC generates multiple architectures; clangd parses one representative target.
   Compiler: clang++

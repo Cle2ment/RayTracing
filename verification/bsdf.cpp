@@ -1,4 +1,4 @@
-#include "../RayTracing/optix/Bsdf.h"
+#include "../src/rtx/Bsdf.h"
 
 #include <algorithm>
 #include <array>

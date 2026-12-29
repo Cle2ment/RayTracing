@@ -1,5 +1,5 @@
 -- OptiX loads PTX at runtime. Do not link the device programs into the CUDA
--- executable or add them to the legacy RayTracing/src glob.
+-- executable or add them to the sphere demo source glob.
 rule("rt.optix_ptx")
     before_build(function (target)
         import("core.project.depend")

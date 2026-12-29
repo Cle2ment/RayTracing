@@ -1,4 +1,4 @@
-#include "../RayTracing/editor/ProjectProtocol.h"
+#include "../src/project/ProjectProtocol.h"
 
 #include <iostream>
 #include <vector>

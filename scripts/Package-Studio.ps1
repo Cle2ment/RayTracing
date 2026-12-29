@@ -40,12 +40,16 @@ try {
 }
 
 $commands = Get-Content -LiteralPath "$root\compile_commands.json" -Raw | ConvertFrom-Json
-$legacy = $commands | Where-Object { $_.file -like '*CUDARenderer.cu' -and
-    $_.arguments -contains '-DPN_PLATFORM_WINDOWS' } | Select-Object -First 1
-$studio = $commands | Where-Object { $_.file -like '*DisplayKernel.cu' } | Select-Object -First 1
+$spheres = $commands | Where-Object {
+    ('/' + $_.file.Replace('\', '/')) -like '*/examples/spheres/src/CUDARenderer.cu' -and
+    $_.arguments -contains '-DPN_PLATFORM_WINDOWS'
+} | Select-Object -First 1
+$studio = $commands | Where-Object {
+    ('/' + $_.file.Replace('\', '/')) -like '*/src/editor/DisplayKernel.cu'
+} | Select-Object -First 1
 if (!$studio -or $studio.arguments -notcontains '-DPN_OPTIX' -or
-    !$legacy -or $legacy.arguments -notcontains '-DPN_RELEASE' -or
-    $legacy.arguments -notcontains '-DPN_CUDA' -or $legacy.arguments -notcontains '-DPN_OPTIX') {
+    !$spheres -or $spheres.arguments -notcontains '-DPN_RELEASE' -or
+    $spheres.arguments -notcontains '-DPN_CUDA' -or $spheres.arguments -notcontains '-DPN_OPTIX') {
     throw 'Reconfigure and build the Release RTX targets before packaging'
 }
 $cudaBin = Split-Path -Parent $studio.arguments[0]
@@ -125,7 +129,7 @@ try {
         'entry=peanut-editor.exe'
         'pn_cuda=True'
         'pn_optix=True'
-        "pn_ispc=$($legacy.arguments -contains '-DPN_ISPC')"
+        "pn_ispc=$($spheres.arguments -contains '-DPN_ISPC')"
     ) | Set-Content -LiteralPath "$stage\build-info.txt" -Encoding utf8
     $sums = Get-ChildItem -LiteralPath $stage -File -Recurse -Force | ForEach-Object {
         $relative = [IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')

@@ -1,5 +1,5 @@
-#include "../RayTracing/optix/Bsdf.h"
-#include "../RayTracing/optix/Transport.h"
+#include "../src/rtx/Bsdf.h"
+#include "../src/rtx/Transport.h"
 
 #include <iomanip>
 #include <iostream>

@@ -113,7 +113,7 @@ uv run --frozen --project scripts/golden python -B scripts/test_path_tracing.py 
 python -B scripts/verify_project.py
 ```
 
-[Project.lean](Project.lean) 对照生产 [ProjectProtocol.h](../RayTracing/editor/ProjectProtocol.h) 的版本、身份准入和编解码。传入的 `resourcesMatch` 表示调用方已经核对了资源，模型不自行计算文件摘要。
+[Project.lean](Project.lean) 对照生产 [ProjectProtocol.h](../src/project/ProjectProtocol.h) 的版本、身份准入和编解码。传入的 `resourcesMatch` 表示调用方已经核对了资源，模型不自行计算文件摘要。
 
 1. `accept_iff` 把可执行检查与身份约束联系起来。原始实例非空，ID 非零且唯一，来源为自己，父级不能是自己。保存后原始实例仍按原顺序构成前缀；新增实例同父、来源指向原件，不能把副本当作新的来源。
 2. `record_length` 和 `decode_encode` 说明 `(id, source, parent)` 的编码恰为 24 字节，三个字段均在 64 位范围内时，小端解码还原原值。`persistence_round_trip` 将这条性质用于通过准入检查的身份列表。

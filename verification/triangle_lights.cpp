@@ -1,5 +1,5 @@
-#include "../RayTracing/optix/ScenePacket.h"
-#include "../RayTracing/optix/TriangleLights.h"
+#include "../src/rtx/ScenePacket.h"
+#include "../src/rtx/TriangleLights.h"
 
 #include <cmath>
 #include <iostream>

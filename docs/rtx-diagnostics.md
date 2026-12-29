@@ -246,9 +246,9 @@ python -B scripts/verify_pixel_index.py --gpu $peanut
 不依赖 GPU 的环境表、发光三角形和 GGX 校验可单独运行，第一项使用上文生成的 `environment.hdr`：
 
 ```powershell
-g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp RayTracing/optix/EnvironmentMap.cpp -o "$run/check-environment.exe"
+g++ -std=c++20 -Wall -Wextra -Werror verification/environment.cpp src/rtx/EnvironmentMap.cpp -o "$run/check-environment.exe"
 & "$run/check-environment.exe" "$run/environment.hdr"
-g++ -std=c++20 -Wall -Wextra -Werror verification/triangle_lights.cpp RayTracing/optix/TriangleLights.cpp RayTracing/optix/ScenePacket.cpp -o "$run/check-lights.exe"
+g++ -std=c++20 -Wall -Wextra -Werror verification/triangle_lights.cpp src/rtx/TriangleLights.cpp src/rtx/ScenePacket.cpp -o "$run/check-lights.exe"
 & "$run/check-lights.exe"
 g++ -std=c++20 -Wall -Wextra -Werror verification/bsdf.cpp -o "$run/check-bsdf.exe"
 & "$run/check-bsdf.exe"
