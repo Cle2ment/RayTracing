@@ -429,15 +429,21 @@ namespace
             p.depth /= p.pixels;
             return p;
         };
-        const auto render = [&](ViewInput input) {
+        const auto present = [&](ViewInput input) {
             settings.yaw = input.yaw;
             settings.pitch = input.pitch;
             settings.zoom = input.zoom;
+            settings.TrackOrbit(preview.Document()->framing);
             preview.Request(false);
             Finish(preview, settings);
+        };
+        const auto render = [&](ViewInput input) {
+            present(input);
             return locate();
         };
 
+        const studio::ProjectSettings homeSettings = settings;
+        const auto homeFrame = preview.Frame();
         const auto home = locate();
         for (float delta : {-24.f, 24.f})
         {
@@ -459,6 +465,28 @@ namespace
         const auto reset = render({});
         Check(reset.x == home.x && reset.y == home.y && reset.depth == home.depth,
             "Reset did not restore camera projection");
+
+        const auto framing = preview.Document()->framing;
+        auto input = OrbitDrag({}, 138, -111, true, false);
+        present(input);
+        Check(settings.orbitBase == framing, "Leaving auto framing did not freeze the layout");
+        const auto& away = preview.Frame().beauty;
+        Check(away.size() == homeFrame.beauty.size()
+            && std::memcmp(away.data(), homeFrame.beauty.data(), away.size() * sizeof(rt::Vec3)) != 0,
+            "Deflected view did not change the rendered image");
+        // Batch the return motion but still process each pointer update.
+        for (int i = 1; i <= 81; ++i)
+        {
+            const int stepX = (i - 1) * 138 / 81 - i * 138 / 81;
+            const int stepY = i * 111 / 81 - (i - 1) * 111 / 81;
+            input = OrbitDrag(input, static_cast<float>(stepX), static_cast<float>(stepY), true, false);
+        }
+        present(input);
+        std::cout << "Orbit round trip: yaw=" << settings.yaw << " pitch=" << settings.pitch
+                  << " frozen=" << settings.orbitBase.has_value() << '\n';
+        CheckFrame(preview.Frame(), homeFrame);
+        Check(!settings.orbitBase && static_cast<const studio::ProjectSettings&>(settings) == homeSettings,
+            "Orbit round trip did not restore auto framing and project settings");
     }
 
     void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr,

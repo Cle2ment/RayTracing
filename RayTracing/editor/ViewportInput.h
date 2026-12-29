@@ -23,12 +23,37 @@ namespace studio::viewport
 	{
 		if (!dragging || justPressed || !std::isfinite(dx) || !std::isfinite(dy))
 			return view;
+		// Whole-pixel drags move by exactly 32 hundredths of a degree. Keep them
+		// reversible: even a tiny residual angle would keep auto framing frozen.
+		const auto gridAngle = [](float angle, float pixels) -> std::optional<double> {
+			const double ticks = std::round(static_cast<double>(angle) * 100);
+			if (std::trunc(pixels) != pixels || static_cast<float>(ticks / 100) != angle)
+				return std::nullopt;
+			return ticks;
+		};
 		// Drag the model in screen space: positive X is right, positive Y is down.
-		constexpr float degreesPerPixel = .32f;
+		constexpr double ticksPerPixel = 32;
+		constexpr double fullTurn = 36000;
+		constexpr float degreesPerPixel = static_cast<float>(ticksPerPixel / 100);
 		if (dx != 0)
-			view.yaw = std::remainder(view.yaw - dx * degreesPerPixel, 360.0f);
+		{
+			if (const auto yaw = gridAngle(view.yaw, dx))
+			{
+				// Reduce whole turns before scaling, and use one spelling for the seam.
+				const double pixels = std::fmod(static_cast<double>(dx), fullTurn / ticksPerPixel);
+				const double wrapped = std::remainder(*yaw - pixels * ticksPerPixel, fullTurn);
+				view.yaw = static_cast<float>((wrapped == fullTurn / 2 ? -fullTurn / 2 : wrapped) / 100);
+			}
+			else
+				view.yaw = std::remainder(view.yaw - dx * degreesPerPixel, 360.0f);
+		}
 		if (dy != 0)
-			view.pitch = std::clamp(view.pitch + dy * degreesPerPixel, -89.0f, 89.0f);
+		{
+			if (const auto pitch = gridAngle(view.pitch, dy))
+				view.pitch = static_cast<float>(std::clamp(*pitch + dy * ticksPerPixel, -8900.0, 8900.0) / 100);
+			else
+				view.pitch = std::clamp(view.pitch + dy * degreesPerPixel, -89.0f, 89.0f);
+		}
 		return view;
 	}
 

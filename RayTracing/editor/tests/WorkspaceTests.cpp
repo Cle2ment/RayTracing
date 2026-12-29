@@ -521,6 +521,52 @@ namespace
 			"Scroll changed orientation or moved on a zero step");
 		Check(std::abs(ZoomWheel(closer, -1).zoom - right.zoom) < 1e-5f, "Opposite scroll steps did not cancel");
 		Check(ZoomWheel(home, 100).zoom == 10 && ZoomWheel(home, -100).zoom == .1f, "Scroll exceeded zoom limits");
+
+		// Replay 81 integer pointer updates per leg, as in the window round trip.
+		auto motion = home;
+		const auto drag = [&](int dx, int dy) {
+			for (int i = 1; i <= 81; ++i)
+			{
+				const int stepX = i * dx / 81 - (i - 1) * dx / 81;
+				const int stepY = i * dy / 81 - (i - 1) * dy / 81;
+				motion = OrbitDrag(motion, static_cast<float>(stepX), static_cast<float>(stepY), true, false);
+			}
+		};
+		drag(138, 0);
+		drag(-138, 0);
+		drag(0, -111);
+		drag(0, 111);
+		Check(motion == home, "Segmented integer drag did not return exactly home");
+
+		const auto nearWrap = OrbitDrag(home, 560, 0, true, false);
+		const auto wrapped = OrbitDrag(nearWrap, 6, 0, true, false);
+		Check(nearWrap.yaw < 0 && wrapped.yaw > 0
+			&& OrbitDrag(wrapped, -6, 0, true, false) == nearWrap, "Wrapped drag did not return exactly");
+		const auto offset = OrbitDrag(home, 17, -19, true, false);
+		motion = offset;
+		drag(138, -111);
+		Check(OrbitDrag(motion, -138, 111, true, false) == offset,
+			"Segmented drag did not restore the nonzero starting angle");
+
+		Check(OrbitDrag(offset, 1125, 0, true, false) == offset
+			&& OrbitDrag(offset, -2250, 0, true, false) == offset, "Whole turns changed the view");
+		const auto seam = OrbitDrag({100, 0, 1}, -250, 0, true, false);
+		Check(seam.yaw == -180 && OrbitDrag({100, 0, 1}, 875, 0, true, false) == seam,
+			"Equivalent drags disagreed at the yaw seam");
+		Check(OrbitDrag(highPitch, 0, -1, true, false).pitch == 88.68f
+			&& OrbitDrag(lowPitch, 0, 1, true, false).pitch == -88.68f,
+			"Reversing at the pitch limit retained excess drag");
+		const auto large = std::numeric_limits<float>::max();
+		const auto extreme = OrbitDrag(offset, large, -large, true, false);
+		Check(std::abs(extreme.yaw) <= 180 && extreme.pitch == -89
+			&& OrbitDrag(offset, 1, std::numeric_limits<float>::infinity(), true, false) == offset,
+			"Extreme drag escaped the viewport limits");
+
+		const ViewInput offGrid{.125f, -.125f, 1.25f};
+		Check(OrbitDrag(offGrid, 25, 25, true, false) == ViewInput{-7.875f, 7.875f, 1.25f},
+			"Integer drag quantized a non-grid view");
+		Check(OrbitDrag(home, .125f, -.125f, true, false) == ViewInput{-.04f, -.04f, 1},
+			"Subpixel drag was quantized");
 	}
 
 	void CheckViewportPicking()
