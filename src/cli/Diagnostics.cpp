@@ -21,7 +21,10 @@ namespace
 {
 using glm::vec3;
 
-vec3 Vector(rt::Vec3 v) { return {v.x, v.y, v.z}; }
+vec3 Vector(rt::Vec3 v)
+{
+    return {v.x, v.y, v.z};
+}
 
 unsigned Texel(float u, unsigned wrap, unsigned size)
 {
@@ -55,8 +58,7 @@ vec3 Albedo(const rt::ScenePacket& scene, const rt::SurfaceHit& surface)
         const auto* pixel = image.pixels.data() + (y * image.width + x) * (image.bits / 2);
         for (int i = 0; i < 3; ++i)
         {
-            const float c = image.bits == 8 ? pixel[i] / 255.0f
-                : (pixel[2*i] + 256 * pixel[2*i + 1]) / 65535.0f;
+            const float c = image.bits == 8 ? pixel[i] / 255.0f : (pixel[2 * i] + 256 * pixel[2 * i + 1]) / 65535.0f;
             color[i] *= Decode(c);
         }
     }
@@ -68,12 +70,27 @@ RGB Label(unsigned index)
     // Odd multiplier gives distinct nonblack labels below 2^24 - 1.
     const unsigned code = (index + 1) * 0x9e3779u;
     return {static_cast<unsigned char>(code >> 16), static_cast<unsigned char>(code >> 8),
-        static_cast<unsigned char>(code)};
+            static_cast<unsigned char>(code)};
 }
 
-enum Channel { Geometric, Shading, Coordinates, Depth, Materials, Objects, BaseColor, Barycentric, Orm, Emission, Alpha, Count };
-constexpr std::array<const char*, Count> kFiles = {"geometric.png", "normal.png", "uv.png", "depth.png",
-    "material.png", "instance.png", "albedo.png", "barycentric.png", "orm.png", "emissive.png", "alpha.png"};
+enum Channel
+{
+    Geometric,
+    Shading,
+    Coordinates,
+    Depth,
+    Materials,
+    Objects,
+    BaseColor,
+    Barycentric,
+    Orm,
+    Emission,
+    Alpha,
+    Count
+};
+constexpr std::array<const char*, Count> kFiles = {"geometric.png", "normal.png",   "uv.png",     "depth.png",
+                                                   "material.png",  "instance.png", "albedo.png", "barycentric.png",
+                                                   "orm.png",       "emissive.png", "alpha.png"};
 
 struct Images
 {
@@ -164,8 +181,9 @@ void SaveLighting(const std::filesystem::path& output, unsigned width, unsigned 
 }
 
 void RenderLighting(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
-    const std::filesystem::path& output, unsigned width, unsigned height, unsigned samples,
-    unsigned seed, unsigned bounces, unsigned batchSamples, uint64_t camera, const std::filesystem::path& ptx)
+                    const std::filesystem::path& output, unsigned width, unsigned height, unsigned samples,
+                    unsigned seed, unsigned bounces, unsigned batchSamples, uint64_t camera,
+                    const std::filesystem::path& ptx)
 {
     ValidateOutput(output, width, height);
     const rt::RenderSettings settings{width, height, samples, seed, bounces, batchSamples, camera};
@@ -175,8 +193,8 @@ void RenderLighting(const std::filesystem::path& sceneFile, const std::filesyste
               << ", seed=" << seed << '\n';
 }
 
-void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::path& output,
-    unsigned width, unsigned height, uint64_t camera, const std::filesystem::path& ptx, bool materials)
+void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::path& output, unsigned width,
+              unsigned height, uint64_t camera, const std::filesystem::path& ptx, bool materials)
 {
     ValidateOutput(output, width, height);
     const auto scene = rt::LoadScene(sceneFile);
@@ -210,7 +228,7 @@ void Diagnose(const std::filesystem::path& sceneFile, const std::filesystem::pat
     if (!images.hits)
         throw std::runtime_error("No visible surfaces; check camera and clipping planes");
     images.Write(output, width, height);
-    std::cout << "Diagnostics: " << width << 'x' << height << ", hits=" << images.hits
-              << ", depth=[" << images.nearest << ',' << images.farthest << "]\n";
+    std::cout << "Diagnostics: " << width << 'x' << height << ", hits=" << images.hits << ", depth=[" << images.nearest
+              << ',' << images.farthest << "]\n";
 }
 }

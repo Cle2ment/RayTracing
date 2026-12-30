@@ -35,8 +35,7 @@ namespace Peanut::CLI
 {
 namespace
 {
-template <typename T>
-T ReadNumber(std::istream& input, const char* field)
+template <typename T> T ReadNumber(std::istream& input, const char* field)
 {
     std::string token;
     T value{};
@@ -58,8 +57,7 @@ unsigned ReadCount(std::istream& input, const char* field, unsigned limit)
     return count;
 }
 
-template<typename T = unsigned>
-T ReadUnsigned(std::string_view text, const char* field, bool allowZero = false)
+template <typename T = unsigned> T ReadUnsigned(std::string_view text, const char* field, bool allowZero = false)
 {
     T value{};
     const auto end = text.data() + text.size();
@@ -88,8 +86,7 @@ void RequireEnd(std::istream& input, const char* message)
 
 rt::Vec3 ReadVec3(std::istream& input, const char* field)
 {
-    return {ReadNumber<float>(input, field), ReadNumber<float>(input, field),
-            ReadNumber<float>(input, field)};
+    return {ReadNumber<float>(input, field), ReadNumber<float>(input, field), ReadNumber<float>(input, field)};
 }
 
 double LinearDeterminant(const float (&m)[12])
@@ -187,9 +184,9 @@ void RequireEquivalent(std::span<const rt::ProbeHit> reference, std::span<const 
     {
         const auto& a = reference[i];
         const auto& b = result[i];
-        if (a.hit != b.hit || (a.hit && (a.instanceId != b.instanceId
-            || a.primitiveIndex != b.primitiveIndex || a.t != b.t
-            || !Equal(a.barycentrics, b.barycentrics) || !Equal(a.worldNormal, b.worldNormal))))
+        if (a.hit != b.hit ||
+            (a.hit && (a.instanceId != b.instanceId || a.primitiveIndex != b.primitiveIndex || a.t != b.t ||
+                       !Equal(a.barycentrics, b.barycentrics) || !Equal(a.worldNormal, b.worldNormal))))
             throw std::runtime_error("stress launch returned a different result for ray " + std::to_string(i));
     }
 }
@@ -246,8 +243,7 @@ void PrintHits(const std::vector<rt::ProbeHit>& hits, const rt::ScenePacket* sce
         std::cout << "{\"hit\":" << (hit.hit ? "true" : "false");
         if (hit.hit)
         {
-            std::cout << ",\"instanceId\":" << hit.instanceId
-                      << ",\"primitiveIndex\":" << hit.primitiveIndex
+            std::cout << ",\"instanceId\":" << hit.instanceId << ",\"primitiveIndex\":" << hit.primitiveIndex
                       << ",\"t\":" << hit.t << ",\"barycentrics\":";
             PrintVec3(hit.barycentrics);
             std::cout << ",\"worldNormal\":";
@@ -348,21 +344,36 @@ void Render(int argc, const std::string_view* argv)
         if (++i == argc || std::string_view(argv[i]).starts_with("--"))
             throw std::invalid_argument("Missing value for " + std::string(key));
         const std::string_view value = argv[i];
-        if (key == "--environment") environment = File(value);
-        else if (key == "--output") output = File(value);
-        else if (key == "--preview") preview = File(value);
-        else if (key == "--width") options.width = ReadUnsigned(value, "width");
-        else if (key == "--height") options.height = ReadUnsigned(value, "height");
-        else if (key == "--samples") options.samples = ReadUnsigned(value, "samples");
-        else if (key == "--seed") options.seed = ReadUnsigned(value, "seed", true);
-        else if (key == "--bounces") options.bounces = ReadUnsigned(value, "bounces");
-        else if (key == "--batch-spp") options.batchSamples = ReadUnsigned(value, "batch samples");
-        else if (key == "--benchmark") benchmark.warmFrames = ReadUnsigned(value, "benchmark");
-        else if (key == "--camera") options.camera = ReadUnsigned<uint64_t>(value, "camera ID", project.has_value());
-        else if (key == "--intensity") options.intensity = ReadFloat(value, "intensity");
-        else if (key == "--rotation") options.rotationDegrees = ReadFloat(value, "rotation");
-        else if (key == "--exposure") exposure = ReadFloat(value, "exposure");
-        else throw std::invalid_argument("Unknown render option: " + std::string(key));
+        if (key == "--environment")
+            environment = File(value);
+        else if (key == "--output")
+            output = File(value);
+        else if (key == "--preview")
+            preview = File(value);
+        else if (key == "--width")
+            options.width = ReadUnsigned(value, "width");
+        else if (key == "--height")
+            options.height = ReadUnsigned(value, "height");
+        else if (key == "--samples")
+            options.samples = ReadUnsigned(value, "samples");
+        else if (key == "--seed")
+            options.seed = ReadUnsigned(value, "seed", true);
+        else if (key == "--bounces")
+            options.bounces = ReadUnsigned(value, "bounces");
+        else if (key == "--batch-spp")
+            options.batchSamples = ReadUnsigned(value, "batch samples");
+        else if (key == "--benchmark")
+            benchmark.warmFrames = ReadUnsigned(value, "benchmark");
+        else if (key == "--camera")
+            options.camera = ReadUnsigned<uint64_t>(value, "camera ID", project.has_value());
+        else if (key == "--intensity")
+            options.intensity = ReadFloat(value, "intensity");
+        else if (key == "--rotation")
+            options.rotationDegrees = ReadFloat(value, "rotation");
+        else if (key == "--exposure")
+            exposure = ReadFloat(value, "exposure");
+        else
+            throw std::invalid_argument("Unknown render option: " + std::string(key));
     }
     if (project && seen.contains("--environment"))
         throw std::invalid_argument("A project already defines its environment");
@@ -380,17 +391,17 @@ void Render(int argc, const std::string_view* argv)
     auto* stats = benchmark.warmFrames ? &benchmark : nullptr;
     auto* report = stats ? nullptr : progress;
     const auto ptx = ProbePtx();
-    auto frame = [&] {
+    auto frame = [&]
+    {
         if (!project)
             return rt::RenderOffline(input, environment, ptx, options, stats, report);
 
         project->settings.render = options;
         studio::ProjectScene scene(std::move(project->packet), project->workspace.anchor);
-        const auto prepared = scene.Prepare(project->settings, project->workspace.ExportEdits(),
-                                             project->workspace.framing);
+        const auto prepared =
+            scene.Prepare(project->settings, project->workspace.ExportEdits(), project->workspace.framing);
         if (stats)
-            stats->loadMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - start).count();
+            stats->loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         return rt::RenderFrame(scene.Packet(), prepared.view, *project->sky, ptx, options, stats, report);
     }();
     std::ofstream stream(output, std::ios::binary | std::ios::noreplace);
@@ -405,17 +416,17 @@ void Render(int argc, const std::string_view* argv)
     if (benchmark.warmFrames)
     {
         const auto& m = benchmark.trace;
-        std::cout << std::setprecision(12) << R"(BENCH {"load_ms":)" << benchmark.loadMs
-                  << R"(,"setup_ms":)" << benchmark.setupMs << R"(,"gas_ms":)" << m.gasMs
-                  << R"(,"ias_ms":)" << m.iasMs << R"(,"upload_ms":)" << m.uploadMs
-                  << R"(,"peak_bytes":)" << m.peakBytes << R"(,"rays":)" << m.rays
-                  << R"(,"first_ms":)" << benchmark.firstMs << R"(,"frames_ms":[)";
+        std::cout << std::setprecision(12) << R"(BENCH {"load_ms":)" << benchmark.loadMs << R"(,"setup_ms":)"
+                  << benchmark.setupMs << R"(,"gas_ms":)" << m.gasMs << R"(,"ias_ms":)" << m.iasMs << R"(,"upload_ms":)"
+                  << m.uploadMs << R"(,"peak_bytes":)" << m.peakBytes << R"(,"rays":)" << m.rays << R"(,"first_ms":)"
+                  << benchmark.firstMs << R"(,"frames_ms":[)";
         for (size_t i = 0; i < benchmark.framesMs.size(); ++i)
             std::cout << (i ? "," : "") << benchmark.framesMs[i];
         std::cout << "]}\n";
     }
     std::cout << "Render: " << options.width << 'x' << options.height << ", spp=" << options.samples
-              << ", bounces=" << options.bounces << ", seed=" << options.seed << ", output=" << studio::project::Utf8(output) << '\n';
+              << ", bounces=" << options.bounces << ", seed=" << options.seed
+              << ", output=" << studio::project::Utf8(output) << '\n';
 }
 } // namespace
 
@@ -439,15 +450,17 @@ int Run(int argc, const std::string_view* argv)
     const bool path = (positional == 10 || positional == 11) && command == "path";
     const bool stress = argc == 3 && std::string_view(argv[2]) == "--stress";
     const bool indices = argc == 5 && std::string_view(argv[2]) == "--indices";
-    if (command != "render" && !trace && !diagnose && !environment && !path && (argc < 2 || std::string_view(argv[1]) != "--probe"
-        || (argc != 2 && !stress && !indices)))
+    if (command != "render" && !trace && !diagnose && !environment && !path &&
+        (argc < 2 || std::string_view(argv[1]) != "--probe" || (argc != 2 && !stress && !indices)))
     {
-        std::cerr << kRenderUsage << "       peanut --probe [--stress]\n"
+        std::cerr << kRenderUsage
+                  << "       peanut --probe [--stress]\n"
                      "       peanut --probe --indices WIDTH HEIGHT\n"
                      "       peanut trace|sample FILE.rayscene\n"
                      "       peanut diagnose|materials FILE.rayscene NEW_DIR WIDTH HEIGHT [CAMERA_ID]\n"
                      "       peanut environment FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED [CAMERA_ID]\n"
-                     "       peanut path FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED BOUNCES [CAMERA_ID] [--batch-spp=N]\n";
+                     "       peanut path FILE.rayscene FILE.hdr NEW_DIR WIDTH HEIGHT SPP SEED BOUNCES [CAMERA_ID] "
+                     "[--batch-spp=N]\n";
         return 1;
     }
     try
@@ -461,14 +474,14 @@ int Run(int argc, const std::string_view* argv)
             const unsigned batch = hasBatch ? ReadUnsigned(last.substr(batchFlag.size()), "batch samples") : 64;
             const auto camera = positional > cameraArg ? ReadUnsigned<uint64_t>(argv[cameraArg], "camera ID") : 0;
             RenderLighting(File(argv[2]), File(argv[3]), File(argv[4]), ReadUnsigned(argv[5], "width"),
-                ReadUnsigned(argv[6], "height"), ReadUnsigned(argv[7], "samples"),
-                ReadUnsigned(argv[8], "seed", true), bounces, batch, camera, ProbePtx());
+                           ReadUnsigned(argv[6], "height"), ReadUnsigned(argv[7], "samples"),
+                           ReadUnsigned(argv[8], "seed", true), bounces, batch, camera, ProbePtx());
         }
         else if (diagnose)
         {
             const auto camera = argc == 7 ? ReadUnsigned<uint64_t>(argv[6], "camera ID") : 0;
             Diagnose(File(argv[2]), File(argv[3]), ReadUnsigned(argv[4], "width"), ReadUnsigned(argv[5], "height"),
-                camera, ProbePtx(), materials);
+                     camera, ProbePtx(), materials);
         }
         else if (trace)
         {
