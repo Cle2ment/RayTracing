@@ -1,0 +1,8 @@
+target-version = "py39"
+line-length = 88
+extend-exclude = ["Peanut", "vendor", "build", ".xmake", ".lake", "target"]
+
+[format]
+indent-style = "space"
+quote-style = "double"
+line-ending = "lf"
