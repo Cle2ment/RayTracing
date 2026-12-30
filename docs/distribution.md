@@ -35,7 +35,7 @@ Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
 Get-FileHash -LiteralPath $zip
 ```
 
-- 打包脚本会重新配置 Release 并强制重建编辑器、CLI 和旧示例。资产编译器使用 `Cargo.lock`。脚本核对编译数据库中的 `PN_CUDA`、`PN_OPTIX` 和 Release 标志，记录旧示例是否编入 `PN_ISPC`。只有运行机器支持 AVX2 时才调用该 SIMD 路径。
+- 打包脚本会重新配置 Release，显式选择 `--rt_rgbe=cpp`，避免沿用本地的实验解码器，然后强制重建编辑器、CLI 和旧示例。资产编译器使用 `Cargo.lock`。脚本核对编译数据库中的 `PN_CUDA`、`PN_OPTIX` 和 Release 标志，记录旧示例是否编入 `PN_ISPC`。只有运行机器支持 AVX2 时才调用该 SIMD 路径。
 - 构建前后任一次主仓或子模块工作树有变更，包就标为 `source_dirty=True`。本地试包可省略 `-ExpectedCommit`；指定后必须同时匹配完整提交 SHA 和干净状态。构建期间 HEAD 改变会中止打包。
 - 脚本从四个 EXE 出发，递归读取 `dumpbin /DEPENDENTS` 的普通和延迟加载依赖。只复制需要的可再发行 x64 运行库，未分类的导入会中止。系统 DLL、Vulkan 加载器、NVIDIA 驱动和 SDK 头文件不随包发布。PE 导入表不保证覆盖运行时动态加载的所有模块，仍要在没有开发工具路径的目录实测。
 - 在仓库外用解压包打开 GLB 和 HDR，再打开搬迁后的 `.peanut`。从另一个空目录运行包内 CLI，检查 PNG、EXR 和 `--linear-digest`。两端对照以相同设备和参数的未降噪线性 RGB 为准，不用窗口截图替代。启动、重开、失败保护和旧示例都应单独检查。
