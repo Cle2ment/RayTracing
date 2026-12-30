@@ -1,0 +1,6 @@
+Peanut/
+vendor/
+build/
+.xmake/
+tools/peanut-assets/target/
+verification/.lake/
