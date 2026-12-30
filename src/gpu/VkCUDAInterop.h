@@ -51,11 +51,11 @@ private:
     uint32_t m_Width, m_Height;
     VkDeviceSize m_Size;
 
-    VkBuffer       m_Buffer = VK_NULL_HANDLE;
+    VkBuffer m_Buffer = VK_NULL_HANDLE;
     VkDeviceMemory m_Memory = VK_NULL_HANDLE;
 
     cudaExternalMemory_t m_CUDAExtMem = nullptr;
-    void*                m_CUDADevPtr = nullptr;
+    void* m_CUDADevPtr = nullptr;
 
     SharedSemaphore m_Free;  // Vulkan signals; CUDA waits before writing.
     SharedSemaphore m_Ready; // CUDA signals; Vulkan waits before copying.

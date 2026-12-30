@@ -16,47 +16,46 @@
 
 namespace
 {
-    bool Check(OptixResult result, const char* operation) noexcept
-    {
-        if (result == OPTIX_SUCCESS)
-            return true;
-        std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n",
-                     operation, optixGetErrorString(result), static_cast<int>(result));
-        return false;
-    }
+bool Check(OptixResult result, const char* operation) noexcept
+{
+    if (result == OPTIX_SUCCESS)
+        return true;
+    std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n", operation, optixGetErrorString(result),
+                 static_cast<int>(result));
+    return false;
+}
 
-    bool Check(cudaError_t result, const char* operation) noexcept
-    {
-        if (result == cudaSuccess)
-            return true;
-        std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n",
-                     operation, cudaGetErrorString(result), static_cast<int>(result));
-        return false;
-    }
+bool Check(cudaError_t result, const char* operation) noexcept
+{
+    if (result == cudaSuccess)
+        return true;
+    std::fprintf(stderr, "[OptiX] %s failed: %s (%d)\n", operation, cudaGetErrorString(result),
+                 static_cast<int>(result));
+    return false;
+}
 
-    bool Check(CUresult result, const char* operation) noexcept
-    {
-        if (result == CUDA_SUCCESS)
-            return true;
-        std::fprintf(stderr, "[OptiX] %s failed (CUDA driver code %d)\n",
-                     operation, static_cast<int>(result));
-        return false;
-    }
+bool Check(CUresult result, const char* operation) noexcept
+{
+    if (result == CUDA_SUCCESS)
+        return true;
+    std::fprintf(stderr, "[OptiX] %s failed (CUDA driver code %d)\n", operation, static_cast<int>(result));
+    return false;
+}
 
-    bool OptixReady()
-    {
+bool OptixReady()
+{
 #if defined(PN_SHARED_OPTIX_TABLE) && PN_SHARED_OPTIX_TABLE
-        // Studio calls this only after TraceSession has initialized and
-        // published its first RTX frame. Do not write the shared table.
-        if (OPTIX_FUNCTION_TABLE_SYMBOL.optixDeviceContextCreate)
-            return true;
-        std::fprintf(stderr, "[OptiX] Shared function table is not initialized\n");
-        return false;
+    // Studio calls this only after TraceSession has initialized and
+    // published its first RTX frame. Do not write the shared table.
+    if (OPTIX_FUNCTION_TABLE_SYMBOL.optixDeviceContextCreate)
+        return true;
+    std::fprintf(stderr, "[OptiX] Shared function table is not initialized\n");
+    return false;
 #else
-        static const OptixResult result = optixInit();
-        return Check(result, "optixInit");
+    static const OptixResult result = optixInit();
+    return Check(result, "optixInit");
 #endif
-    }
+}
 }
 
 OptiXDenoiser::~OptiXDenoiser() noexcept
@@ -67,9 +66,7 @@ OptiXDenoiser::~OptiXDenoiser() noexcept
 bool OptiXDenoiser::Initialize(uint32_t width, uint32_t height, cudaStream_t stream)
 {
     m_valid = false;
-    if (width == 0 || height == 0 ||
-        width > (std::numeric_limits<uint32_t>::max)() / sizeof(float4) ||
-        !OptixReady())
+    if (width == 0 || height == 0 || width > (std::numeric_limits<uint32_t>::max)() / sizeof(float4) || !OptixReady())
         return false;
 
     CUcontext current = nullptr;
@@ -96,8 +93,8 @@ bool OptiXDenoiser::Initialize(uint32_t width, uint32_t height, cudaStream_t str
 
     OptixDenoiserOptions opts = {};
     opts.denoiseAlpha = OPTIX_DENOISER_ALPHA_MODE_COPY;
-    if (!Check(optixDenoiserCreate(m_optixContext, OPTIX_DENOISER_MODEL_KIND_HDR,
-                                  &opts, &m_denoiser), "optixDenoiserCreate") ||
+    if (!Check(optixDenoiserCreate(m_optixContext, OPTIX_DENOISER_MODEL_KIND_HDR, &opts, &m_denoiser),
+               "optixDenoiserCreate") ||
         !Check(optixDenoiserComputeMemoryResources(m_denoiser, width, height, &m_sizes),
                "optixDenoiserComputeMemoryResources"))
     {
@@ -105,8 +102,7 @@ bool OptiXDenoiser::Initialize(uint32_t width, uint32_t height, cudaStream_t str
         return false;
     }
 
-    const auto scratchSize = (std::max)(m_sizes.withoutOverlapScratchSizeInBytes,
-                                        m_sizes.computeIntensitySizeInBytes);
+    const auto scratchSize = (std::max)(m_sizes.withoutOverlapScratchSizeInBytes, m_sizes.computeIntensitySizeInBytes);
     if (m_sizes.stateSizeInBytes == 0 || scratchSize == 0)
     {
         std::fprintf(stderr, "[OptiX] Invalid denoiser resource sizes\n");
@@ -124,10 +120,9 @@ bool OptiXDenoiser::Initialize(uint32_t width, uint32_t height, cudaStream_t str
 
     // Treat setup as potentially in flight even if its submission reports an error.
     m_workPending = true;
-    if (!Check(optixDenoiserSetup(
-                   m_denoiser, reinterpret_cast<CUstream>(stream), width, height,
-                   reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
-                   reinterpret_cast<CUdeviceptr>(m_dScratchBuffer), scratchSize),
+    if (!Check(optixDenoiserSetup(m_denoiser, reinterpret_cast<CUstream>(stream), width, height,
+                                  reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
+                                  reinterpret_cast<CUdeviceptr>(m_dScratchBuffer), scratchSize),
                "optixDenoiserSetup") ||
         !Check(cudaStreamSynchronize(stream), "cudaStreamSynchronize(denoiser setup)"))
     {
@@ -153,8 +148,7 @@ void OptiXDenoiser::Resize(uint32_t width, uint32_t height, cudaStream_t stream)
     Initialize(width, height, stream);
 }
 
-bool OptiXDenoiser::Denoise(float4* d_input, float4* d_output,
-                           uint32_t width, uint32_t height, cudaStream_t stream)
+bool OptiXDenoiser::Denoise(float4* d_input, float4* d_output, uint32_t width, uint32_t height, cudaStream_t stream)
 {
     if (!m_valid || !d_input || !d_output || width != m_width || height != m_height)
         return false;
@@ -176,23 +170,22 @@ bool OptiXDenoiser::Denoise(float4* d_input, float4* d_output,
     }
 
     OptixImage2D inputLayer = {};
-    inputLayer.data               = reinterpret_cast<CUdeviceptr>(d_input);
-    inputLayer.width              = width;
-    inputLayer.height             = height;
-    inputLayer.rowStrideInBytes   = static_cast<uint32_t>(width * sizeof(float4));
+    inputLayer.data = reinterpret_cast<CUdeviceptr>(d_input);
+    inputLayer.width = width;
+    inputLayer.height = height;
+    inputLayer.rowStrideInBytes = static_cast<uint32_t>(width * sizeof(float4));
     inputLayer.pixelStrideInBytes = sizeof(float4);
-    inputLayer.format             = OPTIX_PIXEL_FORMAT_FLOAT4;
+    inputLayer.format = OPTIX_PIXEL_FORMAT_FLOAT4;
 
     OptixImage2D outputLayer = inputLayer;
     outputLayer.data = reinterpret_cast<CUdeviceptr>(d_output);
 
     m_lastStream = stream;
     m_workPending = true;
-    if (!Check(optixDenoiserComputeIntensity(
-                   m_denoiser, reinterpret_cast<CUstream>(stream), &inputLayer,
-                   reinterpret_cast<CUdeviceptr>(m_dHdrIntensity),
-                   reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
-                   m_sizes.computeIntensitySizeInBytes),
+    if (!Check(optixDenoiserComputeIntensity(m_denoiser, reinterpret_cast<CUstream>(stream), &inputLayer,
+                                             reinterpret_cast<CUdeviceptr>(m_dHdrIntensity),
+                                             reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
+                                             m_sizes.computeIntensitySizeInBytes),
                "optixDenoiserComputeIntensity"))
     {
         m_valid = false;
@@ -204,15 +197,13 @@ bool OptiXDenoiser::Denoise(float4* d_input, float4* d_output,
 
     OptixDenoiserGuideLayer guideLayer = {};
     OptixDenoiserLayer layer = {};
-    layer.input  = inputLayer;
+    layer.input = inputLayer;
     layer.output = outputLayer;
 
-    m_valid = Check(optixDenoiserInvoke(
-                        m_denoiser, reinterpret_cast<CUstream>(stream), &params,
-                        reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
-                        &guideLayer, &layer, 1, 0, 0,
-                        reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
-                        m_sizes.withoutOverlapScratchSizeInBytes),
+    m_valid = Check(optixDenoiserInvoke(m_denoiser, reinterpret_cast<CUstream>(stream), &params,
+                                        reinterpret_cast<CUdeviceptr>(m_dStateBuffer), m_sizes.stateSizeInBytes,
+                                        &guideLayer, &layer, 1, 0, 0, reinterpret_cast<CUdeviceptr>(m_dScratchBuffer),
+                                        m_sizes.withoutOverlapScratchSizeInBytes),
                     "optixDenoiserInvoke");
     return m_valid;
 }
@@ -250,8 +241,7 @@ bool OptiXDenoiser::Cleanup(bool destroyContext) noexcept
         m_width = m_height = 0;
         if (destroyContext)
         {
-            ok &= Check(optixDeviceContextDestroy(std::exchange(m_optixContext, nullptr)),
-                        "optixDeviceContextDestroy");
+            ok &= Check(optixDeviceContextDestroy(std::exchange(m_optixContext, nullptr)), "optixDeviceContextDestroy");
             m_cudaContext = nullptr;
         }
     }

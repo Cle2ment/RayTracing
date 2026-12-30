@@ -37,33 +37,31 @@ public:
     // d_input / d_output: device-side float4* HDR color buffers.
     // Returns true if work was queued. Keep buffers alive until the stream
     // drains even on failure, and consume the denoised output only on success.
-    bool Denoise(float4* d_input, float4* d_output,
-                 uint32_t width, uint32_t height,
-                 cudaStream_t stream);
+    bool Denoise(float4* d_input, float4* d_output, uint32_t width, uint32_t height, cudaStream_t stream);
 
     bool IsValid() const noexcept { return m_valid; }
 
 private:
     bool Cleanup(bool destroyContext = false) noexcept;
 
-    CUcontext          m_cudaContext  = nullptr;
+    CUcontext m_cudaContext = nullptr;
     OptixDeviceContext m_optixContext = nullptr;
-    OptixDenoiser     m_denoiser     = nullptr;
+    OptixDenoiser m_denoiser = nullptr;
 
     // GPU scratch buffers (allocated via cudaMalloc)
-    void*   m_dStateBuffer   = nullptr;
-    void*   m_dScratchBuffer = nullptr;
-    float*  m_dHdrIntensity  = nullptr;
+    void* m_dStateBuffer = nullptr;
+    void* m_dScratchBuffer = nullptr;
+    float* m_dHdrIntensity = nullptr;
 
-    OptixDenoiserSizes m_sizes   = {};
-    uint32_t           m_width  = 0;
-    uint32_t           m_height = 0;
-    bool               m_valid  = false;
-    bool               m_workPending = false;
-    cudaStream_t       m_lastStream = nullptr;
+    OptixDenoiserSizes m_sizes = {};
+    uint32_t m_width = 0;
+    uint32_t m_height = 0;
+    bool m_valid = false;
+    bool m_workPending = false;
+    cudaStream_t m_lastStream = nullptr;
 };
 
-#else  // !PN_OPTIX — Stub (types resolved via void* to avoid CUDA dependency)
+#else // !PN_OPTIX — Stub (types resolved via void* to avoid CUDA dependency)
 
 class OptiXDenoiser
 {
