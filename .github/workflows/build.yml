@@ -132,7 +132,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        configuration: [ Debug, Release ]
+        include:
+          - configuration: Debug
+            rgbe: zig
+          - configuration: Release
+            rgbe: ispc
 
     steps:
       - name: Checkout Repository
@@ -148,23 +152,47 @@ jobs:
         with:
           arch: amd64
 
+      - name: Install Zig and check Zig formatting
+        if: matrix.rgbe == 'zig'
+        shell: pwsh
+        run: |
+          $package = 'zig-x86_64-windows-0.17.1'
+          $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
+          Invoke-WebRequest "https://ziglang.org/download/0.17.1/$package.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') {
+            throw 'Zig archive checksum mismatch'
+          }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          $bin = Join-Path $env:RUNNER_TEMP $package
+          $bin >> $env:GITHUB_PATH
+          & "$bin/zig.exe" fmt --check src
+
+      - name: Require ISPC for SIMD tests
+        if: matrix.rgbe == 'ispc'
+        shell: pwsh
+        run: ./scripts/Install-ISPC.ps1
+
       - name: Build and run sphere demo tests
         shell: pwsh
         run: |
           $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
-          xmake f -m $mode --rt_cuda=off -y
+          xmake f -m $mode --rt_cuda=off --rt_rgbe=${{ matrix.rgbe }} -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build peanut-spheres-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake run peanut-spheres-check
 
-      - name: Check editing and portable projects without a GPU
+      - name: Check ${{ matrix.rgbe }} RGBE, editing and portable projects without a GPU
         shell: pwsh
         run: |
           $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
           $bin = "build/windows/x64/$mode"
           $fixtures = Join-Path $env:RUNNER_TEMP 'instanced-scene'
           python -B test/fixtures/instanced-scene/generate.py $fixtures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          xmake build peanut-environment-check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin/peanut-environment-check.exe" "$fixtures/environment.hdr"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build peanut-workspace-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
