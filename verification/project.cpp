@@ -5,12 +5,12 @@
 
 namespace
 {
-    using studio::project::Identity;
+using studio::project::Identity;
 
-    bool Read(Identity& x)
-    {
-        return bool(std::cin >> x.id >> x.source >> x.parent);
-    }
+bool Read(Identity& x)
+{
+    return bool(std::cin >> x.id >> x.source >> x.parent);
+}
 }
 
 int main()
