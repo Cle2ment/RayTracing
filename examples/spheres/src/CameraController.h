@@ -7,8 +7,8 @@ class Camera;
 class CameraController
 {
 public:
-	bool OnUpdate(Camera& camera, float ts);
+    bool OnUpdate(Camera& camera, float ts);
 
 private:
-	glm::vec2 m_LastMousePosition{ 0.0f };
+    glm::vec2 m_LastMousePosition{0.0f};
 };

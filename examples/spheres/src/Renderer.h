@@ -11,43 +11,43 @@
 class Renderer
 {
 public:
-	struct Settings
-	{
-		bool Accumulate = true;
-		int  MaxBounces = 5;
+    struct Settings
+    {
+        bool Accumulate = true;
+        int MaxBounces = 5;
 #ifdef PN_OPTIX
-		bool EnableDenoising = true;
+        bool EnableDenoising = true;
 #endif
 #ifdef PN_CUDA
-		bool EnableInterop = true;
+        bool EnableInterop = true;
 #endif
-	};
+    };
 
-	Renderer();
-	~Renderer() noexcept;
+    Renderer();
+    ~Renderer() noexcept;
 
-	Renderer(const Renderer&) = delete;
-	Renderer& operator=(const Renderer&) = delete;
-	Renderer(Renderer&&) = delete;
-	Renderer& operator=(Renderer&&) = delete;
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    Renderer(Renderer&&) = delete;
+    Renderer& operator=(Renderer&&) = delete;
 
-	void OnResize(uint32_t width, uint32_t height);
-	void Render(const Scene& scene, const Camera& camera);
+    void OnResize(uint32_t width, uint32_t height);
+    void Render(const Scene& scene, const Camera& camera);
 
-	[[nodiscard]] std::shared_ptr<Peanut::Image> GetFinalImage() const { return m_FinalImage; }
+    [[nodiscard]] std::shared_ptr<Peanut::Image> GetFinalImage() const { return m_FinalImage; }
 
-	void ResetFrameIndex() { m_FrameIndex = 1; }
+    void ResetFrameIndex() { m_FrameIndex = 1; }
 
-	Settings& GetSettings() { return m_Settings; }
+    Settings& GetSettings() { return m_Settings; }
 
 private:
-	std::shared_ptr<Peanut::Image> m_FinalImage;
+    std::shared_ptr<Peanut::Image> m_FinalImage;
 
-	Settings m_Settings;
+    Settings m_Settings;
 
-	std::unique_ptr<IRenderBackend> m_Backend;
+    std::unique_ptr<IRenderBackend> m_Backend;
 
-	std::vector<uint32_t>  m_ImageData;
+    std::vector<uint32_t> m_ImageData;
 
-	uint32_t m_FrameIndex = 1;
+    uint32_t m_FrameIndex = 1;
 };
