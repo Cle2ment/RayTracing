@@ -13,44 +13,44 @@ namespace studio
 {
 namespace
 {
-    // Lives entirely on the render thread, including destruction of the CUDA context.
-    struct Renderer
-    {
-        std::unique_ptr<rt::TraceSession> session;
-        uint64_t document{};
-        std::shared_ptr<const rt::EnvironmentMap> environment;
-        float intensity{};
+// Lives entirely on the render thread, including destruction of the CUDA context.
+struct Renderer
+{
+    std::unique_ptr<rt::TraceSession> session;
+    uint64_t document{};
+    std::shared_ptr<const rt::EnvironmentMap> environment;
+    float intensity{};
 
-        rt::Frame Render(const rt::ScenePacket& packet, const rt::View& view,
-                         const std::shared_ptr<const rt::EnvironmentMap>& sky, const rt::RenderSettings& options,
-                         uint64_t identity, Changes dirty, std::stop_token stop, uint64_t output)
+    rt::Frame Render(const rt::ScenePacket& packet, const rt::View& view,
+                     const std::shared_ptr<const rt::EnvironmentMap>& sky, const rt::RenderSettings& options,
+                     uint64_t identity, Changes dirty, std::stop_token stop, uint64_t output)
+    {
+        const auto path = rt::MakePathSettings(view, options);
+        if (identity != document)
+            session.reset();
+        if (!session || environment != sky || intensity != options.intensity)
         {
-            const auto path = rt::MakePathSettings(view, options);
-            if (identity != document)
-                session.reset();
-            if (!session || environment != sky || intensity != options.intensity)
+            rt::EnvironmentMap scaled;
+            if (options.intensity != 1)
+                scaled = rt::ScaleEnvironment(*sky, options.intensity);
+            const auto& map = options.intensity == 1 ? *sky : scaled;
+            if (!session)
             {
-                rt::EnvironmentMap scaled;
-                if (options.intensity != 1)
-                    scaled = rt::ScaleEnvironment(*sky, options.intensity);
-                const auto& map = options.intensity == 1 ? *sky : scaled;
-                if (!session)
-                {
-                    session = std::make_unique<rt::TraceSession>(packet, BinaryDirectory() / "Probe.ptx", map, path);
-                    document = identity;
-                    dirty = {};
-                }
-                else
-                    session->SetEnvironment(map);
-                environment = sky;
-                intensity = options.intensity;
+                session = std::make_unique<rt::TraceSession>(packet, BinaryDirectory() / "Probe.ptx", map, path);
+                document = identity;
+                dirty = {};
             }
-            if (dirty.instances || dirty.materials || dirty.lights)
-                session->UpdateScene(packet, dirty.instances, dirty.materials, dirty.lights);
-            session->SetPath(path);
-            return rt::RenderPass(*session, view, options, stop, output);
+            else
+                session->SetEnvironment(map);
+            environment = sky;
+            intensity = options.intensity;
         }
-    };
+        if (dirty.instances || dirty.materials || dirty.lights)
+            session->UpdateScene(packet, dirty.instances, dirty.materials, dirty.lights);
+        session->SetPath(path);
+        return rt::RenderPass(*session, view, options, stop, output);
+    }
+};
 }
 
 // A single-slot mailbox. The UI submits only after consuming the previous future;
@@ -61,18 +61,19 @@ struct Preview::Worker
     std::mutex mutex;
     std::condition_variable_any wake;
     Task pending;
-    std::jthread thread{[this](std::stop_token stop) {
-        Renderer renderer;
-        for (;;)
-        {
-            std::unique_lock lock(mutex);
-            if (!wake.wait(lock, stop, [this] { return pending.valid(); }))
-                break;
-            auto task = std::move(pending);
-            lock.unlock();
-            task(renderer);
-        }
-    }};
+    std::jthread thread{[this](std::stop_token stop)
+                        {
+                            Renderer renderer;
+                            for (;;)
+                            {
+                                std::unique_lock lock(mutex);
+                                if (!wake.wait(lock, stop, [this] { return pending.valid(); }))
+                                    break;
+                                auto task = std::move(pending);
+                                lock.unlock();
+                                task(renderer);
+                            }
+                        }};
 
     std::future<Result> Submit(Task task)
     {
@@ -86,7 +87,9 @@ struct Preview::Worker
     }
 };
 
-Preview::Preview() : m_Worker(std::make_unique<Worker>()) {}
+Preview::Preview() : m_Worker(std::make_unique<Worker>())
+{
+}
 
 Preview::~Preview()
 {
@@ -182,15 +185,15 @@ void Preview::Start(PreviewSettings settings)
             throw std::invalid_argument("Invalid device display targets");
         output = m_Frame.deviceOutput == a ? b : a;
     }
-    const bool edit = m_OpenScene.empty() && m_Document
-        && (m_SceneDirty || m_Storage->Camera() != settings.render.camera);
+    const bool edit =
+        m_OpenScene.empty() && m_Document && (m_SceneDirty || m_Storage->Camera() != settings.render.camera);
     auto edits = edit ? m_Document->ExportEdits() : SceneEdits{};
     m_Work = m_Worker->Submit(Worker::Task{
         [settings, output, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
          sources = Loading() ? std::optional(m_Sources) : std::nullopt, retry = m_Retry,
-         framing = m_OpenScene.empty() && m_Document ? m_Document->framing : FrameBounds{},
-         edits = std::move(edits), identity = m_Running.document,
-         stop = m_Stop.get_token()](Renderer& renderer) mutable {
+         framing = m_OpenScene.empty() && m_Document ? m_Document->framing : FrameBounds{}, edits = std::move(edits),
+         identity = m_Running.document, stop = m_Stop.get_token()](Renderer& renderer) mutable
+        {
             Result out;
             if (stop.stop_requested())
                 return out;

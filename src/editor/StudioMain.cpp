@@ -13,9 +13,12 @@ int wmain(int argc, wchar_t** argv)
         for (; first < argc; ++first)
         {
             const std::wstring_view option = argv[first];
-            if (option == L"--timings") timings = true;
-            else if (option == L"--linear-digest") digest = true;
-            else break;
+            if (option == L"--timings")
+                timings = true;
+            else if (option == L"--linear-digest")
+                digest = true;
+            else
+                break;
         }
         using Clock = std::chrono::steady_clock;
         const auto start = timings ? Clock::now() : Clock::time_point{};

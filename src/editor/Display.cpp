@@ -16,23 +16,23 @@ namespace studio
 {
 namespace
 {
-    void Check(cudaError_t status, const char* operation)
-    {
-        if (status != cudaSuccess)
-            throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
-    }
+void Check(cudaError_t status, const char* operation)
+{
+    if (status != cudaSuccess)
+        throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
+}
 
-    void Cleanup(cudaError_t status, const char* operation) noexcept
-    {
-        if (status != cudaSuccess)
-            std::fprintf(stderr, "[Display] %s: %s\n", operation, cudaGetErrorString(status));
-    }
+void Cleanup(cudaError_t status, const char* operation) noexcept
+{
+    if (status != cudaSuccess)
+        std::fprintf(stderr, "[Display] %s: %s\n", operation, cudaGetErrorString(status));
+}
 
-    struct Surface
-    {
-        std::unique_ptr<Peanut::Image> image;
-        std::unique_ptr<VkCUDAInterop> shared;
-    };
+struct Surface
+{
+    std::unique_ptr<Peanut::Image> image;
+    std::unique_ptr<VkCUDAInterop> shared;
+};
 }
 
 struct Display::State
@@ -56,19 +56,27 @@ struct Display::State
         full.shared.reset();
         fast.shared.reset();
         denoiser.reset();
-        if (invalid) Cleanup(cudaFree(invalid), "free validation flag");
-        if (input) Cleanup(cudaFree(input), "free denoiser input");
-        if (filtered) Cleanup(cudaFree(filtered), "free denoiser output");
-        if (staging) Cleanup(cudaFree(staging), "free staging");
+        if (invalid)
+            Cleanup(cudaFree(invalid), "free validation flag");
+        if (input)
+            Cleanup(cudaFree(input), "free denoiser input");
+        if (filtered)
+            Cleanup(cudaFree(filtered), "free denoiser output");
+        if (staging)
+            Cleanup(cudaFree(staging), "free staging");
         for (auto film : films)
-            if (film) Cleanup(cudaFree(film), "free linear film");
-        if (stream) Cleanup(cudaStreamDestroy(stream), "destroy display stream");
+            if (film)
+                Cleanup(cudaFree(film), "free linear film");
+        if (stream)
+            Cleanup(cudaStreamDestroy(stream), "destroy display stream");
     }
 
     void Filter(const float3* linear, unsigned count)
     {
-        if (!input) Check(cudaMalloc(&input, count * sizeof(float4)), "allocate denoiser input");
-        if (!filtered) Check(cudaMalloc(&filtered, count * sizeof(float4)), "allocate denoiser output");
+        if (!input)
+            Check(cudaMalloc(&input, count * sizeof(float4)), "allocate denoiser input");
+        if (!filtered)
+            Check(cudaMalloc(&filtered, count * sizeof(float4)), "allocate denoiser output");
         if (!denoiser)
         {
             auto next = std::make_unique<OptiXDenoiser>();
@@ -108,14 +116,14 @@ DisplayTargets Display::Targets() const
             uint64_t{s.width} * s.height};
 }
 
-Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned height,
-    float exposure, bool denoise, bool interop, std::vector<std::uint32_t>* capture)
+Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned height, float exposure, bool denoise,
+                              bool interop, std::vector<std::uint32_t>* capture)
 {
     auto& s = *m_State;
     const auto* linear = reinterpret_cast<const float3*>(frame.deviceOutput);
     const bool full = width == s.width && height == s.height;
-    if ((!full && (width != s.width / 2 || height != s.height / 2)) || !width || !height
-        || (linear != s.films[0] && linear != s.films[1]) || !std::isfinite(exposure))
+    if ((!full && (width != s.width / 2 || height != s.height / 2)) || !width || !height ||
+        (linear != s.films[0] && linear != s.films[1]) || !std::isfinite(exposure))
         throw std::invalid_argument("Invalid display frame");
     const unsigned count = width * height;
     auto& surface = full ? s.full : s.fast;
@@ -150,7 +158,8 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
             shared->WaitBeforeCUDAWrite(s.stream);
         auto* dest = shared ? static_cast<uchar4*>(shared->GetCUDADevicePtr()) : s.staging;
         Check(Encode(linear, full && denoise ? s.filtered : nullptr, dest, count,
-                     std::exp2(static_cast<double>(exposure)), s.invalid, s.stream), "encode display");
+                     std::exp2(static_cast<double>(exposure)), s.invalid, s.stream),
+              "encode display");
         Check(cudaMemcpyAsync(&s.hostInvalid, s.invalid, sizeof(unsigned), cudaMemcpyDeviceToHost, s.stream),
               "validate display");
         // Test captures read the exact bytes before ownership passes to Vulkan.
@@ -188,12 +197,13 @@ Digest Display::LinearDigest(const rt::Frame& frame)
 {
     // Opt-in diagnostics only. Never hash a filtered or display-transformed buffer.
     const auto targets = Targets();
-    if (frame.layers.size() != targets.capacity
-        || (frame.deviceOutput != targets.slots[0] && frame.deviceOutput != targets.slots[1]))
+    if (frame.layers.size() != targets.capacity ||
+        (frame.deviceOutput != targets.slots[0] && frame.deviceOutput != targets.slots[1]))
         throw std::invalid_argument("Expected a full-resolution device film");
     project::Bytes bytes(frame.layers.size() * sizeof(float3));
     Check(cudaMemcpyAsync(bytes.data(), reinterpret_cast<const void*>(frame.deviceOutput), bytes.size(),
-                          cudaMemcpyDeviceToHost, m_State->stream), "read diagnostic linear film");
+                          cudaMemcpyDeviceToHost, m_State->stream),
+          "read diagnostic linear film");
     Check(cudaStreamSynchronize(m_State->stream), "wait for diagnostic film");
     return project::Hash(bytes);
 }

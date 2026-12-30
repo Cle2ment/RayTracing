@@ -4,6 +4,12 @@
 
 namespace studio
 {
-    enum class FileDialog { Open, Source, Environment, Save };
-    std::filesystem::path ChooseFile(FileDialog mode);
+enum class FileDialog
+{
+    Open,
+    Source,
+    Environment,
+    Save
+};
+std::filesystem::path ChooseFile(FileDialog mode);
 }

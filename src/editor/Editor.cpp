@@ -55,24 +55,28 @@ public:
         glfwSetWindowSizeLimits(window, 720, 500, GLFW_DONT_CARE, GLFW_DONT_CARE);
         m_UI.history = &m_History;
         glfwSetWindowUserPointer(window, this);
-        glfwSetWindowCloseCallback(window, [](GLFWwindow* handle) {
-            glfwSetWindowShouldClose(handle, GLFW_FALSE);
-            static_cast<Editor*>(glfwGetWindowUserPointer(handle))->m_CloseRequested = true;
-        });
-        glfwSetDropCallback(window, [](GLFWwindow* handle, int count, const char** paths) {
-            auto& editor = *static_cast<Editor*>(glfwGetWindowUserPointer(handle));
-            try
-            {
-                std::vector<fs::path> files;
-                for (int i = 0; i < count; ++i)
-                    files.emplace_back(reinterpret_cast<const char8_t*>(paths[i]));
-                editor.m_Dropped = std::move(files);
-            }
-            catch (const std::exception& error)
-            {
-                editor.Fail(error);
-            }
-        });
+        glfwSetWindowCloseCallback(window,
+                                   [](GLFWwindow* handle)
+                                   {
+                                       glfwSetWindowShouldClose(handle, GLFW_FALSE);
+                                       static_cast<Editor*>(glfwGetWindowUserPointer(handle))->m_CloseRequested = true;
+                                   });
+        glfwSetDropCallback(window,
+                            [](GLFWwindow* handle, int count, const char** paths)
+                            {
+                                auto& editor = *static_cast<Editor*>(glfwGetWindowUserPointer(handle));
+                                try
+                                {
+                                    std::vector<fs::path> files;
+                                    for (int i = 0; i < count; ++i)
+                                        files.emplace_back(reinterpret_cast<const char8_t*>(paths[i]));
+                                    editor.m_Dropped = std::move(files);
+                                }
+                                catch (const std::exception& error)
+                                {
+                                    editor.Fail(error);
+                                }
+                            });
         m_UI.environmentName = "Neutral";
     }
 
@@ -135,10 +139,12 @@ public:
             PreviewSettings settings;
             static_cast<ProjectSettings&>(settings) = Settings();
             settings.targets = m_Display.Targets();
-            if (!m_Preview.Update(settings, [this](const rt::Frame& frame, const ProjectSettings& candidate) {
-                Present(frame, candidate.render.width, candidate.render.height,
-                        m_PendingProject.empty() ? m_UI.exposure : candidate.exposure);
-            }))
+            if (!m_Preview.Update(settings,
+                                  [this](const rt::Frame& frame, const ProjectSettings& candidate)
+                                  {
+                                      Present(frame, candidate.render.width, candidate.render.height,
+                                              m_PendingProject.empty() ? m_UI.exposure : candidate.exposure);
+                                  }))
                 return;
             if (m_UI.document != m_Preview.Identity())
                 AdoptDocument();
@@ -156,8 +162,14 @@ public:
         }
         catch (const ResourceIssue& issue)
         {
-            try { Recover(issue); }
-            catch (const std::exception& error) { Fail(error); }
+            try
+            {
+                Recover(issue);
+            }
+            catch (const std::exception& error)
+            {
+                Fail(error);
+            }
             if (!m_Preview.Loading())
             {
                 m_PendingProject.clear();
@@ -182,12 +194,13 @@ public:
         m_UI.canSave = m_Preview.CanSave();
         m_UI.busy = m_Preview.Busy() || m_Saving.valid();
         m_UI.pickable = m_UI.texture && m_Preview.Pickable();
-        m_UI.status = m_Saving.valid() ? "Saving project..."
-            : m_Preview.Interactive() ? "Interactive preview  /  1 spp"
-            : m_UI.busy ? "Updating preview..."
-            : !m_UI.scene ? "Drop a scene or open a file"
-            : !m_UI.texture || !m_UI.canSave ? "Current edit not rendered  /  Save unavailable"
-            : m_UsedInterop ? "Preview ready  /  CUDA-Vulkan" : "Preview ready  /  GPU readback";
+        m_UI.status = m_Saving.valid()                 ? "Saving project..."
+                      : m_Preview.Interactive()        ? "Interactive preview  /  1 spp"
+                      : m_UI.busy                      ? "Updating preview..."
+                      : !m_UI.scene                    ? "Drop a scene or open a file"
+                      : !m_UI.texture || !m_UI.canSave ? "Current edit not rendered  /  Save unavailable"
+                      : m_UsedInterop                  ? "Preview ready  /  CUDA-Vulkan"
+                                                       : "Preview ready  /  GPU readback";
         try
         {
             const auto previousError = m_UI.error;
@@ -202,8 +215,8 @@ public:
                     actions.render = actions.sceneChanged = true;
                 }
             }
-            if (m_TimingStart != Clock::time_point{} && (ImGui::IsMouseClicked(ImGuiMouseButton_Right)
-                || ImGui::IsMouseReleased(ImGuiMouseButton_Right)))
+            if (m_TimingStart != Clock::time_point{} &&
+                (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseReleased(ImGuiMouseButton_Right)))
             {
                 const auto& io = ImGui::GetIO();
                 const auto elapsed = Clock::now() - m_TimingStart;
@@ -215,8 +228,8 @@ public:
                 m_UI.error.clear();
             if (actions.pickX >= 0 && actions.pickY >= 0 && m_UI.pickable)
             {
-                const auto id = m_Preview.Pick(static_cast<unsigned>(actions.pickX),
-                                               static_cast<unsigned>(actions.pickY));
+                const auto id =
+                    m_Preview.Pick(static_cast<unsigned>(actions.pickX), static_cast<unsigned>(actions.pickY));
                 m_UI.scene->Select(id);
             }
             if (actions.display && m_Preview.Frame().deviceOutput)
@@ -231,8 +244,8 @@ public:
                 else
                     m_Preview.Request(actions.sceneChanged);
             }
-            if (m_Preview.Interactive() && (ImGui::IsMouseReleased(ImGuiMouseButton_Right)
-                || ImGui::IsMouseReleased(ImGuiMouseButton_Left)))
+            if (m_Preview.Interactive() &&
+                (ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::IsMouseReleased(ImGuiMouseButton_Left)))
                 m_Preview.Request(false);
             if (actions.save || actions.saveAs)
                 Save(actions.saveAs);
@@ -255,8 +268,16 @@ private:
     ProjectSettings Settings() const
     {
         ProjectSettings settings;
-        settings.render = {kWidth, kHeight, static_cast<unsigned>(m_UI.samples), m_Seed,
-            static_cast<unsigned>(m_UI.bounces), m_Batch, m_UI.camera, m_UI.intensity, m_UI.rotation, true};
+        settings.render = {kWidth,
+                           kHeight,
+                           static_cast<unsigned>(m_UI.samples),
+                           m_Seed,
+                           static_cast<unsigned>(m_UI.bounces),
+                           m_Batch,
+                           m_UI.camera,
+                           m_UI.intensity,
+                           m_UI.rotation,
+                           true};
         settings.yaw = m_UI.yaw;
         settings.pitch = m_UI.pitch;
         settings.zoom = m_UI.zoom;
@@ -301,8 +322,8 @@ private:
 
     bool Dirty() const
     {
-        return m_UI.scene && (m_History.Dirty() || m_Preview.SourceFiles().relinked
-            || Settings() != m_SavedSettings || m_Preview.SourceFiles().sky != m_SavedSky);
+        return m_UI.scene && (m_History.Dirty() || m_Preview.SourceFiles().relinked || Settings() != m_SavedSettings ||
+                              m_Preview.SourceFiles().sky != m_SavedSky);
     }
 
     bool Save(bool saveAs)
@@ -338,9 +359,10 @@ private:
             FinishSave();
         if (!Dirty())
             return true;
-        const auto choice = MessageBoxW(GetActiveWindow(),
-            L"Save changes to the current project?\nChoose No to discard them, or Cancel to keep editing.",
-            L"Peanut Studio", MB_ICONWARNING | MB_YESNOCANCEL | MB_DEFBUTTON3);
+        const auto choice =
+            MessageBoxW(GetActiveWindow(),
+                        L"Save changes to the current project?\nChoose No to discard them, or Cancel to keep editing.",
+                        L"Peanut Studio", MB_ICONWARNING | MB_YESNOCANCEL | MB_DEFBUTTON3);
         if (choice == IDNO)
             return true;
         if (choice != IDYES || !Save(false))
@@ -356,13 +378,14 @@ private:
         if (m_PendingProject.empty() || m_Preview.Loading())
             return;
         const bool changed = !issue.observed.files.empty();
-        const std::wstring prompt = (changed
-            ? L"An asset has changed:\n" : L"An asset or one of its dependencies cannot be read:\n")
-            + issue.observed.file.native() + (changed
-            ? L"\n\nYes: reimport these bytes. No: locate another source. Cancel: keep the current scene."
-            : L"\n\nLocate the source file and its dependencies?");
-        const auto choice = MessageBoxW(GetActiveWindow(), prompt.c_str(), L"Peanut Studio — Project resources",
-            MB_ICONWARNING | (changed ? MB_YESNOCANCEL | MB_DEFBUTTON3 : MB_YESNO | MB_DEFBUTTON2));
+        const std::wstring prompt =
+            (changed ? L"An asset has changed:\n" : L"An asset or one of its dependencies cannot be read:\n") +
+            issue.observed.file.native() +
+            (changed ? L"\n\nYes: reimport these bytes. No: locate another source. Cancel: keep the current scene."
+                     : L"\n\nLocate the source file and its dependencies?");
+        const auto choice =
+            MessageBoxW(GetActiveWindow(), prompt.c_str(), L"Peanut Studio — Project resources",
+                        MB_ICONWARNING | (changed ? MB_YESNOCANCEL | MB_DEFBUTTON3 : MB_YESNO | MB_DEFBUTTON2));
         auto& retry = issue.environment ? m_Retry.sky : m_Retry.scene;
         if (changed && choice == IDYES)
             retry = issue.observed;
@@ -432,8 +455,8 @@ private:
     bool m_UsedInterop{};
 };
 
-std::shared_ptr<Peanut::Layer> AttachEditor(Peanut::Application& app,
-    const std::vector<fs::path>& files, Editor::Clock::time_point start, bool digest)
+std::shared_ptr<Peanut::Layer> AttachEditor(Peanut::Application& app, const std::vector<fs::path>& files,
+                                            Editor::Clock::time_point start, bool digest)
 {
     auto editor = std::make_shared<Editor>(start, digest);
     app.PushLayer(editor);
