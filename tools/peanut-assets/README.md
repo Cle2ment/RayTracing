@@ -10,6 +10,7 @@ xmake build peanut-assets
 xmake run peanut-assets build/asset-check/fixtures/double_instance.glb
 xmake run peanut-assets compile build/asset-check/fixtures/double_instance.glb build/asset-check/double.rayscene
 xmake run peanut-assets compile-editor build/asset-check/fixtures/double_instance.glb build/asset-check/editor.rayscene build/asset-check/editor.deps
+xmake run peanut-assets verify-deps build/asset-check/fixtures/double_instance.glb build/asset-check/editor.deps
 ```
 
 若只检查资产，无需配置 Xmake、SDK 或子模块。以下命令直接输出 JSON，适合脚本使用：
@@ -25,6 +26,7 @@ cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
 
 - `compile INPUT OUTPUT.rayscene` 生成 v1，包含渲染所需的几何、材质、图像、实例和相机。
 - `compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]` 生成 v2，另含节点名和父子关系。Studio 指定最后一个参数，将依赖清单和快照传给 C++。清单可省略。
+- `verify-deps INPUT MANIFEST` 重新导入原始 glTF 或 GLB，逐字节比较本次导入的依赖清单与已保存的 `PNDEPS01`。一致时返回 0；导入失败、清单不可读或不一致时返回非零。它不写入文件，也不按清单中的路径打开资源。检查范围是源资产和依赖，不包括 `.peanut` 工程或 `.rayscene` 快照本身。
 - 两种[快照](../../docs/scene-packet.md)都不保存源路径、环境文件或编辑历史。输出目录必须已存在，目标必须是新文件。写入期间文件可见，请等进程成功退出再读取；清单写入失败时会尝试移除本次创建的快照。
 
 `PNDEPS01` 是 8 字节 ASCII 标识，后接小端 `u32` 条目数。每条依次为小端 `u32` 路径字节数、UTF-8 路径和 32 字节 SHA-256。首项路径为空，表示输入文件；后面是相对输入文件目录的外部缓冲区和图像，按路径升序去重。GLB 内嵌资源和数据 URI 已经包含在主文件中。摘要取自实际导入的字节；同一路径在一次导入中读出不同内容会报错。Studio 用这张表复制和校验[工程资产](../../docs/studio-project.md)。

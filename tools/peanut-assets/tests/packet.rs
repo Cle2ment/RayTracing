@@ -348,6 +348,13 @@ fn compile_editor(input: &Path, output: &Path, deps: Option<&Path>) -> io::Resul
         .output()
 }
 
+fn verify_deps(args: &[&Path]) -> io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_peanut-assets"))
+        .arg("verify-deps")
+        .args(args)
+        .output()
+}
+
 fn expected_deps(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut bytes = b"PNDEPS01".to_vec();
     bytes.extend_from_slice(&(entries.len() as u32).to_le_bytes());
@@ -512,6 +519,82 @@ fn cli_keeps_inspection_and_never_overwrites_target_or_input() -> Result<()> {
     assert_eq!(fs::read(&output)?, b"do not replace");
     assert!(!compile(&input, &input)?.status.success());
     assert_eq!(fs::read(&input)?, original);
+    Ok(())
+}
+
+#[test]
+fn verify_deps_matches_compile_editor_and_detects_external_changes() -> Result<()> {
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    let mut bin = uri_bytes(&doc["buffers"][0]["uri"])?;
+    let mesh = temp.0.join("mesh data.bin");
+    fs::write(&mesh, &bin)?;
+    doc["buffers"][0]["uri"] = json!("mesh%20data.bin");
+    let input = temp.input("source.gltf", &doc)?;
+    let packet = temp.0.join("result.rayscene");
+    let deps = temp.0.join("result.deps");
+    let run = compile_editor(&input, &packet, Some(&deps))?;
+    assert!(run.status.success(), "{run:?}");
+    let original = fs::read(&deps)?;
+
+    let run = verify_deps(&[&input, &deps])?;
+    assert!(run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stdout).contains("matches current import"));
+
+    // Change a position without changing the buffer length or invalidating the scene.
+    bin[..4].copy_from_slice(&0.25_f32.to_le_bytes());
+    fs::write(&mesh, &bin)?;
+    let run = verify_deps(&[&input, &deps])?;
+    assert!(!run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("does not match current import"));
+    assert_eq!(fs::read(&deps)?, original);
+    assert_eq!(fs::read(mesh)?, bin);
+    Ok(())
+}
+
+#[test]
+fn verify_deps_rejects_corrupt_truncated_and_extended_manifests() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let source = fs::read(&input)?;
+    let deps = temp.0.join("result.deps");
+    let valid = expected_deps(&[("", &source)]);
+    let truncated = &valid[..valid.len() - 1];
+    let mut corrupt = valid.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    let mut extended = valid.clone();
+    extended.push(0);
+    let unexpected_path = expected_deps(&[("", &source), ("../missing.bin", b"unused")]);
+
+    for bytes in [&corrupt, truncated, &extended, &unexpected_path] {
+        fs::write(&deps, bytes)?;
+        let run = verify_deps(&[&input, &deps])?;
+        assert!(!run.status.success(), "{run:?}");
+        assert!(String::from_utf8_lossy(&run.stderr).contains("does not match current import"));
+        assert_eq!(fs::read(&deps)?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
+fn verify_deps_reports_missing_files_and_invalid_arguments() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let deps = temp.0.join("missing.deps");
+    let run = verify_deps(&[&input, &deps])?;
+    assert!(!run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("open dependency manifest"));
+
+    let missing_input = temp.0.join("missing.gltf");
+    let run = verify_deps(&[&missing_input, &deps])?;
+    assert!(!run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("import"));
+
+    for args in [&[input.as_path()][..], &[&input, &deps, &deps]] {
+        let run = verify_deps(args)?;
+        assert!(!run.status.success(), "{run:?}");
+        assert!(String::from_utf8_lossy(&run.stderr).contains("verify-deps INPUT MANIFEST"));
+    }
     Ok(())
 }
 

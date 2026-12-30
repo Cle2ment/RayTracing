@@ -2,13 +2,19 @@ use anyhow::{Context, Result, ensure};
 use peanut_assets::{packet, scene::Scene};
 use serde_json::json;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]";
+    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]\n       peanut-assets verify-deps INPUT MANIFEST";
     let file = args.next().context(usage)?;
+    if file == "verify-deps" {
+        let input = args.next().context(usage)?;
+        let manifest = args.next().context(usage)?;
+        ensure!(args.next().is_none(), usage);
+        return verify_deps(Path::new(&input), Path::new(&manifest));
+    }
     if file == "compile" || file == "compile-editor" {
         let input = args.next().context(usage)?;
         let output = args.next().context(usage)?;
@@ -26,6 +32,35 @@ fn main() -> Result<()> {
     let path = Path::new(&file);
     let scene = Scene::load(path).with_context(|| format!("import {}", path.display()))?;
     inspect(&scene)
+}
+
+fn verify_deps(input: &Path, manifest: &Path) -> Result<()> {
+    let (_, dependencies) = Scene::load_with_dependencies(input)
+        .with_context(|| format!("import {}", input.display()))?;
+    let mut expected = Vec::new();
+    dependencies
+        .write(&mut expected)
+        .context("encode dependencies")?;
+
+    // Use the stored manifest only as bytes. Read one extra byte to reject trailing data.
+    let mut stored = Vec::new();
+    File::open(manifest)
+        .with_context(|| format!("open dependency manifest {}", manifest.display()))?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut stored)
+        .with_context(|| format!("read dependency manifest {}", manifest.display()))?;
+    ensure!(
+        stored == expected,
+        "dependency manifest {} does not match current import of {}",
+        manifest.display(),
+        input.display()
+    );
+    println!(
+        "dependency manifest {} matches current import of {}",
+        manifest.display(),
+        input.display()
+    );
+    Ok(())
 }
 
 fn compile(input: &Path, output: &Path, editor: bool, deps: Option<&Path>) -> Result<()> {
