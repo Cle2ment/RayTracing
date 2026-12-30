@@ -1,10 +1,64 @@
 #include "../src/rtx/EnvironmentMap.h"
+#include "../src/rtx/Rgbe.h"
+
+#if defined(PN_RGBE_ISPC)
+#include <Windows.h>
+#endif
 
 #include <array>
 #include <cmath>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <vector>
+
+static void CheckRows()
+{
+#if defined(PN_RGBE_ISPC)
+    if (!IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+        throw std::runtime_error("ISPC verification requires AVX2; production would use scalar RGBE");
+    constexpr auto backend = "ispc";
+#elif defined(PN_RGBE_ZIG)
+    constexpr auto backend = "zig";
+#else
+    constexpr auto backend = "cpp";
+#endif
+    for (unsigned width : {8u, 9u, 15u, 257u, 16384u})
+    {
+        std::vector<unsigned char> row(4 * width);
+        const rt::EnvironmentTexel sentinel{{-1, -2, -3}, 4, 5, 6};
+        std::vector<rt::EnvironmentTexel> output(width + 2, sentinel);
+        for (unsigned x = 0; x < width; ++x)
+        {
+            row[x] = static_cast<unsigned char>(255 - x);
+            row[width + x] = static_cast<unsigned char>(x * 17);
+            row[2 * width + x] = 255;
+            row[3 * width + x] = static_cast<unsigned char>(x);
+        }
+        rt::detail::DecodeRgbeRow(row.data(), width, output.data() + 1);
+        for (unsigned i = 0; i < output.size(); ++i)
+        {
+            const auto& t = output[i];
+            if (t.pdf != 4 || t.threshold != 5 || t.alias != 6)
+                throw std::runtime_error("RGBE overwrote sampling fields");
+            const auto c = t.radiance;
+            if (i == 0 || i == width + 1)
+            {
+                if (c.x != -1 || c.y != -2 || c.z != -3)
+                    throw std::runtime_error("RGBE wrote outside scanline");
+                continue;
+            }
+            const auto x = i - 1;
+            const int e = row[3 * width + x];
+            const auto expected = [e](unsigned char v) { return e ? float(std::ldexp(double(v), e - 136)) : 0.f; };
+            if (c.x != expected(row[x]) || c.y != expected(row[width + x]) || c.z != expected(row[2 * width + x]))
+                throw std::runtime_error("RGBE scanline mismatch at width " + std::to_string(width) + ", pixel " +
+                                         std::to_string(x));
+        }
+    }
+    std::cout << "RGBE " << backend << ": all exponents, SIMD tails and output guards passed\n";
+}
 
 int main(int argc, char** argv)
 {
@@ -12,6 +66,7 @@ int main(int argc, char** argv)
         return 2;
     try
     {
+        CheckRows();
         const auto map = rt::LoadEnvironment(argv[1]);
         if (map.width != 8 || map.height != 4 || map.texels.size() != 32)
             throw std::runtime_error("Expected an 8x4 single-bright-texel environment");

@@ -78,6 +78,8 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
+Studio and the CLI use C++ for HDR decoding by default. To experiment with planar RGBE scanlines, set `--rt_rgbe=zig` (Zig 0.17.1 on `PATH`) or `--rt_rgbe=ispc` (run `.\scripts\Install-ISPC.ps1` first). See [decoder checks and formatting](/docs/editor.md#hdr-解码器) before rebuilding. Use `--rt_rgbe=cpp` to switch back.
+
 Build the [sphere demo](/screenshots/example-accumulate.png) in [examples/spheres](/examples/spheres) with `xmake build peanut-spheres`, then start it with `xmake run peanut-spheres`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU. The CPU path uses ISPC when built with `vendor/ispc/bin/ispc.exe` and run on an AVX2-capable system, otherwise parallel C++. To install the optional compiler, run `.\scripts\Install-ISPC.ps1` before configuring.
 
 ## Technical guides

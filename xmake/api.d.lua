@@ -19,6 +19,8 @@ function get_config(name) end
 function is_plat(...) end
 ---@return boolean
 function is_mode(...) end
+---@return boolean
+function is_config(name, ...) end
 
 function target(name) end
 function target_end() end
@@ -58,6 +60,8 @@ function os.dirs(pattern) end
 function os.files(pattern, options) end
 ---@param options? table
 function os.vrunv(program, argv, options) end
+---@return string
+function os.iorunv(program, argv) end
 ---@param options? table
 function os.execv(program, argv, options) end
 ---@return string
@@ -87,6 +91,8 @@ path = {}
 ---@param name string
 ---@return table
 function import(name) end
+---@return { program: string }|nil
+function find_tool(name) end
 ---@class XmakeConfig
 ---@field builddir fun(): string
 ---@field filepath fun(): string

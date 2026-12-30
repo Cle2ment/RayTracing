@@ -1,7 +1,7 @@
 root = true
 
 # Scope the defaults to our sources, not Peanut, vendor or build outputs.
-[{src,examples/spheres,test}/**.{cpp,h,cu,cuh,ispc,py}]
+[{src,examples/spheres,test}/**.{cpp,h,cu,cuh,ispc,zig,py}]
 charset = utf-8
 end_of_line = lf
 indent_style = space

@@ -1,4 +1,9 @@
 #include "EnvironmentMap.h"
+#include "Rgbe.h"
+
+#if defined(PN_RGBE_ISPC)
+#include <Windows.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -204,8 +209,7 @@ void ReadPixels(Reader& in, EnvironmentMap& map)
                     "Invalid RGBE RLE scanline marker or width");
             for (unsigned c = 0; c < 4; ++c)
                 ReadChannel(in, row.data() + c * width, width);
-            for (unsigned x = 0; x < width; ++x)
-                dst[x].radiance = Decode({row[x], row[width + x], row[2 * width + x], row[3 * width + x]});
+            detail::DecodeRgbeRow(row.data(), width, dst);
         }
         else
         {
@@ -292,6 +296,43 @@ void BuildAlias(EnvironmentMap& map)
             map.texels[i].alias = i;
         }
 }
+}
+
+#if defined(PN_RGBE_ZIG) || defined(PN_RGBE_ISPC)
+// C ABI shared with Rgbe.zig and Rgbe.ispc. Do not pass C++ containers across it.
+static_assert(sizeof(Vec3) == 12 && alignof(EnvironmentTexel) == 4 && offsetof(EnvironmentTexel, radiance) == 0 &&
+              offsetof(EnvironmentTexel, pdf) == 12 && offsetof(EnvironmentTexel, threshold) == 16 &&
+              offsetof(EnvironmentTexel, alias) == 20);
+#if defined(PN_RGBE_ZIG)
+extern "C" void peanut_decode_rgbe_zig(const unsigned char*, unsigned, const double*, EnvironmentTexel*);
+#else
+extern "C" void peanut_decode_rgbe_ispc(const unsigned char*, unsigned, const double*, EnvironmentTexel*);
+#endif
+#endif
+
+void detail::DecodeRgbeRow(const unsigned char* row, unsigned width, EnvironmentTexel* output)
+{
+#if defined(PN_RGBE_ZIG) || defined(PN_RGBE_ISPC)
+    // Double precision preserves the smallest RGBE scales before conversion to float.
+    static const auto scales = []
+    {
+        std::array<double, 256> values{};
+        for (int e = 1; e < 256; ++e)
+            values[e] = std::ldexp(1.0, e - 136);
+        return values;
+    }();
+#if defined(PN_RGBE_ZIG)
+    return peanut_decode_rgbe_zig(row, width, scales.data(), output);
+#else
+    static const bool avx2 = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != FALSE;
+    if (avx2)
+        return peanut_decode_rgbe_ispc(row, width, scales.data(), output);
+#endif
+#endif
+#if !defined(PN_RGBE_ZIG)
+    for (unsigned x = 0; x < width; ++x)
+        output[x].radiance = Decode({row[x], row[width + x], row[2 * width + x], row[3 * width + x]});
+#endif
 }
 
 EnvironmentMap LoadEnvironment(const std::filesystem::path& path)

@@ -5,7 +5,7 @@ set_xmakever("3.1.3")
 
 set_defaultmode("release")
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
-includes("xmake/ispc.lua", "xmake/clangd.lua", "xmake/optix.lua")
+includes("xmake/ispc.lua", "xmake/zig.lua", "xmake/clangd.lua", "xmake/optix.lua")
 add_rules("rt.clangd")
 
 option("rt_cuda")
@@ -13,6 +13,13 @@ set_default("detect")
 set_values("detect", "on", "off")
 set_showmenu(true)
 set_description("CUDA renderer: detect the SDK, require it, or build CPU-only")
+option_end()
+
+option("rt_rgbe")
+set_default("cpp")
+set_values("cpp", "zig", "ispc")
+set_showmenu(true)
+set_description("Studio HDR planar scanline decoder (ISPC uses AVX2 when available)")
 option_end()
 
 -- Use one SDK for both the host includes and Xmake's NVCC toolchain.
@@ -52,6 +59,19 @@ local function optix_headers()
 end
 local optix = cuda and optix_headers()
 local ispc = os.isfile("vendor/ispc/bin/ispc.exe")
+
+local function add_environment()
+    add_files("src/rtx/EnvironmentMap.cpp")
+    if is_config("rt_rgbe", "zig") then
+        add_defines("PN_RGBE_ZIG")
+        add_rules("rt.zig")
+        set_values("rt.zig_source", "src/rtx/Rgbe.zig")
+    elseif is_config("rt_rgbe", "ispc") then
+        add_defines("PN_RGBE_ISPC")
+        add_rules("rt.ispc")
+        add_files("src/rtx/Rgbe.ispc")
+    end
+end
 
 local function add_ispc()
     if ispc then
@@ -226,7 +246,8 @@ if cuda and optix then
     set_values("rt.optix", optix)
     add_files("src/rtx/TraceSession.cpp")
     add_files("src/rtx/ScenePacket.cpp", "src/rtx/SceneTrace.cpp")
-    add_files("src/rtx/EnvironmentMap.cpp", "src/rtx/TriangleLights.cpp")
+    add_environment()
+    add_files("src/rtx/TriangleLights.cpp")
     add_files("src/rtx/Offline.cpp", "src/project/ProjectScene.cpp")
     add_files("src/rtx/ImageOutput.cpp")
     add_packages("glm", "stb")
@@ -318,12 +339,23 @@ if is_plat("windows") then
 end
 target_end()
 
+target("peanut-environment-check")
+set_default(false)
+set_kind("binary")
+set_languages("c++23")
+add_environment()
+add_files("verification/environment.cpp")
+add_cxflags("/utf-8", "/EHsc", "/W4")
+add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+target_end()
+
 target("peanut-project-check")
 set_default(false)
 set_kind("binary")
 set_languages("c++23")
 add_deps("peanut-project", "peanut-assets")
-add_files("test/studio/ProjectTests.cpp", "src/rtx/ScenePacket.cpp", "src/rtx/EnvironmentMap.cpp")
+add_environment()
+add_files("test/studio/ProjectTests.cpp", "src/rtx/ScenePacket.cpp")
 add_cxflags("/utf-8", "/EHsc", "/W4")
 add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 target_end()
