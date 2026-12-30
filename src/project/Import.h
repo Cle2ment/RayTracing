@@ -7,7 +7,7 @@
 
 namespace studio
 {
-	std::filesystem::path BinaryDirectory();
-	struct Dependency;
-	rt::ScenePacket Import(const std::filesystem::path& source, std::vector<Dependency>* manifest = nullptr);
+std::filesystem::path BinaryDirectory();
+struct Dependency;
+rt::ScenePacket Import(const std::filesystem::path& source, std::vector<Dependency>* manifest = nullptr);
 }
