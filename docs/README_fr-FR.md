@@ -17,19 +17,19 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-Peanut Studio est un éditeur et un moteur de lancer de rayons pour Windows destiné à NVIDIA RTX. Importez un export Blender texturé, éclairez-le avec un environnement HDR, modifiez les instances et enregistrez un projet portable. L'éditeur et `peanut.exe` rendent la même scène avec le même intégrateur OptiX.
+Peanut Studio est un éditeur et un traceur de chemins Windows pour NVIDIA RTX. Importez un export Blender texturé, éclairez-le avec un environnement HDR, modifiez les instances et enregistrez un projet portable. L'éditeur et `peanut.exe` rendent la même scène avec le même intégrateur OptiX.
 
 ![Une caméra texturée rendue dans Peanut Studio](/screenshots/studio-camera.png)
 
 ## Ouvrir une scène
 
-Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
+Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*`. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
 
-Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, de NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
+Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
 1. Déposez un fichier statique `.glb` ou `.gltf` dans la fenêtre, éventuellement avec un `.hdr`. Conservez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
-2. Faites un clic droit-glissé pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
-3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez ensuite le fichier `.peanut` seul.
+2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
+3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez le fichier `.peanut` seul.
 
 ![Deux instances avec des couleurs de base différentes, rendues à 256 échantillons par pixel](/screenshots/studio-pair.png)
 
@@ -42,7 +42,7 @@ Exécutez depuis le répertoire extrait ou `build/windows/x64/release`. Utilisez
 .\peanut.exe render "C:\Scenes\camera.peanut" --width 1280 --height 960 --samples 256 --aovs --output final.exr --preview final.png
 ```
 
-EXR stocke le RVB linéaire avant l'exposition et le débruitage. PNG applique l'exposition, le mappage tonal de Reinhard et l'encodage sRGB. Un projet fournit son propre environnement. Pour un instantané `.rayscene`, passez `--environment` et un chemin vers un fichier HDR. Aucun des deux programmes RTX ne revient à la démo de sphère sur CPU.
+EXR stocke le RGB linéaire avant l'exposition et le débruitage. PNG applique l'exposition, le mappage tonal Reinhard et l'encodage sRGB. Un projet fournit son propre environnement. Pour un instantané `.rayscene`, passez `--environment` et un chemin vers un fichier HDR. Aucun des deux programmes RTX ne revient à la démo de sphère sur CPU.
 
 ## Compiler depuis les sources
 
@@ -50,7 +50,7 @@ Installez [Xmake](https://xmake.io/) 3.1.3 ou ultérieur, les MSVC Build Tools a
 
 La compilation CI utilise CUDA Toolkit 13.5.0 (`CUDA_PATH`), les [en-têtes OptiX 9.1](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` pointe vers le répertoire contenant `include`) et le [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). L'interface graphique nécessite un pilote Vulkan 1.3 avec le rendu dynamique et synchronization2.
 
-La version source n'inclut pas les pilotes ni les SDK de développement. Obtenez-les auprès de leurs fournisseurs sous leurs licences respectives.
+La version source n'inclut pas les pilotes ni les SDK de développement. Obtenez-les auprès de leurs fournisseurs selon leurs licences respectives.
 
 Clonez récursivement comme indiqué ci-dessous. Les archives source de GitHub omettent les sous-modules Peanut et Dear ImGui.
 
@@ -63,7 +63,7 @@ xmake run
 
 `Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` utilisent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours d'exécution avant de recompiler.
 
-Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Conservez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
+Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Maintenez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
 
 ## Tests et démo de sphère
 
@@ -78,7 +78,9 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glissé, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
+Studio et la CLI utilisent C++ pour le décodage HDR par défaut. Pour expérimenter avec des lignes de balayage RGBE planaires, définissez `--rt_rgbe=zig` (Zig 0.17.1 dans `PATH`) ou `--rt_rgbe=ispc` (exécutez d'abord `.\scripts\Install-ISPC.ps1`). Consultez [vérifications des décodeurs et formatage](/docs/editor.md#hdr-解码器) avant de recompiler. Utilisez `--rt_rgbe=cpp` pour revenir en arrière.
+
+Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
 
 ## Guides techniques
 
