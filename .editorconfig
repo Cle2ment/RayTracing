@@ -1,0 +1,49 @@
+root = true
+
+# Scope the defaults to our sources, not Peanut, vendor or build outputs.
+[{src,examples/spheres,test}/**.{cpp,h,cu,cuh,ispc,py}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[{scripts/*.py,scripts/golden/*.py,.github/scripts/*.py,xmake.lua,xmake/*.lua,verification/*.cpp}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[tools/peanut-assets/{src,tests,examples}/**.rs]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[{verification/*.lean,.github/**.yml,verification/*.toml,tools/peanut-assets/*.toml,scripts/golden/*.toml}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[/{.editorconfig,.gitattributes,.clang-format,.clang-format-ignore,.styluaignore,*.toml}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[{scripts,.github/actions/setup-deps}/*.{ps1,bat}]
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true

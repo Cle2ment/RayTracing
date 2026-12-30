@@ -1,3 +1,23 @@
+# Keep checkouts consistent with .editorconfig, including on Windows.
+.gitattributes       text eol=lf
+.editorconfig        text eol=lf
+.clang-format        text eol=lf
+.clang-format-ignore text eol=lf
+.styluaignore        text eol=lf
+*.cpp  text eol=lf
+*.h    text eol=lf
+*.cu   text eol=lf
+*.cuh  text eol=lf
+*.ispc text eol=lf
+*.rs   text eol=lf
+*.py   text eol=lf
+*.lua  text eol=lf
+*.lean text eol=lf
+*.yml  text eol=lf
+*.toml text eol=lf
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+
 # ── Vendored ──
 Walnut/vendor/glm/**       linguist-vendored
 Walnut/vendor/GLFW/**      linguist-vendored
