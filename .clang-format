@@ -1,0 +1,14 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+AccessModifierOffset: -4
+ColumnLimit: 120
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: InlineOnly
+PointerAlignment: Left
+FixNamespaceComments: false
+LineEnding: LF
+
+# Keep platform headers and macro-dependent includes in their original order.
+SortIncludes: Never
