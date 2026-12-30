@@ -6,8 +6,8 @@
 
 namespace rt
 {
-	struct ScenePacket;
+struct ScenePacket;
 
-	// Returns world-space emitters ordered by dense instance and primitive index.
-	[[nodiscard]] std::vector<TriangleEmitter> BuildTriangleLights(const ScenePacket& scene);
+// Returns world-space emitters ordered by dense instance and primitive index.
+[[nodiscard]] std::vector<TriangleEmitter> BuildTriangleLights(const ScenePacket& scene);
 }

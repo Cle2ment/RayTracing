@@ -18,9 +18,8 @@ float Encode(float c)
 
 RGB Color(glm::vec3 v)
 {
-    const auto byte = [](float f) {
-        return static_cast<unsigned char>(std::lround(255.0f * std::clamp(f, 0.0f, 1.0f)));
-    };
+    const auto byte = [](float f)
+    { return static_cast<unsigned char>(std::lround(255.0f * std::clamp(f, 0.0f, 1.0f))); };
     return {byte(v.x), byte(v.y), byte(v.z)};
 }
 
@@ -28,11 +27,10 @@ void Save(const std::filesystem::path& file, unsigned width, unsigned height, st
 {
     static_assert(sizeof(RGB) == 3);
     std::ofstream stream(file, std::ios::binary | std::ios::noreplace);
-    const auto write = [](void* ctx, void* data, int size) {
-        static_cast<std::ofstream*>(ctx)->write(static_cast<const char*>(data), size);
-    };
-    if (!stream || !stbi_write_png_to_func(write, &stream, static_cast<int>(width),
-        static_cast<int>(height), 3, pixels.data(), static_cast<int>(width * 3)))
+    const auto write = [](void* ctx, void* data, int size)
+    { static_cast<std::ofstream*>(ctx)->write(static_cast<const char*>(data), size); };
+    if (!stream || !stbi_write_png_to_func(write, &stream, static_cast<int>(width), static_cast<int>(height), 3,
+                                           pixels.data(), static_cast<int>(width * 3)))
         throw std::runtime_error("Cannot write " + file.string());
     stream.close();
     if (!stream)
@@ -41,7 +39,8 @@ void Save(const std::filesystem::path& file, unsigned width, unsigned height, st
 
 RGB PreviewColor(rt::Vec3 c, double gain)
 {
-    const auto display = [gain](float c) {
+    const auto display = [gain](float c)
+    {
         if (gain == 1)
             return Encode(c / (1.0f + c));
         const double exposed = gain * c;
@@ -50,8 +49,8 @@ RGB PreviewColor(rt::Vec3 c, double gain)
     return Color({display(c.x), display(c.y), display(c.z)});
 }
 
-void SavePreview(const std::filesystem::path& file, unsigned width, unsigned height,
-    std::span<const rt::Vec3> pixels, float exposure)
+void SavePreview(const std::filesystem::path& file, unsigned width, unsigned height, std::span<const rt::Vec3> pixels,
+                 float exposure)
 {
     const double gain = std::exp2(static_cast<double>(exposure));
     std::vector<RGB> preview;

@@ -21,9 +21,18 @@ void ValidateResolution(unsigned width, unsigned height)
 
 namespace
 {
-vec3 Vector(rt::Vec3 v) { return {v.x, v.y, v.z}; }
-rt::Vec3 Packed(vec3 v) { return {v.x, v.y, v.z}; }
-vec3 Column(const rt::Transform& m, unsigned i) { return {m[i], m[i + 4], m[i + 8]}; }
+vec3 Vector(rt::Vec3 v)
+{
+    return {v.x, v.y, v.z};
+}
+rt::Vec3 Packed(vec3 v)
+{
+    return {v.x, v.y, v.z};
+}
+vec3 Column(const rt::Transform& m, unsigned i)
+{
+    return {m[i], m[i + 4], m[i + 8]};
+}
 
 void CheckFinite(vec3 v)
 {
@@ -128,8 +137,7 @@ View PathView(rt::ScenePacket& scene, float aspect, uint64_t camera)
     return view;
 }
 
-void CameraRays(const View& view, unsigned width, unsigned height, unsigned first,
-                std::span<rt::ProbeRay> rays)
+void CameraRays(const View& view, unsigned width, unsigned height, unsigned first, std::span<rt::ProbeRay> rays)
 {
     for (auto& ray : rays)
     {
@@ -161,37 +169,40 @@ static void Validate(const RenderSettings& options, const Benchmark* benchmark)
 }
 
 Frame RenderOffline(const std::filesystem::path& sceneFile, const std::filesystem::path& hdr,
-    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
-    void (*progress)(unsigned))
+                    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+                    void (*progress)(unsigned))
 {
     Validate(options, benchmark);
     const auto start = std::chrono::steady_clock::now();
     const auto width = options.width, height = options.height;
     auto scene = rt::LoadScene(sceneFile);
     const float aspect = static_cast<float>(width) / static_cast<float>(height);
-    const auto view = options.bounces ? PathView(scene, aspect, options.camera)
-                                      : SelectView(scene, aspect, options.camera);
+    const auto view =
+        options.bounces ? PathView(scene, aspect, options.camera) : SelectView(scene, aspect, options.camera);
     const auto sky = LoadEnvironment(hdr);
     if (benchmark)
-        benchmark->loadMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - start).count();
+        benchmark->loadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return RenderFrame(scene, view, sky, ptx, options, benchmark, progress);
 }
 
 static PathSettings PathSettingsForView(const View& view, const RenderSettings& options, bool countRays)
 {
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
-    const auto delta = [&](vec3 step) -> rt::ProbeRay {
+    const auto delta = [&](vec3 step) -> rt::ProbeRay
+    {
         const vec3 direction = view.orthographic ? vec3(0) : step;
         const vec3 origin = view.orthographic ? step : step * view.nearClip;
         CheckFinite(direction);
         CheckFinite(origin);
         return {Packed(origin), Packed(direction)};
     };
-    return {bounces, batchSamples,
-        delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
-        delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
-        rotation, view.nearClip, countRays};
+    return {bounces,
+            batchSamples,
+            delta(view.right * (2 * view.halfWidth / static_cast<float>(width))),
+            delta(view.up * (-2 * view.halfHeight / static_cast<float>(height))),
+            rotation,
+            view.nearClip,
+            countRays};
 }
 
 PathSettings MakePathSettings(const View& view, const RenderSettings& options, bool countRays)
@@ -225,8 +236,8 @@ static double Elapsed(Clock::time_point start)
 }
 
 static Frame RenderPassImpl(TraceSession& session, const View& view, const RenderSettings& options,
-    std::stop_token stop, std::uint64_t deviceOutput, Benchmark* benchmark = nullptr,
-    void (*progress)(unsigned) = nullptr, Clock::time_point setup = {})
+                            std::stop_token stop, std::uint64_t deviceOutput, Benchmark* benchmark = nullptr,
+                            void (*progress)(unsigned) = nullptr, Clock::time_point setup = {})
 {
     if (stop.stop_requested())
         return {};
@@ -234,8 +245,8 @@ static Frame RenderPassImpl(TraceSession& session, const View& view, const Rende
     const auto& [width, height, samples, seed, bounces, batchSamples, camera, intensity, rotation, aovs] = options;
     const float farDistance = view.farClip ? view.farClip - view.nearClip : 0;
     const unsigned count = width * height;
-    if (deviceOutput && std::uint64_t{count} * sizeof(Vec3) - 1 >
-        std::numeric_limits<std::uint64_t>::max() - deviceOutput)
+    if (deviceOutput &&
+        std::uint64_t{count} * sizeof(Vec3) - 1 > std::numeric_limits<std::uint64_t>::max() - deviceOutput)
         throw std::invalid_argument("Device output address range overflow");
 
     Frame frame;
@@ -301,16 +312,16 @@ static Frame RenderPassImpl(TraceSession& session, const View& view, const Rende
     return frame;
 }
 
-Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options,
-    std::stop_token stop, std::uint64_t deviceOutput)
+Frame RenderPass(TraceSession& session, const View& view, const RenderSettings& options, std::stop_token stop,
+                 std::uint64_t deviceOutput)
 {
     Validate(options, nullptr);
     return RenderPassImpl(session, view, options, stop, deviceOutput);
 }
 
 Frame RenderFrame(const ScenePacket& scene, const View& view, const EnvironmentMap& sky,
-    const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
-    void (*progress)(unsigned))
+                  const std::filesystem::path& ptx, const RenderSettings& options, Benchmark* benchmark,
+                  void (*progress)(unsigned))
 {
     Validate(options, benchmark);
     const auto start = Clock::now();

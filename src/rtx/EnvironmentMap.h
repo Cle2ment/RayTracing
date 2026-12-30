@@ -7,11 +7,11 @@
 
 namespace rt
 {
-	struct EnvironmentMap
-	{
-		unsigned width{}, height{};
-		std::vector<EnvironmentTexel> texels;
-	};
+struct EnvironmentMap
+{
+    unsigned width{}, height{};
+    std::vector<EnvironmentTexel> texels;
+};
 
-	[[nodiscard]] EnvironmentMap LoadEnvironment(const std::filesystem::path& path);
+[[nodiscard]] EnvironmentMap LoadEnvironment(const std::filesystem::path& path);
 }
