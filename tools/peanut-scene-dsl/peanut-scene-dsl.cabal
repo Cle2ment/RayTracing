@@ -8,6 +8,7 @@ maintainer:    https://github.com/Cle2ment/PeanutStudio/issues
 category:      Graphics
 license:       MIT
 build-type:    Simple
+extra-source-files: README.md, test/integration.py
 
 common settings
     default-language: Haskell2010
