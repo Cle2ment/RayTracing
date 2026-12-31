@@ -66,6 +66,7 @@ function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
 function os.mkdir(directory) end
+function os.tryrm(filename) end
 ---@param options? table
 function os.cp(source, destination, options) end
 ---@return number
@@ -101,7 +102,11 @@ config = {}
 ---@field targets fun(): table
 ---@field allfiles fun(): string[]
 project = {}
----@type { on_changed: fun(callback: function, options: table) }
+---@class XmakeDepend
+---@field on_changed fun(callback: function, options: table)
+---@field is_changed fun(info: table, options: table): boolean?
+---@field load fun(filename: string): table?
+---@field save fun(info: table, filename: string)
 depend = {}
 ---@type { run: fun(name: string, options: table) }
 task = {}
@@ -109,6 +114,11 @@ task = {}
 ---@field loadfile fun(filename: string): table
 ---@field savefile fun(filename: string, data: table): boolean
 json = {}
+
+---@param filename string
+---@param options? table
+---@return string?
+function io.readfile(filename, options) end
 
 -- These two globals are supplied by Premake, not Xmake (Peanut/PeanutExternal.lua).
 function group(name) end

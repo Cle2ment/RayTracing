@@ -7,24 +7,58 @@ before_build(function(target)
     local include = target:values("rt.optix")
     local source = target:values("rt.ptx_source")
     local output = path.join(target:targetdir(), "Probe.ptx")
-    local args = { "--ptx", "--std=c++17", "--gpu-architecture=compute_75", "-I" .. include, source, "-o", output }
-    -- Track device code and its shared layouts, including newly added integrator headers.
-    local files = { source, "xmake/optix.lua", nvcc }
-    for _, pattern in ipairs({ "*.h", "*.cuh" }) do
-        table.join2(files, os.files(path.join(path.directory(source), pattern)))
-    end
-    table.join2(files, os.files(path.join(include, "**.h")))
-    table.sort(files)
-    depend.on_changed(function()
-        os.mkdir(target:targetdir())
-        print("compiling.optix %s", source)
-        local msvc = target:toolchain("msvc")
-        os.vrunv(nvcc, args, { envs = msvc and msvc:runenvs() })
-    end, {
-        dependfile = target:dependfile(output),
-        files = files,
-        values = args,
-        changed = target:is_rebuilt() or not os.isfile(output),
+    local dependfile = target:dependfile(output)
+    local depfile = dependfile .. ".nvcc"
+    local args = {
+        "--ptx",
+        "--std=c++17",
+        "--gpu-architecture=compute_75",
+        "-I" .. include,
+        "-MD",
+        "-MF",
+        depfile,
+        "-MT",
+        "Probe.ptx",
+        source,
+        "-o",
+        output,
+    }
+    local msvc = target:toolchain("msvc")
+    local envs = msvc and msvc:runenvs()
+    local host_compiler = msvc and msvc:tool("cc")
+    local values = table.join(args, {
+        nvcc,
+        host_compiler or "",
+        os.getenv("NVCC_PREPEND_FLAGS") or "",
+        os.getenv("NVCC_APPEND_FLAGS") or "",
     })
+
+    -- NVCC records the actual transitive headers, including those in the SDK.
+    -- Unlike depend.on_changed's fixed file list, it may change after each compile.
+    if
+        not target:is_rebuilt()
+        and os.isfile(output)
+        and not depend.is_changed(depend.load(dependfile) or {}, { lastmtime = os.mtime(dependfile), values = values })
+    then
+        return
+    end
+
+    os.mkdir(target:targetdir())
+    os.mkdir(path.directory(dependfile))
+    -- Do not accept stale dependency data after an interrupted or failed build.
+    os.tryrm(dependfile)
+    os.tryrm(depfile)
+    print("compiling.optix %s", source)
+    os.vrunv(nvcc, args, { envs = envs })
+    local depfiles = io.readfile(depfile, { continuation = "\\" })
+    -- NVCC emits "Probe.ptx :", but Xmake's GCC parser expects "Probe.ptx:".
+    assert(depfiles and depfiles:match("^Probe%.ptx%s*:%s*%S"), "NVCC did not write dependencies for " .. source)
+    depfiles = depfiles:gsub("^Probe%.ptx%s*:", "Probe.ptx:", 1)
+    local files = { source, "xmake/optix.lua", nvcc }
+    if host_compiler then
+        table.insert(files, host_compiler)
+    end
+    depend.save({ files = files, values = values, depfiles = depfiles, depfiles_format = "gcc" }, dependfile)
+    os.tryrm(depfile)
 end)
 rule_end()
