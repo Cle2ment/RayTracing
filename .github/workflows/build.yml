@@ -166,10 +166,13 @@ jobs:
       - name: Setup Zig
         uses: ./.github/actions/setup-zig
 
-      - name: Check Zig formatting
+      - name: Check Zig formatting and run checked RGBE tests
         if: matrix.rgbe == 'zig'
         shell: pwsh
-        run: zig fmt --check src examples/spheres/src
+        run: |
+          zig fmt --check src examples/spheres/src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          zig test src/rtx/Rgbe.zig -O Debug --cache-dir "$env:RUNNER_TEMP/rgbe-test"
 
       - name: Build and run sphere demo tests with Zig
         shell: pwsh
