@@ -136,6 +136,8 @@ jobs:
   test:
     name: Test (${{ matrix.configuration }})
     runs-on: windows-2025-vs2026
+    env:
+      CONFIGURATION: ${{ matrix.configuration }}
 
     strategy:
       fail-fast: false
@@ -195,12 +197,12 @@ jobs:
 
       - &setup-golden-uv
         name: Setup uv
-        if: github.job == 'golden-test' || matrix.configuration == 'Release'
+        if: env.CONFIGURATION == 'Release'
         uses: astral-sh/setup-uv@v5
 
       - &run-golden-ci
         name: Check sphere demo render self-consistency
-        if: github.job == 'golden-test' || matrix.configuration == 'Release'
+        if: env.CONFIGURATION == 'Release'
         shell: pwsh
         working-directory: scripts/golden
         run: |
@@ -258,6 +260,8 @@ jobs:
   golden-test:
     name: Golden Image Test
     runs-on: windows-2025-vs2026
+    env:
+      CONFIGURATION: Release
 
     steps:
       - name: Checkout Repository
