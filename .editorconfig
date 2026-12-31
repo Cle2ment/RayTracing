@@ -9,7 +9,7 @@ indent_size = 4
 insert_final_newline = true
 trim_trailing_whitespace = true
 
-[{scripts/*.py,scripts/golden/*.py,.github/scripts/*.py,xmake.lua,xmake/*.lua,verification/*.cpp}]
+[{scripts/*.py,scripts/golden/*.py,.github/scripts/*.py,xmake.lua,xmake/**.lua,verification/*.cpp}]
 charset = utf-8
 end_of_line = lf
 indent_style = space

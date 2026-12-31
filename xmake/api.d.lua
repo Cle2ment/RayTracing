@@ -79,6 +79,7 @@ function table.contains(values, value, ...) end
 ---@class XmakePath
 ---@overload fun(value: string): XmakePath
 ---@field join fun(...: string): string
+---@field absolute fun(value: string, root?: string): string
 ---@field splitenv fun(value: string): string[]
 ---@field directory fun(value: string): string
 ---@field basename fun(value: string): string

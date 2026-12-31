@@ -1,0 +1,26 @@
+option("rt_cuda")
+set_default("detect")
+set_values("detect", "on", "off")
+set_showmenu(true)
+set_description("CUDA renderer: detect the SDK, require it, or build CPU-only")
+option_end()
+
+option("rt_rgbe")
+set_default("cpp")
+set_values("cpp", "zig")
+set_showmenu(true)
+set_description("Studio HDR planar scanline decoder")
+option_end()
+
+option("rt_sphere_simd")
+set_default("detect")
+set_values("detect", "cpp", "zig")
+set_showmenu(true)
+set_description("Sphere CPU renderer: detect Zig, force parallel C++, or require Zig for AVX2/FMA")
+option_end()
+
+-- ── External packages ──
+add_requires("glm 1.0.3")
+add_requires("stb 2026.03.18")
+add_requires("glfw 3.4")
+add_requires("catch2 3.11.0", { system = false })
