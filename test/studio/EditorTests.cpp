@@ -2,6 +2,9 @@
 #include "../../src/project/Import.h"
 #include "../../src/editor/Preview.h"
 #include "../../src/editor/ViewportInput.h"
+#include "../../src/rtx/TraceSession.h"
+
+#include <cuda.h>
 
 #include <algorithm>
 #include <chrono>
@@ -12,6 +15,7 @@
 #include <span>
 #include <stdexcept>
 #include <thread>
+#include <string>
 #include <string_view>
 
 namespace
@@ -20,6 +24,62 @@ void Check(bool valid, const char* message)
 {
     if (!valid)
         throw std::runtime_error(message);
+}
+
+void TestPipelineRecovery()
+{
+    Check(cuInit(0) == CUDA_SUCCESS, "Cannot initialize CUDA for pipeline recovery");
+    const auto currentContext = []
+    {
+        CUcontext context{};
+        Check(cuCtxGetCurrent(&context) == CUDA_SUCCESS, "Cannot query the current CUDA context");
+        return context;
+    };
+    Check(!currentContext(), "Pipeline recovery requires a clean CUDA context stack");
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto directory = std::filesystem::temp_directory_path() / ("peanut-pipeline-" + std::to_string(stamp));
+    const auto invalidPtx = directory / "invalid.ptx";
+    Check(std::filesystem::create_directory(directory), "Cannot create pipeline test directory");
+    struct Cleanup
+    {
+        const std::filesystem::path& ptx;
+        const std::filesystem::path& directory;
+        ~Cleanup()
+        {
+            std::error_code error;
+            std::filesystem::remove(ptx, error);
+            std::filesystem::remove(directory, error);
+        }
+    } cleanup{invalidPtx, directory};
+    {
+        std::ofstream file(invalidPtx);
+        file << "not a valid PTX module\n";
+        file.close();
+        Check(static_cast<bool>(file), "Cannot write invalid PTX fixture");
+    }
+
+    const rt::Mesh mesh{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{{0, 1, 2}, 0}}};
+    const rt::Instance instances[] = {{0, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}}};
+    bool failedInModule = false;
+    try
+    {
+        rt::TraceSession rejected(mesh, instances, invalidPtx);
+    }
+    catch (const std::runtime_error& error)
+    {
+        failedInModule = std::string_view(error.what()).starts_with("optixModuleCreate:");
+    }
+    Check(failedInModule, "Invalid PTX did not fail after acquiring the CUDA and OptiX contexts");
+    Check(!currentContext(), "Failed pipeline creation left a CUDA context current");
+
+    {
+        rt::TraceSession session(mesh, instances, studio::BinaryDirectory() / "Probe.ptx");
+        const rt::ProbeRay ray[] = {{{.25f, .25f, 1}, {0, 0, -1}}};
+        const auto hits = session.Trace(ray, 1, 1);
+        Check(hits.size() == 1 && hits.front().hit == 1, "Valid launch did not recover after an invalid PTX");
+    }
+    Check(!currentContext(), "Successful pipeline destruction left a CUDA context current");
 }
 
 void Finish(studio::Preview& preview, const studio::PreviewSettings& settings)
@@ -743,6 +803,7 @@ int wmain(int argc, wchar_t** argv)
         if (argc == 4 && std::wstring_view(argv[1]) == L"--orbit")
             return OrbitBenchmark(argv[2], argv[3]) ? 0 : 2;
         Check(argc == 4, "Usage: peanut-editor-check double_instance.glb environment.hdr double.rayscene");
+        TestPipelineRecovery();
         TestCamera(argv[2]);
         Test(argv[1], argv[2], argv[3]);
         std::cout << "Editor: hierarchy, linear parity, picks, duplicate, revisions, rollback, orbit and exit passed\n";

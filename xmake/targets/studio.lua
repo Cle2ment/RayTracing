@@ -93,6 +93,7 @@ for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-displ
             add_links("vulkan-1", "Dwmapi", "opengl32", "gdi32", "shell32")
             add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE")
         else
+            add_includedirs(path.join(cuda, "include"))
             add_files("../../test/studio/EditorTests.cpp", host)
         end
     else

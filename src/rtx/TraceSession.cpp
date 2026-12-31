@@ -1,132 +1,25 @@
 #include "TraceSession.h"
+#include "TracePipeline.h"
 #include "EnvironmentMap.h"
 #include "TriangleLights.h"
 #include "LaunchParams.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
 
-#include <optix_function_table_definition.h>
-#include <optix_stubs.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <numbers>
 #include <stdexcept>
-#include <string>
 #include <unordered_map>
-
-#if OPTIX_VERSION < 90100
-#error peanut-cli requires the OptiX 9.1 SDK or newer
-#endif
 
 namespace
 {
-void Check(CUresult result, const char* call)
-{
-    if (result == CUDA_SUCCESS)
-        return;
-    const char* reason = nullptr;
-    cuGetErrorString(result, &reason);
-    throw std::runtime_error(std::string(call) + ": " + (reason ? reason : "CUDA error"));
-}
-
-void Check(OptixResult result, const char* call, const char* log = "")
-{
-    if (result != OPTIX_SUCCESS)
-        throw std::runtime_error(std::string(call) + ": " + optixGetErrorString(result) + " " + log);
-}
-
-#define CUDA(call) Check((call), #call)
-#define OPTIX(call) Check((call), #call)
-
-template <typename Result> void Release(Result result, const char* operation) noexcept
-{
-    if (result != 0)
-        std::fprintf(stderr, "[cleanup] %s failed (%d)\n", operation, static_cast<int>(result));
-}
-
-// This member is destroyed last, after all buffers and OptiX objects.
-struct Device
-{
-    CUdevice ordinal{};
-    CUcontext context{};
-    bool pushed = false;
-
-    void Init()
-    {
-        CUDA(cuInit(0));
-        CUDA(cuDeviceGet(&ordinal, 0));
-        CUDA(cuDevicePrimaryCtxRetain(&context, ordinal));
-        CUDA(cuCtxPushCurrent(context));
-        pushed = true;
-
-        char name[256]{};
-        CUDA(cuDeviceGetName(name, sizeof(name), ordinal));
-        static const OptixResult init = optixInit();
-        Check(init, "optixInit");
-        std::fprintf(stderr, "[OptiX] device=%s SDK=%d\n", name, OPTIX_VERSION);
-    }
-
-    ~Device()
-    {
-        if (pushed)
-        {
-            CUcontext popped{};
-            Release(cuCtxPopCurrent(&popped), "cuCtxPopCurrent");
-        }
-        if (context)
-            Release(cuDevicePrimaryCtxRelease(ordinal), "cuDevicePrimaryCtxRelease");
-    }
-};
-
-using Clock = std::chrono::steady_clock;
-
-double Milliseconds(Clock::time_point start)
-{
-    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-}
-
-struct Buffer
-{
-    CUdeviceptr data{};
-    size_t capacity{};
-    double uploadMs{};
-
-    Buffer() = default;
-    Buffer(const Buffer&) = delete;
-    Buffer& operator=(const Buffer&) = delete;
-
-    ~Buffer()
-    {
-        if (data)
-            Release(cuMemFree(data), "cuMemFree");
-    }
-
-    void Reserve(size_t bytes)
-    {
-        if (bytes <= capacity)
-            return;
-        if (data)
-            CUDA(cuMemFree(data));
-        data = 0;
-        capacity = 0;
-        CUDA(cuMemAlloc(&data, bytes));
-        capacity = bytes;
-    }
-
-    void Upload(const void* src, size_t bytes)
-    {
-        Reserve(bytes);
-        const auto start = Clock::now();
-        CUDA(cuMemcpyHtoD(data, src, bytes));
-        uploadMs = Milliseconds(start);
-    }
-};
+using rt::detail::Buffer;
+using rt::detail::Clock;
+using rt::detail::Milliseconds;
+using rt::detail::Release;
 
 struct CudaImage
 {
@@ -332,10 +225,6 @@ struct MaterialResources
     }
 };
 
-struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record
-{
-    char header[OPTIX_SBT_RECORD_HEADER_SIZE];
-};
 }
 
 namespace rt
@@ -349,12 +238,8 @@ struct TraceSession::State
         ProbeGeometry geometry{};
     };
 
-    Device device;
-    OptixDeviceContext context{};
-    OptixModule module{};
-    OptixProgramGroup groups[3]{};
-    OptixPipeline pipeline{};
-    OptixShaderBindingTable sbt{};
+    // Destroy after every CUDA-backed scene and render resource.
+    detail::TracePipeline pipeline;
     std::unordered_map<unsigned, MeshGas> meshGas;
     MaterialResources shading;
     Buffer sky, radiance, emitters, accumulation, aovs, sums;
@@ -368,9 +253,15 @@ struct TraceSession::State
     std::vector<unsigned> hostCounts;
     PathLaunch path{};
     EnvironmentLaunch environment{};
-    Buffer records, geometries, ias, rays, hits, params;
+    Buffer geometries, ias, rays, hits;
     OptixTraversableHandle scene{};
     unsigned instanceCount{};
+
+    explicit State(const std::filesystem::path& file) : pipeline(file)
+    {
+        geometryBytes = pipeline.RecordBytes();
+        metrics.uploadMs += pipeline.RecordUploadMs();
+    }
 
     void PreparePathBuffers(size_t count, unsigned samples, std::span<FilmAov> layers)
     {
@@ -408,83 +299,7 @@ struct TraceSession::State
                                   sample ? reinterpret_cast<MaterialSample*>(shading.samples.data) : nullptr,
                                   lighting,
                                   lighting.output ? path : PathLaunch{}};
-        params.Upload(&launch, sizeof(launch));
-        OPTIX(optixLaunch(pipeline, nullptr, params.data, sizeof(launch), &sbt, width, height, 1));
-        CUDA(cuStreamSynchronize(nullptr));
-    }
-
-    ~State()
-    {
-        if (pipeline)
-            Release(optixPipelineDestroy(pipeline), "optixPipelineDestroy");
-        for (auto group : groups)
-            if (group)
-                Release(optixProgramGroupDestroy(group), "optixProgramGroupDestroy");
-        if (module)
-            Release(optixModuleDestroy(module), "optixModuleDestroy");
-        if (context)
-            Release(optixDeviceContextDestroy(context), "optixDeviceContextDestroy");
-    }
-
-    void CreatePipeline(const std::filesystem::path& file)
-    {
-        std::ifstream input(file, std::ios::binary);
-        if (!input)
-            throw std::runtime_error("Cannot open Probe.ptx next to peanut.exe");
-        const std::string ptx(std::istreambuf_iterator<char>{input}, {});
-        if (ptx.empty() || input.bad())
-            throw std::runtime_error("Cannot read Probe.ptx");
-
-        device.Init();
-        OPTIX(optixDeviceContextCreate(device.context, nullptr, &context));
-        OptixModuleCompileOptions options{};
-        OptixPipelineCompileOptions compile{};
-        compile.traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_SINGLE_LEVEL_INSTANCING;
-        compile.usesPrimitiveTypeFlags = static_cast<unsigned>(OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE);
-        compile.numPayloadValues = 1; // Linear output index
-        compile.numAttributeValues = 2;
-        compile.pipelineLaunchParamsVariableName = "params";
-        compile.pipelineLaunchParamsSizeInBytes = sizeof(LaunchParams);
-
-        char log[4096]{};
-        size_t size = sizeof(log) - 1;
-        Check(optixModuleCreate(context, &options, &compile, ptx.data(), ptx.size(), log, &size, &module),
-              "optixModuleCreate", log);
-
-        OptixProgramGroupDesc programs[3]{};
-        programs[0].kind = OPTIX_PROGRAM_GROUP_KIND_RAYGEN;
-        programs[0].raygen = {module, "__raygen__probe"};
-        programs[1].kind = OPTIX_PROGRAM_GROUP_KIND_MISS;
-        programs[1].miss = {module, "__miss__probe"};
-        programs[2].kind = OPTIX_PROGRAM_GROUP_KIND_HITGROUP;
-        programs[2].hitgroup.moduleCH = module;
-        programs[2].hitgroup.entryFunctionNameCH = "__closesthit__probe";
-        programs[2].hitgroup.moduleAH = module;
-        programs[2].hitgroup.entryFunctionNameAH = "__anyhit__material";
-        OptixProgramGroupOptions groupOptions{};
-        size = sizeof(log) - 1;
-        Check(optixProgramGroupCreate(context, programs, 3, &groupOptions, log, &size, groups),
-              "optixProgramGroupCreate", log);
-
-        OptixPipelineLinkOptions link{};
-        link.maxTraceDepth = 1;
-        link.maxTraversableGraphDepth = 2; // IAS -> GAS
-        size = sizeof(log) - 1;
-        Check(optixPipelineCreate(context, &compile, &link, groups, 3, log, &size, &pipeline), "optixPipelineCreate",
-              log);
-        OPTIX(optixPipelineSetStackSizeFromCallDepths(pipeline, 1, 0, 0, 0, 2));
-
-        Record headers[3]{};
-        for (unsigned i = 0; i < 3; ++i)
-            OPTIX(optixSbtRecordPackHeader(groups[i], &headers[i]));
-        records.Upload(headers, sizeof(headers));
-        sbt.raygenRecord = records.data;
-        sbt.missRecordBase = records.data + sizeof(Record);
-        sbt.missRecordCount = 1;
-        sbt.missRecordStrideInBytes = sizeof(Record);
-        sbt.hitgroupRecordBase = records.data + 2 * sizeof(Record);
-        sbt.hitgroupRecordCount = 1;
-        sbt.hitgroupRecordStrideInBytes = sizeof(Record);
+        pipeline.Launch(launch, width, height);
     }
 
     OptixTraversableHandle Build(const OptixBuildInput& input, Buffer& storage, size_t temporaryBytes = 0)
@@ -493,15 +308,15 @@ struct TraceSession::State
         OptixAccelBuildOptions options{};
         options.operation = OPTIX_BUILD_OPERATION_BUILD;
         OptixAccelBufferSizes sizes{};
-        OPTIX(optixAccelComputeMemoryUsage(context, &options, &input, 1, &sizes));
+        OPTIX(optixAccelComputeMemoryUsage(pipeline.Context(), &options, &input, 1, &sizes));
         Buffer scratch;
         scratch.Reserve(sizes.tempSizeInBytes);
         const size_t oldCapacity = storage.capacity;
         storage.Reserve(sizes.outputSizeInBytes);
 
         OptixTraversableHandle handle{};
-        OPTIX(optixAccelBuild(context, nullptr, &options, &input, 1, scratch.data, scratch.capacity, storage.data,
-                              storage.capacity, &handle, nullptr, 0));
+        OPTIX(optixAccelBuild(pipeline.Context(), nullptr, &options, &input, 1, scratch.data, scratch.capacity,
+                              storage.data, storage.capacity, &handle, nullptr, 0));
         CUDA(cuStreamSynchronize(nullptr)); // Scratch and build inputs may now be released.
         const double elapsed = Milliseconds(start);
         if (input.type == OPTIX_BUILD_INPUT_TYPE_INSTANCES)
@@ -559,8 +374,8 @@ struct TraceSession::State
             throw std::invalid_argument("Invalid mesh or instance count");
 
         unsigned maxId{};
-        OPTIX(
-            optixDeviceContextGetProperty(context, OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCE_ID, &maxId, sizeof(maxId)));
+        OPTIX(optixDeviceContextGetProperty(pipeline.Context(), OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCE_ID, &maxId,
+                                            sizeof(maxId)));
         std::vector<OptixInstance> descriptors(instances.size());
         std::vector<ProbeGeometry> instanceGeometries(instances.size());
         for (size_t i = 0; i < instances.size(); ++i)
@@ -630,11 +445,8 @@ TraceSession::TraceSession(const Mesh& mesh, std::span<const Instance> instances
 
 TraceSession::TraceSession(std::span<const Mesh> meshes, std::span<const Instance> instances,
                            const std::filesystem::path& ptxFile)
-    : m_State(std::make_unique<State>())
+    : m_State(std::make_unique<State>(ptxFile))
 {
-    m_State->CreatePipeline(ptxFile);
-    m_State->geometryBytes = m_State->records.capacity;
-    m_State->metrics.uploadMs += m_State->records.uploadMs;
     m_State->BuildScene(meshes, instances);
 }
 
@@ -726,7 +538,7 @@ TraceMetrics TraceSession::Metrics() const
     const auto& s = *m_State;
     auto result = s.metrics;
     const auto& m = s.shading;
-    size_t bytes = s.geometryBytes;
+    size_t bytes = s.geometryBytes + s.pipeline.ParameterBytes();
     for (const auto& [id, texture] : m.images)
     {
         bytes += texture.bytes;
@@ -737,8 +549,7 @@ TraceMetrics TraceSession::Metrics() const
         bytes += b->capacity;
         result.uploadMs += b->uploadMs;
     }
-    for (const auto* b :
-         {&s.radiance, &s.rays, &s.hits, &m.samples, &s.accumulation, &s.params, &s.sums, &s.aovs, &s.rayCounts})
+    for (const auto* b : {&s.radiance, &s.rays, &s.hits, &m.samples, &s.accumulation, &s.sums, &s.aovs, &s.rayCounts})
         bytes += b->capacity;
     result.peakBytes = std::max(result.peakBytes, bytes);
     return result;
