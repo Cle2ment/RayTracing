@@ -2,54 +2,80 @@
 #include "../src/rtx/Rgbe.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <exception>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+static void CheckRow(const std::vector<std::uint8_t>& row)
+{
+    const auto width = static_cast<std::uint32_t>(row.size() / 4);
+    const rt::EnvironmentTexel sentinel{{-1, -2, -3}, -0.f, 5, 0xfedcba98};
+    std::vector<rt::EnvironmentTexel> output(width + 2, sentinel);
+    // Hand a valid pointer to every backend even when the row is empty.
+    const std::uint8_t empty = 0;
+    rt::detail::DecodeRgbeRow(width ? row.data() : &empty, width, output.data() + 1);
+    const auto bits = [](float v) { return std::bit_cast<std::uint32_t>(v); };
+    for (unsigned i = 0; i < output.size(); ++i)
+    {
+        const auto& t = output[i];
+        if (bits(t.pdf) != bits(sentinel.pdf) || bits(t.threshold) != bits(sentinel.threshold) ||
+            t.alias != sentinel.alias)
+            throw std::runtime_error("RGBE overwrote sampling fields");
+        const auto c = t.radiance;
+        if (i == 0 || i == width + 1)
+        {
+            if (c.x != sentinel.radiance.x || c.y != sentinel.radiance.y || c.z != sentinel.radiance.z)
+                throw std::runtime_error("RGBE wrote outside scanline");
+            continue;
+        }
+        const auto x = i - 1;
+        const int e = row[3 * width + x];
+        const auto expected = [e, bits](std::uint8_t v)
+        { return bits(e ? float(std::ldexp(double(v), e - 136)) : 0.f); };
+        if (bits(c.x) != expected(row[x]) || bits(c.y) != expected(row[width + x]) ||
+            bits(c.z) != expected(row[2 * width + x]))
+            throw std::runtime_error("RGBE scanline mismatch at width " + std::to_string(width) + ", pixel " +
+                                     std::to_string(x));
+    }
+}
+
 static void CheckRows()
 {
-#if defined(PN_RGBE_ZIG)
-    constexpr auto backend = "zig";
-#else
-    constexpr auto backend = "cpp";
-#endif
-    for (unsigned width : {8u, 9u, 15u, 257u, 16384u})
+    // Exhaust every (mantissa, exponent) pair in each channel against the scalar C++ oracle.
+    std::vector<std::uint8_t> row(4 * 256);
+    for (unsigned e = 0; e < 256; ++e)
     {
-        std::vector<unsigned char> row(4 * width);
-        const rt::EnvironmentTexel sentinel{{-1, -2, -3}, 4, 5, 6};
-        std::vector<rt::EnvironmentTexel> output(width + 2, sentinel);
-        for (unsigned x = 0; x < width; ++x)
+        for (unsigned x = 0; x < 256; ++x)
         {
-            row[x] = static_cast<unsigned char>(255 - x);
-            row[width + x] = static_cast<unsigned char>(x * 17);
-            row[2 * width + x] = 255;
-            row[3 * width + x] = static_cast<unsigned char>(x);
+            row[x] = static_cast<std::uint8_t>(x);
+            row[256 + x] = static_cast<std::uint8_t>(255 - x);
+            row[512 + x] = static_cast<std::uint8_t>(x * 17);
+            row[768 + x] = static_cast<std::uint8_t>(e);
         }
-        rt::detail::DecodeRgbeRow(row.data(), width, output.data() + 1);
-        for (unsigned i = 0; i < output.size(); ++i)
-        {
-            const auto& t = output[i];
-            if (t.pdf != 4 || t.threshold != 5 || t.alias != 6)
-                throw std::runtime_error("RGBE overwrote sampling fields");
-            const auto c = t.radiance;
-            if (i == 0 || i == width + 1)
-            {
-                if (c.x != -1 || c.y != -2 || c.z != -3)
-                    throw std::runtime_error("RGBE wrote outside scanline");
-                continue;
-            }
-            const auto x = i - 1;
-            const int e = row[3 * width + x];
-            const auto expected = [e](unsigned char v) { return e ? float(std::ldexp(double(v), e - 136)) : 0.f; };
-            if (c.x != expected(row[x]) || c.y != expected(row[width + x]) || c.z != expected(row[2 * width + x]))
-                throw std::runtime_error("RGBE scanline mismatch at width " + std::to_string(width) + ", pixel " +
-                                         std::to_string(x));
-        }
+        CheckRow(row);
     }
-    std::cout << "RGBE " << backend << ": all exponents, SIMD tails and output guards passed\n";
+
+    std::mt19937 random(0x504e5247);
+    const auto checkWidth = [&](unsigned width)
+    {
+        row.resize(4 * width);
+        for (auto& byte : row)
+            byte = static_cast<std::uint8_t>(random());
+        CheckRow(row);
+    };
+    for (unsigned width = 0; width <= 65; ++width)
+        checkWidth(width);
+    for (unsigned width : {127u, 128u, 129u, 255u, 257u, 16383u, 16384u})
+        checkWidth(width);
+    for (unsigned i = 0; i < 64; ++i)
+        checkWidth(66 + static_cast<unsigned>(random()) % (16384 - 65));
+    std::cout << "RGBE " << rt::detail::RgbeBackend()
+              << ": all mantissa/exponent pairs, random widths and output guards passed\n";
 }
 
 int main(int argc, char** argv)

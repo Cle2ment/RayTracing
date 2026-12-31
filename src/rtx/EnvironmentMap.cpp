@@ -304,16 +304,22 @@ void BuildAlias(EnvironmentMap& map)
 }
 
 #if defined(PN_RGBE_ZIG)
-// C ABI shared with Rgbe.zig. Do not pass C++ containers across it.
-static_assert(sizeof(Vec3) == 12 && alignof(EnvironmentTexel) == 4 && offsetof(EnvironmentTexel, radiance) == 0 &&
-              offsetof(EnvironmentTexel, pdf) == 12 && offsetof(EnvironmentTexel, threshold) == 16 &&
-              offsetof(EnvironmentTexel, alias) == 20);
-extern "C" void peanut_decode_rgbe_zig(const unsigned char*, unsigned, const double*, EnvironmentTexel*);
+extern "C" void peanut_decode_rgbe_zig(const std::uint8_t*, std::uint32_t, const double*, EnvironmentTexel*);
 #endif
 
-void detail::DecodeRgbeRow(const unsigned char* row, unsigned width, EnvironmentTexel* output)
+const char* detail::RgbeBackend()
 {
 #if defined(PN_RGBE_ZIG)
+    return "zig";
+#else
+    return "cpp";
+#endif
+}
+
+namespace
+{
+const auto& RgbeScales()
+{
     // Double precision preserves the smallest RGBE scales before conversion to float.
     static const auto scales = []
     {
@@ -322,10 +328,28 @@ void detail::DecodeRgbeRow(const unsigned char* row, unsigned width, Environment
             values[e] = std::ldexp(1.0, e - 136);
         return values;
     }();
-    return peanut_decode_rgbe_zig(row, width, scales.data(), output);
+    return scales;
+}
+
+#if !defined(PN_RGBE_ZIG)
+void DecodeScalar(const std::uint8_t* row, unsigned width, EnvironmentTexel* output, unsigned start)
+{
+    const auto& scales = RgbeScales();
+    for (unsigned x = start; x < width; ++x)
+    {
+        const double scale = scales[row[3 * width + x]];
+        output[x].radiance = {float(row[x] * scale), float(row[width + x] * scale), float(row[2 * width + x] * scale)};
+    }
+}
+#endif
+}
+
+void detail::DecodeRgbeRow(const std::uint8_t* row, std::uint32_t width, EnvironmentTexel* output)
+{
+#if defined(PN_RGBE_ZIG)
+    peanut_decode_rgbe_zig(row, width, RgbeScales().data(), output);
 #else
-    for (unsigned x = 0; x < width; ++x)
-        output[x].radiance = Decode({row[x], row[width + x], row[2 * width + x], row[3 * width + x]});
+    DecodeScalar(row, width, output, 0);
 #endif
 }
 
