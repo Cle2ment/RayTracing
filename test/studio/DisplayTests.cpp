@@ -381,7 +381,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     const auto id = preview.Identity();
     const auto* document = preview.Document();
     const auto film = preview.Frame().deviceOutput;
-    const auto digest = display.LinearDigest(preview.Frame());
+    const auto savedBytes = display.ReadLinearBytes(preview.Frame());
     const auto hit = preview.Pick(kWidth / 2, kHeight / 2);
     const auto opened = preview.OpenedSettings();
     const auto source = preview.SourceFiles().scene;
@@ -407,7 +407,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
                    [&](const rt::Frame& candidate, const studio::ProjectSettings& state)
                    {
                        Check(stillOriginal() && state == changed && candidate.deviceOutput != film &&
-                                 display.LinearDigest(candidate) == digest,
+                                 display.ReadLinearBytes(candidate) == savedBytes,
                              "Project was published before presentation");
                        if (reject)
                            throw Rejected{};
@@ -421,7 +421,8 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
         catch (const Rejected&)
         {
             Check(reject && stillOriginal() && !preview.Busy() && !preview.Loading() && preview.Pickable() &&
-                      preview.Pick(kWidth / 2, kHeight / 2) == hit && display.LinearDigest(preview.Frame()) == digest,
+                      preview.Pick(kWidth / 2, kHeight / 2) == hit &&
+                      display.ReadLinearBytes(preview.Frame()) == savedBytes,
                   "Failed project presentation lost the active document, film or picks");
         }
     }
@@ -450,7 +451,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     catch (const Rejected&)
     {
         Check(!preview.CanSave() && !preview.Busy() && !preview.Pickable() &&
-                  display.LinearDigest(preview.Frame()) == digest,
+                  display.ReadLinearBytes(preview.Frame()) == savedBytes,
               "A failed edit can overwrite the last good project");
     }
     selected->position = position;
@@ -463,7 +464,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
                CheckPresentationResult(result, false, true);
            });
     Check(preview.CanSave(), "Recovered edit is still blocked");
-    Check(display.LinearDigest(preview.Frame()) == digest, "Recovered edit differs from the saved project");
+    Check(display.ReadLinearBytes(preview.Frame()) == savedBytes, "Recovered edit differs from the saved project");
     std::cout << "project_publication_rollback=1 edit_save_guard=1 project_exposure=1.5 linear=exact\n";
 }
 

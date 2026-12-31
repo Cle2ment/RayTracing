@@ -1,7 +1,7 @@
 #pragma once
 
 #include "EnvironmentMap.h"
-#include "Film.h"
+#include "Frame.h"
 #include "RenderSettings.h"
 #include "TraceSession.h"
 
@@ -18,13 +18,6 @@ struct Benchmark
     TraceMetrics trace;
     double loadMs{}, setupMs{}, firstMs{};
     std::vector<double> framesMs;
-};
-
-struct Frame
-{
-    std::vector<Vec3> beauty;
-    std::vector<FilmAov> layers;
-    std::uint64_t deviceOutput{};
 };
 
 struct View;

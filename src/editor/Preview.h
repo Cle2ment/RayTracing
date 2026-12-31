@@ -2,9 +2,9 @@
 
 #include "../project/ProjectScene.h"
 #include "../rtx/Offline.h"
+#include "DisplayTargets.h"
 #include "PreviewSchedule.h"
 
-#include <array>
 #include <functional>
 #include <future>
 #include <stop_token>
@@ -14,12 +14,6 @@
 
 namespace studio
 {
-struct DisplayTargets
-{
-    std::array<std::uint64_t, 2> slots{};
-    std::uint64_t capacity{}; // pixels per slot, zero for host-only rendering
-};
-
 struct PreviewSettings : ProjectSettings
 {
     DisplayTargets targets;

@@ -1,6 +1,5 @@
 #include "Display.h"
 #include "DisplayKernel.h"
-#include "../project/ProjectFiles.h"
 #include "../gpu/OptiXDenoiser.h"
 #include "../gpu/VkCUDAInterop.h"
 
@@ -193,19 +192,19 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
     return result;
 }
 
-Digest Display::LinearDigest(const rt::Frame& frame)
+std::vector<std::uint8_t> Display::ReadLinearBytes(const rt::Frame& frame)
 {
-    // Opt-in diagnostics only. Never hash a filtered or display-transformed buffer.
+    // Opt-in diagnostics only. Never read a filtered or display-transformed buffer.
     const auto targets = Targets();
     if (frame.layers.size() != targets.capacity ||
         (frame.deviceOutput != targets.slots[0] && frame.deviceOutput != targets.slots[1]))
         throw std::invalid_argument("Expected a full-resolution device film");
-    project::Bytes bytes(frame.layers.size() * sizeof(float3));
+    std::vector<std::uint8_t> bytes(frame.layers.size() * sizeof(float3));
     Check(cudaMemcpyAsync(bytes.data(), reinterpret_cast<const void*>(frame.deviceOutput), bytes.size(),
                           cudaMemcpyDeviceToHost, m_State->stream),
           "read diagnostic linear film");
     Check(cudaStreamSynchronize(m_State->stream), "wait for diagnostic film");
-    return project::Hash(bytes);
+    return bytes;
 }
 
 void Display::Wait()

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Preview.h"
+#include "DisplayTargets.h"
+#include "../rtx/Frame.h"
 
 #include <memory>
 #include <string>
@@ -28,7 +29,7 @@ public:
     DisplayTargets Targets() const;
     Presentation Present(const rt::Frame& frame, unsigned width, unsigned height, float exposure, bool denoise,
                          bool interop, std::vector<std::uint32_t>* capture = nullptr);
-    Digest LinearDigest(const rt::Frame& frame);
+    std::vector<std::uint8_t> ReadLinearBytes(const rt::Frame& frame);
     void Wait();
 
 private:

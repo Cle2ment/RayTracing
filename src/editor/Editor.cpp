@@ -4,7 +4,7 @@
 #include "FileDialog.h"
 #include "Panels.h"
 #include "Preview.h"
-#include "../rtx/Offline.h"
+#include "../project/ProjectFiles.h"
 
 #include <Peanut/Application.h>
 #include <Windows.h>
@@ -401,7 +401,7 @@ private:
 
     void PrintDigest()
     {
-        const auto digest = m_Display.LinearDigest(m_Preview.Frame());
+        const auto digest = project::Hash(m_Display.ReadLinearBytes(m_Preview.Frame()));
         constexpr std::string_view hex = "0123456789abcdef";
         std::string text;
         for (auto byte : digest)
