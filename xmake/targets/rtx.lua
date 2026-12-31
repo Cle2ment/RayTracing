@@ -37,7 +37,7 @@ if cuda and optix then
     set_values("rt.ptx_source", "src/rtx/Probe.cu")
     set_values("rt.cuda", cuda)
     set_values("rt.optix", optix)
-    add_files("../../src/rtx/TraceSession.cpp", "../../src/rtx/TracePipeline.cpp")
+    add_files("../../src/rtx/TraceSession.cpp", "../../src/rtx/TracePipeline.cpp", "../../src/rtx/TraceGeometry.cpp")
     add_deps("peanut-scene")
     add_files("../../src/rtx/SceneTrace.cpp")
     add_files("../../src/rtx/TriangleLights.cpp")

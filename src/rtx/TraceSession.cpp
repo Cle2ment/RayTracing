@@ -1,5 +1,6 @@
 #include "TraceSession.h"
 #include "TracePipeline.h"
+#include "TraceGeometry.h"
 #include "EnvironmentMap.h"
 #include "TriangleLights.h"
 #include "LaunchParams.h"
@@ -231,35 +232,24 @@ namespace rt
 {
 struct TraceSession::State
 {
-    struct MeshGas
-    {
-        Buffer positions, triangles, gas;
-        OptixTraversableHandle handle{};
-        ProbeGeometry geometry{};
-    };
-
     // Destroy after every CUDA-backed scene and render resource.
     detail::TracePipeline pipeline;
-    std::unordered_map<unsigned, MeshGas> meshGas;
+    detail::TraceGeometry geometry;
     MaterialResources shading;
     Buffer sky, radiance, emitters, accumulation, aovs, sums;
     std::vector<uint64_t> objectIds;
     unsigned materialCount{};
     unsigned batchSamples{};
     TraceMetrics metrics;
-    size_t geometryBytes{};
     bool countRays{};
     Buffer rayCounts;
     std::vector<unsigned> hostCounts;
     PathLaunch path{};
     EnvironmentLaunch environment{};
-    Buffer geometries, ias, rays, hits;
-    OptixTraversableHandle scene{};
-    unsigned instanceCount{};
+    Buffer rays, hits;
 
-    explicit State(const std::filesystem::path& file) : pipeline(file)
+    explicit State(const std::filesystem::path& file) : pipeline(file), geometry(pipeline.Context())
     {
-        geometryBytes = pipeline.RecordBytes();
         metrics.uploadMs += pipeline.RecordUploadMs();
     }
 
@@ -289,130 +279,17 @@ struct TraceSession::State
 
     void Launch(unsigned width, unsigned height, bool indicesOnly, bool sample, EnvironmentLaunch lighting = {})
     {
-        const LaunchParams launch{scene,
-                                  reinterpret_cast<const ProbeGeometry*>(geometries.data),
+        const LaunchParams launch{geometry.Scene(),
+                                  geometry.Geometries(),
                                   reinterpret_cast<const ProbeRay*>(rays.data),
                                   reinterpret_cast<ProbeHit*>(hits.data),
-                                  instanceCount,
+                                  geometry.InstanceCount(),
                                   indicesOnly,
                                   shading.table,
                                   sample ? reinterpret_cast<MaterialSample*>(shading.samples.data) : nullptr,
                                   lighting,
                                   lighting.output ? path : PathLaunch{}};
         pipeline.Launch(launch, width, height);
-    }
-
-    OptixTraversableHandle Build(const OptixBuildInput& input, Buffer& storage, size_t temporaryBytes = 0)
-    {
-        const auto start = Clock::now();
-        OptixAccelBuildOptions options{};
-        options.operation = OPTIX_BUILD_OPERATION_BUILD;
-        OptixAccelBufferSizes sizes{};
-        OPTIX(optixAccelComputeMemoryUsage(pipeline.Context(), &options, &input, 1, &sizes));
-        Buffer scratch;
-        scratch.Reserve(sizes.tempSizeInBytes);
-        const size_t oldCapacity = storage.capacity;
-        storage.Reserve(sizes.outputSizeInBytes);
-
-        OptixTraversableHandle handle{};
-        OPTIX(optixAccelBuild(pipeline.Context(), nullptr, &options, &input, 1, scratch.data, scratch.capacity,
-                              storage.data, storage.capacity, &handle, nullptr, 0));
-        CUDA(cuStreamSynchronize(nullptr)); // Scratch and build inputs may now be released.
-        const double elapsed = Milliseconds(start);
-        if (input.type == OPTIX_BUILD_INPUT_TYPE_INSTANCES)
-        {
-            metrics.iasMs += elapsed;
-            ++metrics.iasBuilds;
-        }
-        else
-        {
-            metrics.gasMs += elapsed;
-            ++metrics.gasBuilds;
-        }
-        geometryBytes += storage.capacity - oldCapacity;
-        metrics.peakBytes = std::max(metrics.peakBytes, geometryBytes + temporaryBytes + scratch.capacity);
-        return handle;
-    }
-
-    void BuildMesh(const Mesh& mesh, MeshGas& storage)
-    {
-        if (mesh.positions.empty() || mesh.triangles.empty() || mesh.positions.size() > UINT32_MAX ||
-            mesh.triangles.size() > UINT32_MAX)
-            throw std::invalid_argument("Invalid mesh or instance count");
-        for (const auto& triangle : mesh.triangles)
-            for (unsigned index : triangle.indices)
-                if (index >= mesh.positions.size())
-                    throw std::invalid_argument("Triangle vertex index out of range");
-
-        storage.positions.Upload(mesh.positions.data(), mesh.positions.size() * sizeof(Vec3));
-        storage.triangles.Upload(mesh.triangles.data(), mesh.triangles.size() * sizeof(Triangle));
-        const unsigned flags = OPTIX_GEOMETRY_FLAG_NONE;
-        OptixBuildInput geometry{};
-        geometry.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
-        auto& array = geometry.triangleArray;
-        array.vertexBuffers = &storage.positions.data;
-        array.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
-        array.vertexStrideInBytes = sizeof(Vec3);
-        array.numVertices = static_cast<unsigned>(mesh.positions.size());
-        array.indexBuffer = storage.triangles.data;
-        array.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
-        array.indexStrideInBytes = sizeof(Triangle);
-        array.numIndexTriplets = static_cast<unsigned>(mesh.triangles.size());
-        array.flags = &flags;
-        array.numSbtRecords = 1;
-        geometryBytes += storage.positions.capacity + storage.triangles.capacity;
-        metrics.uploadMs += storage.positions.uploadMs + storage.triangles.uploadMs;
-        storage.handle = Build(geometry, storage.gas);
-        storage.geometry = {reinterpret_cast<const Vec3*>(storage.positions.data),
-                            reinterpret_cast<const Triangle*>(storage.triangles.data), array.numVertices,
-                            array.numIndexTriplets};
-    }
-
-    void BuildScene(std::span<const Mesh> meshes, std::span<const Instance> instances, bool reuseOnly = false)
-    {
-        if (meshes.empty() || instances.empty() || instances.size() > UINT32_MAX)
-            throw std::invalid_argument("Invalid mesh or instance count");
-
-        unsigned maxId{};
-        OPTIX(optixDeviceContextGetProperty(pipeline.Context(), OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCE_ID, &maxId,
-                                            sizeof(maxId)));
-        std::vector<OptixInstance> descriptors(instances.size());
-        std::vector<ProbeGeometry> instanceGeometries(instances.size());
-        for (size_t i = 0; i < instances.size(); ++i)
-        {
-            const auto& src = instances[i];
-            if (src.id > maxId)
-                throw std::invalid_argument("Instance ID exceeds OptiX limit");
-            if (src.mesh >= meshes.size())
-                throw std::invalid_argument("Instance mesh index out of range");
-            auto entry = meshGas.find(src.mesh);
-            if (entry == meshGas.end())
-            {
-                if (reuseOnly)
-                    throw std::invalid_argument("Instance update requires an existing mesh GAS");
-                entry = meshGas.try_emplace(src.mesh).first;
-                BuildMesh(meshes[src.mesh], entry->second);
-            }
-            const auto& storage = entry->second;
-            instanceGeometries[i] = storage.geometry;
-            auto& dst = descriptors[i];
-            std::copy_n(src.transform, 12, dst.transform);
-            dst.instanceId = src.id;
-            dst.visibilityMask = 0xff;
-            dst.traversableHandle = storage.handle;
-        }
-        const size_t oldCapacity = geometries.capacity;
-        geometries.Upload(instanceGeometries.data(), instanceGeometries.size() * sizeof(ProbeGeometry));
-        Buffer uploaded;
-        uploaded.Upload(descriptors.data(), descriptors.size() * sizeof(OptixInstance));
-        OptixBuildInput world{};
-        world.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
-        world.instanceArray.instances = uploaded.data;
-        instanceCount = static_cast<unsigned>(instances.size());
-        world.instanceArray.numInstances = instanceCount;
-        geometryBytes += geometries.capacity - oldCapacity;
-        metrics.uploadMs += geometries.uploadMs + uploaded.uploadMs;
-        scene = Build(world, ias, uploaded.capacity);
     }
 
     void UpdateObjectIds(const ScenePacket& packet)
@@ -447,7 +324,7 @@ TraceSession::TraceSession(std::span<const Mesh> meshes, std::span<const Instanc
                            const std::filesystem::path& ptxFile)
     : m_State(std::make_unique<State>(ptxFile))
 {
-    m_State->BuildScene(meshes, instances);
+    m_State->geometry.Initialize(meshes, instances, m_State->metrics);
 }
 
 TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, bool materials)
@@ -520,10 +397,10 @@ void TraceSession::UpdateScene(const ScenePacket& scene, bool instances, bool ma
         throw std::invalid_argument("Material updates require an uploaded material scene");
     if (instances)
     {
-        state.BuildScene(scene.meshes, TraceInstances(scene), true);
+        state.geometry.UpdateInstances(scene.meshes, TraceInstances(scene), state.metrics);
         state.UpdateObjectIds(scene);
     }
-    else if ((materials || lights) && scene.objects.size() != state.instanceCount)
+    else if ((materials || lights) && scene.objects.size() != state.geometry.InstanceCount())
         throw std::invalid_argument("Scene instance count changed without an instance update");
     if (materials)
         state.UploadMaterials(scene);
@@ -538,7 +415,7 @@ TraceMetrics TraceSession::Metrics() const
     const auto& s = *m_State;
     auto result = s.metrics;
     const auto& m = s.shading;
-    size_t bytes = s.geometryBytes + s.pipeline.ParameterBytes();
+    size_t bytes = s.geometry.ResidentBytes() + s.pipeline.ParameterBytes();
     for (const auto& [id, texture] : m.images)
     {
         bytes += texture.bytes;
@@ -551,7 +428,7 @@ TraceMetrics TraceSession::Metrics() const
     }
     for (const auto* b : {&s.radiance, &s.rays, &s.hits, &m.samples, &s.accumulation, &s.sums, &s.aovs, &s.rayCounts})
         bytes += b->capacity;
-    result.peakBytes = std::max(result.peakBytes, bytes);
+    result.peakBytes = s.pipeline.RecordBytes() + std::max(s.geometry.PeakBytes(), bytes);
     return result;
 }
 
@@ -689,8 +566,8 @@ std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays, unsign
             }
         }
     }
-    std::fprintf(stderr, "[OptiX] launch %ux%u GAS=%zu IAS=%u\n", width, height, state.meshGas.size(),
-                 state.instanceCount);
+    std::fprintf(stderr, "[OptiX] launch %ux%u GAS=%zu IAS=%u\n", width, height, state.geometry.MeshCount(),
+                 state.geometry.InstanceCount());
     return result;
 }
 }

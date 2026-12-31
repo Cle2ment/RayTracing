@@ -3,6 +3,8 @@
 #include "../../src/editor/Preview.h"
 #include "../../src/editor/ViewportInput.h"
 #include "../../src/rtx/TraceSession.h"
+#include "../../src/rtx/ScenePacket.h"
+#include "../../src/rtx/EnvironmentMap.h"
 
 #include <cuda.h>
 
@@ -80,6 +82,65 @@ void TestPipelineRecovery()
         Check(hits.size() == 1 && hits.front().hit == 1, "Valid launch did not recover after an invalid PTX");
     }
     Check(!currentContext(), "Successful pipeline destruction left a CUDA context current");
+}
+
+void TestGeometryUpdates(const std::filesystem::path& hdr)
+{
+    // Only the first mesh is referenced at initialization. A duplicate can reuse
+    // that GAS, but switching to the previously unused mesh needs a new session.
+    const rt::Mesh mesh{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {{{0, 1, 2}, 0}}};
+    rt::ScenePacket scene;
+    scene.meshes = {mesh, mesh};
+    scene.surfaces = {{rt::Surface{}}, {rt::Surface{}}};
+    scene.objects.push_back({1, 0, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, {}});
+    rt::TraceSession session(scene, studio::BinaryDirectory() / "Probe.ptx", rt::LoadEnvironment(hdr),
+                             rt::PathSettings{.bounces = 1});
+    const auto initial = session.Metrics();
+    Check(initial.gasBuilds == 1 && initial.iasBuilds == 1, "Built an unreferenced mesh");
+
+    auto copy = scene.objects.front();
+    copy.id = (1ull << 32) + 1;
+    copy.world[3] = 2;
+    scene.objects.push_back(copy);
+    session.UpdateScene(scene, true, false, false);
+    const rt::ProbeRay rays[] = {{{.25f, .25f, 1}, {0, 0, -1}}, {{2.25f, .25f, 1}, {0, 0, -1}}};
+    const auto hits = session.Trace(rays, 2, 1);
+    Check(hits[0].hit && hits[0].instanceId == 0 && hits[1].hit && hits[1].instanceId == 1,
+          "Duplicated geometry lost its transform or dense instance ID");
+    rt::Vec3 colors[2]{};
+    rt::FilmAov layers[2]{};
+    session.Illuminate(rays, colors, 0, 1, 42, 0.f, layers);
+    Check(layers[0].objectLow == 1 && layers[0].objectHigh == 0 && layers[1].objectLow == 1 &&
+              layers[1].objectHigh == 1,
+          "AOVs lost the high bits of a duplicated object's ID");
+    const auto updated = session.Metrics();
+    Check(updated.gasBuilds == 1 && updated.iasBuilds == 2 && initial.peakBytes > 0 &&
+              updated.peakBytes >= initial.peakBytes,
+          "Instance update rebuilt geometry or lost peak accounting");
+
+    // Swapping the dense indices must keep each document ID at its world position.
+    std::swap(scene.objects[0], scene.objects[1]);
+    session.UpdateScene(scene, true, false, false);
+    session.Illuminate(rays, colors, 0, 1, 42, 0.f, layers);
+    Check(layers[0].objectLow == 1 && layers[0].objectHigh == 0 && layers[1].objectLow == 1 &&
+              layers[1].objectHigh == 1,
+          "Reordered instances retained stale AOV IDs");
+    const auto reordered = session.Metrics();
+    Check(reordered.gasBuilds == 1 && reordered.iasBuilds == 3 && reordered.peakBytes == updated.peakBytes,
+          "Same-size update counted reused allocations twice");
+    std::cout << "geometry_reuse=1 reordered_ids=exact peak_bytes=" << reordered.peakBytes << '\n';
+
+    scene.objects.back().mesh = 1;
+    try
+    {
+        session.UpdateScene(scene, true, false, false);
+    }
+    catch (const std::invalid_argument& error)
+    {
+        Check(std::string_view(error.what()).contains("existing mesh GAS"), "Unexpected geometry update failure");
+        return;
+    }
+    throw std::runtime_error("Instance update silently built a missing GAS");
 }
 
 void Finish(studio::Preview& preview, const studio::PreviewSettings& settings)
@@ -804,6 +865,7 @@ int wmain(int argc, wchar_t** argv)
             return OrbitBenchmark(argv[2], argv[3]) ? 0 : 2;
         Check(argc == 4, "Usage: peanut-editor-check double_instance.glb environment.hdr double.rayscene");
         TestPipelineRecovery();
+        TestGeometryUpdates(argv[2]);
         TestCamera(argv[2]);
         Test(argv[1], argv[2], argv[3]);
         std::cout << "Editor: hierarchy, linear parity, picks, duplicate, revisions, rollback, orbit and exit passed\n";
