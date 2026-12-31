@@ -72,9 +72,10 @@ void Finish(studio::Preview& preview, const studio::PreviewSettings& settings, c
         }
     }
     Check(published == 1, "Expected exactly one settled preview frame");
-    Check(preview.Pickable() && preview.Width() == kWidth && preview.Height() == kHeight,
+    Check(preview.Pickable() == settings.render.aovs && preview.Width() == kWidth && preview.Height() == kHeight,
           "Settled preview is not full-resolution and pickable");
-    Check(preview.Frame().layers.size() == kWidth * kHeight, "Settled preview has missing AOVs");
+    Check(preview.Frame().layers.size() == (settings.render.aovs ? kWidth * kHeight : 0),
+          "Settled preview has unexpected AOV count");
 }
 
 const void* DeviceOutput(const rt::Frame& frame)
@@ -99,6 +100,30 @@ Linear ReadLinear(const studio::Preview& preview)
 bool SameLinear(const Linear& a, const Linear& b)
 {
     return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(rt::Vec3)) == 0);
+}
+
+void CheckTileReuse(studio::Preview& preview, studio::PreviewSettings settings, const Linear& original)
+{
+    const auto layers = preview.Frame().layers;
+    const auto gas = preview.Metrics().gasBuilds;
+    for (const unsigned batch : {3u, 8u, 3u, 8u})
+    {
+        settings.render.batchSamples = batch;
+        for (bool enabled : {false, true})
+        {
+            settings.render.aovs = enabled;
+            const auto previous = preview.Frame().deviceOutput;
+            preview.Request(false);
+            Finish(preview, settings);
+            Check(previous != preview.Frame().deviceOutput && SameLinear(ReadLinear(preview), original),
+                  "Changed sample batching corrupted a device tile");
+            Check(preview.Metrics().gasBuilds == gas, "Batch change rebuilt scene geometry");
+            if (enabled)
+                Check(std::memcmp(layers.data(), preview.Frame().layers.data(), layers.size() * sizeof(rt::FilmAov)) ==
+                          0,
+                      "Reusing a tile changed the AOVs");
+        }
+    }
 }
 
 void CheckPresentationResult(const studio::Presentation& result, bool denoise, bool interop)
@@ -468,6 +493,7 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
     const auto otherReference = other.empty() ? Linear{} : rt::RenderOffline(other, hdr, ptx, settings.render).beauty;
     if (!other.empty())
         std::cout << "offline_references_differ=" << !SameLinear(reference, otherReference) << '\n';
+    CheckTileReuse(preview, settings, original);
     CheckPresentation(display, preview, original);
     CheckPresentationBurst(display, preview);
     TimeHotPresentation(display, preview, true);
