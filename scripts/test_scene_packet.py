@@ -216,6 +216,7 @@ def verify_mesh_blocks(directory, reject):
         (44 + 12 * 1024, 0x7FC00000, "Non-finite"),
         (indices + 12 * 1024, vertices, "outside primitive"),
         (normals + 12 * 1023, 0x40000000, "Invalid direction"),
+        (tangents + 16 * 768 + 12, 0, "Invalid tangent sign"),
         (tangents + 16 * 1024 + 12, 0, "Invalid tangent sign"),
         (uvs + 8 * vertices - 4, 0x7F800000, "Non-finite"),
     ]:

@@ -102,7 +102,10 @@ void Unit(double x, double y, double z)
 template <class T, size_t N, class Record, class Decode>
 void ReadRecords(Reader& in, std::vector<Record>& out, Decode decode)
 {
-    constexpr size_t kBatch = 1024;
+    // Leave room in the stack frame even for four-component tangents.
+    constexpr size_t kBufferBytes = 12 * 1024;
+    constexpr size_t kBatch = std::min<size_t>(1024, kBufferBytes / (N * sizeof(T)));
+    static_assert(kBatch > 0);
     std::array<T, kBatch * N> buffer;
     for (size_t start = 0; start < out.size(); start += kBatch)
     {
