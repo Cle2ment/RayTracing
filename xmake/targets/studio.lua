@@ -12,7 +12,12 @@ if cuda and optix then
     set_basename("peanut")
     set_languages("c++23")
     add_deps("peanut-rtx", "peanut-project", "peanut-assets")
-    add_files("../../src/cli/PeanutCLI.cpp", "../../src/cli/Diagnostics.cpp", "../../src/cli/Exr.cpp")
+    add_files(
+        "../../src/cli/PeanutCLI.cpp",
+        "../../src/cli/Arguments.cpp",
+        "../../src/cli/Diagnostics.cpp",
+        "../../src/cli/Exr.cpp"
+    )
     add_packages("glm", "stb")
     add_cxflags("/utf-8", "/EHsc", "/W4")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
