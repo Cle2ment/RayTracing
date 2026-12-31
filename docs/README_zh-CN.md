@@ -17,42 +17,42 @@
 
 [![DeepSeek](https://img.shields.io/badge/Translate-DeepSeek-5786FE?logo=deepseek)](https://deepseek.com/)
 
-Peanut Studio 是一款面向 NVIDIA RTX 的 Windows 编辑器和路径追踪器。导入带纹理的 Blender 导出文件，使用 HDR 环境为其打光，编辑实例并保存可移植项目。编辑器和 `peanut.exe` 使用相同的 OptiX 积分器渲染同一场景。
+Peanut Studio 是一款面向 NVIDIA RTX 的 Windows 编辑器和路径追踪器。导入带纹理的 Blender 导出文件，使用 HDR 环境为其照明，编辑实例并保存可移植的项目。编辑器和 `peanut.exe` 使用相同的 OptiX 积分器渲染同一场景。
 
 ![在 Peanut Studio 中渲染的带纹理相机](/screenshots/studio-camera.png)
 
 ## 打开场景
 
-从 [Releases](https://github.com/Cle2ment/PeanutStudio/releases) 下载 `PeanutStudio-camera-example.zip`。其中包含两个可编辑项目，而非应用程序。解压时保持两个 `assets-*` 文件夹完整。将 `camera-wide.peanut` 或 `camera-pair.peanut` 拖入 Studio 即可打开相应视图。
+从 [Releases](https://github.com/Cle2ment/PeanutStudio/releases) 下载 `PeanutStudio-camera-example.zip`。其中包含两个可编辑项目，而非应用程序。解压时请保留两个 `assets-*` 文件夹。将 `camera-wide.peanut` 或 `camera-pair.peanut` 拖入 Studio 即可打开相应视图。
 
-如果发布包中包含 `PeanutStudio-*-win64.zip` 应用程序归档，请将其完整解压并启动 `peanut-editor.exe`。否则，请按照下方的构建说明操作。请将资源编译器、`Probe.ptx`、DLL 和许可证文件放在一起。你需要 Windows x64、NVIDIA RTX、与 CUDA 13.5 和 OptiX 9.1 兼容的驱动程序，以及 Vulkan 运行时。运行该软件包不需要构建工具。
+如果发布包中包含 `PeanutStudio-*-win64.zip` 应用程序压缩包，请完整解压并启动 `peanut-editor.exe`。否则，请按照下方的构建说明操作。请将资源编译器、`Probe.ptx`、DLL 和许可证文件放在一起。你需要 Windows x64、NVIDIA RTX、与 CUDA 13.5 和 OptiX 9.1 兼容的驱动程序，以及 Vulkan 运行时。运行该软件包不需要构建工具。
 
-1. 将静态 `.glb` 或 `.gltf` 拖入窗口，可选地附带一个 `.hdr`。请将外部缓冲区和纹理保留在模型旁边的原始文件夹中。如果没有 HDR 文件，新会话将以中性光照启动。
-2. 在 **Auto frame** 模式下按住右键拖动以环绕观察，滚动滚轮以缩放。点击模型，然后选择 **Inspector → Object → Duplicate**。在副本上选择一个材质槽并更改其基础颜色。原始模型会保留其材质。
-3. 等待完整预览完成，然后按 `Ctrl+S`。将其另存为新文件夹中的 `camera.peanut`。要移动项目，请复制该文件夹，包括其中**所有** `assets-*` 目录。然后单独重新打开 `.peanut` 文件。
+1. 将静态 `.glb` 或 `.gltf` 拖入窗口，可选地附带一个 `.hdr`。请将外部缓冲区和纹理与模型一起放在其原始文件夹中。如果没有 HDR 文件，新会话将以中性光照启动。
+2. 在 **Auto frame** 模式下按住右键拖动以环绕，滚动以缩放。单击模型，然后选择 **Inspector → Object → Duplicate**。在副本上选择一个材质槽并更改其基础颜色。原始对象保留其材质。
+3. 等待完整预览完成，然后按 `Ctrl+S`。将其另存为新文件夹中的 `camera.peanut`。要移动项目，请复制该文件夹，包括其**所有** `assets-*` 目录。单独重新打开 `.peanut` 文件。
 
 ![两个具有不同基础颜色的实例，以每像素 256 个采样渲染](/screenshots/studio-pair.png)
 
 ## 渲染已保存的项目
 
-从解压目录或 `build/windows/x64/release` 运行。每次渲染请使用新的输出名称。第一条命令使用已保存的相机和采样设置。第二条命令仅针对本次渲染覆盖分辨率和采样设置。
+从解压目录或 `build/windows/x64/release` 运行。每次渲染请使用新的输出名称。第一条命令使用保存的相机和采样设置。第二条命令仅针对本次渲染覆盖分辨率和采样设置。
 
 ```powershell
 .\peanut.exe render "C:\Scenes\camera.peanut" --output camera.exr --preview camera.png
 .\peanut.exe render "C:\Scenes\camera.peanut" --width 1280 --height 960 --samples 256 --aovs --output final.exr --preview final.png
 ```
 
-EXR 在曝光和降噪之前存储线性 RGB。PNG 会应用曝光、Reinhard 色调映射和 sRGB 编码。项目自带环境。对于 `.rayscene` 快照，请传入 `--environment` 和 HDR 文件路径。两个 RTX 程序都不会回退到 CPU 球体演示。
+EXR 在曝光和降噪之前存储线性 RGB。PNG 应用曝光、Reinhard 色调映射和 sRGB 编码。项目自带其环境。对于 `.rayscene` 快照，请传入 `--environment` 和 HDR 文件路径。两个 RTX 程序都不会回退到 CPU 球体演示。
 
-## 从源码构建
+## 从源代码构建
 
 安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools、Windows SDK，以及通过 rustup 安装的 Rust stable。资源编译器是一个使用 Cargo 及其锁文件构建的独立 CPU 工具。
 
-CI 构建使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/v9.1.0)（`OptiX_ROOT` 指向包含 `include` 的目录）以及 [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0（`VULKAN_SDK`）。GUI 需要支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动程序。
+CI 构建使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/v9.1.0)（`OptiX_ROOT` 指向包含 `include` 的目录）和 [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0（`VULKAN_SDK`）。GUI 需要支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动程序。
 
-源码发布包不包含驱动程序或开发者 SDK。请根据各自的许可证从供应商处获取。
+源代码发布包不包含驱动程序或开发者 SDK。请根据各自许可证从供应商处获取。
 
-按如下所示递归克隆。GitHub 的源码归档不包含 Peanut 和 Dear ImGui 子模块。
+按下所示递归克隆。GitHub 的源代码归档不包含 Peanut 和 Dear ImGui 子模块。
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
@@ -61,13 +61,13 @@ cd PeanutStudio
 xmake run
 ```
 
-`Setup.bat` 会初始化缺失的子模块，要求安装 CUDA，并以 Release 模式构建 Studio 和 CLI。`xmake build` 和 `xmake run` 默认针对 `peanut-editor`。要仅重新构建 CLI，请使用 `xmake build peanut-cli`。重新构建前请关闭正在运行的程序。
+`Setup.bat` 会初始化缺失的子模块，要求安装 CUDA，并以 Release 模式构建 Studio 和 CLI。`xmake build` 和 `xmake run` 默认使用 `peanut-editor`。要仅重新构建 CLI，请使用 `xmake build peanut-cli`。重新构建前请关闭正在运行的程序。
 
-Xmake 通过 xrepo 解析 GLM、GLFW、stb 和 Catch2，并为 clangd 刷新 `compile_commands.json`。更改 SDK 后，请运行 `xmake f -c -m release --rt_cuda=on -y` 并重新构建。请将 [Peanut](https://github.com/Cle2ment/Peanut) 保持在记录的提交，并将 ImGui 保持在 Peanut 所选的修订版本。
+Xmake 通过 xrepo 解析 GLM、GLFW、stb 和 Catch2，并为 clangd 刷新 `compile_commands.json`。更改 SDK 后，请运行 `xmake f -c -m release --rt_cuda=on -y` 并重新构建。请将 [Peanut](https://github.com/Cle2ment/Peanut) 保持在记录的提交，并将 ImGui 保持在 Peanut 选择的修订版本。
 
 ## 测试和球体演示
 
-要在没有 NVIDIA SDK 的情况下运行 CPU 测试，请显式选择目标。项目检查还需要 Rust 和一个测试夹具，具体说明见[编辑器指南](/docs/editor.md)。Xmake 会记住配置。
+要在没有 NVIDIA SDK 的情况下运行 CPU 测试，请显式选择目标。项目检查还需要 Rust 和一个测试夹具，如[编辑器指南](/docs/editor.md)所述。Xmake 会记住该配置。
 
 ```powershell
 xmake f -m release --rt_cuda=off -y
@@ -78,11 +78,11 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio 和 CLI 默认使用 C++ 解码 HDR 图像。要使用 Zig 处理平面 RGBE 扫描线，请将 Zig 0.17.1 放入 `PATH` 并设置 `--rt_rgbe=zig`。使用 `--rt_rgbe=cpp` 切换回来。参见[解码器检查和格式化](/docs/editor.md#hdr-解码器)。
+Studio 和 CLI 默认使用 C++ 解码 HDR 图像。对于平面 RGBE 扫描线，可在 `PATH` 中有 Zig 时选择 `--rt_rgbe=zig`，或选择 `--rt_rgbe=asm` 以使用通过 `ml64` 构建的 Windows x64 内核。后者会在运行时选择 AVX-512F、AVX2 或标量 C++。使用 `--rt_rgbe=cpp` 切换回来。参见[解码器检查和格式](/docs/editor.md#hdr-解码器)。
 
 使用 `xmake build peanut-spheres` 构建 [examples/spheres](/examples/spheres) 中的[球体演示](/screenshots/example-accumulate.png)，然后使用 `xmake run peanut-spheres` 启动它。其 Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有此渲染器可以从 CUDA 回退到 CPU。
 
-该演示的 CPU 渲染器默认使用 `--rt_sphere_simd=detect`。在 Windows x64 上，如果 Xmake 在 `PATH` 中找到 `zig.exe`，则会包含 Zig 内核。选择 `zig` 以要求使用该编译器，或选择 `cpp` 以仅构建并行 C++ 路径。该内核仅在具有 AVX2 和 FMA 的 CPU 上运行；其他 CPU 使用 C++。此选项独立于 `rt_rgbe`。
+该演示的 CPU 渲染器默认使用 `--rt_sphere_simd=detect`。在 Windows x64 上，如果 Xmake 在 `PATH` 中找到 `zig.exe`，就会包含 Zig 内核。选择 `zig` 以要求使用该编译器，或选择 `cpp` 以仅构建并行 C++ 路径。该内核仅在具有 AVX2 和 FMA 的 CPU 上运行；其他 CPU 使用 C++。此选项独立于 `rt_rgbe`。
 
 ## 技术指南
 

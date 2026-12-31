@@ -23,12 +23,12 @@ Peanut Studio est un éditeur et un traceur de chemins Windows pour NVIDIA RTX. 
 
 ## Ouvrir une scène
 
-Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*`. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
+Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*` intacts. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
 
-Si la version inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, et du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
+Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
-1. Déposez un fichier `.glb` ou `.gltf` statique dans la fenêtre, éventuellement avec un `.hdr`. Gardez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
-2. Faites un clic droit-glissé pour orbiter en mode **Auto frame** et molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
+1. Déposez un `.glb` ou `.gltf` statique dans la fenêtre, éventuellement avec un `.hdr`. Gardez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
+2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
 3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez le fichier `.peanut` seul.
 
 ![Deux instances avec des couleurs de base différentes, rendues à 256 échantillons par pixel](/screenshots/studio-pair.png)
@@ -42,7 +42,7 @@ Exécutez depuis le répertoire extrait ou `build/windows/x64/release`. Utilisez
 .\peanut.exe render "C:\Scenes\camera.peanut" --width 1280 --height 960 --samples 256 --aovs --output final.exr --preview final.png
 ```
 
-EXR stocke le RGB linéaire avant l'exposition et le débruitage. PNG applique l'exposition, le mappage tonal Reinhard et l'encodage sRGB. Un projet fournit son propre environnement. Pour un instantané `.rayscene`, passez `--environment` et un chemin vers un fichier HDR. Aucun des deux programmes RTX ne revient à la démo de sphère sur CPU.
+EXR stocke le RVB linéaire avant l'exposition et le débruitage. PNG applique l'exposition, le mappage tonal de Reinhard et l'encodage sRGB. Un projet fournit son propre environnement. Pour un instantané `.rayscene`, passez `--environment` et un chemin vers un fichier HDR. Aucun des deux programmes RTX ne se rabat sur la démo de sphère CPU.
 
 ## Compiler depuis les sources
 
@@ -61,7 +61,7 @@ cd PeanutStudio
 xmake run
 ```
 
-`Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` ciblent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours avant de recompiler.
+`Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` ciblent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours d'exécution avant de recompiler.
 
 Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Gardez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
 
@@ -78,11 +78,11 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio et la CLI décodent les images HDR en C++ par défaut. Pour utiliser Zig pour les lignes de balayage RGBE planaires, placez Zig 0.17.1 dans `PATH` et définissez `--rt_rgbe=zig`. Revenez en arrière avec `--rt_rgbe=cpp`. Voir [vérifications du décodeur et formatage](/docs/editor.md#hdr-解码器).
+Studio et la CLI décodent les images HDR en C++ par défaut. Pour les lignes de balayage RGBE planaires, sélectionnez `--rt_rgbe=zig` avec Zig dans `PATH` ou `--rt_rgbe=asm` pour les noyaux Windows x64 compilés avec `ml64`. Ce dernier sélectionne AVX-512F, AVX2 ou C++ scalaire à l'exécution. Revenez en arrière avec `--rt_rgbe=cpp`. Voir [vérifications du décodeur et formatage](/docs/editor.md#hdr-解码器).
 
-Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glissé, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU.
+Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut se rabattre de CUDA vers le CPU.
 
-Le moteur de rendu CPU de la démo utilise `--rt_sphere_simd=detect` par défaut. Sous Windows x64, Xmake inclut le noyau Zig s'il trouve `zig.exe` dans `PATH`. Choisissez `zig` pour exiger le compilateur ou `cpp` pour compiler uniquement le chemin C++ parallèle. Le noyau ne s'exécute que sur les CPU avec AVX2 et FMA ; les autres CPU utilisent C++. Cette option est indépendante de `rt_rgbe`.
+Le moteur de rendu CPU de la démo utilise `--rt_sphere_simd=detect` par défaut. Sous Windows x64, Xmake inclut le noyau Zig s'il trouve `zig.exe` dans `PATH`. Choisissez `zig` pour exiger le compilateur ou `cpp` pour compiler uniquement le chemin C++ parallèle. Le noyau ne s'exécute que sur les CPU dotés d'AVX2 et FMA ; les autres CPU utilisent C++. Cette option est indépendante de `rt_rgbe`.
 
 ## Guides techniques
 
