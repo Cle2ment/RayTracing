@@ -5,8 +5,10 @@
 #include "../../src/project/Import.h"
 #include "../../src/editor/ViewportInput.h"
 #include "../../src/rtx/ImageOutput.h"
+#include "../../src/gpu/VkCUDAInterop.h"
 
 #include <Peanut/Application.h>
+#include <cuda.h>
 #include <cuda_runtime_api.h>
 #include <imgui.h>
 
@@ -169,6 +171,45 @@ void CheckPreviewColor(const Linear& linear, const Pixels& rgba, float exposure)
                 throw std::runtime_error("PreviewColor differs at pixel " + std::to_string(i) + ", channel " +
                                          std::to_string(channel) + ", exposure " + std::to_string(exposure));
         }
+    }
+}
+
+bool HasDeviceMapping(CUdeviceptr address)
+{
+    // The plural query returns a null device pointer for a released address.
+    CUpointer_attribute attribute = CU_POINTER_ATTRIBUTE_DEVICE_POINTER;
+    CUdeviceptr mapped{};
+    void* result = &mapped;
+    Check(cuPointerGetAttributes(1, &attribute, &result, address) == CUDA_SUCCESS, "Cannot query CUDA mapping");
+    return mapped != 0;
+}
+
+void CheckInteropCancellation()
+{
+    // No Vulkan copy is submitted. Destruction must drain CUDA and unmap the
+    // buffer without relying on the next presentation or a test-side sync.
+    for (bool signal : {false, true})
+    {
+        CUdeviceptr address{};
+        {
+            VkCUDAInterop shared(1, 1);
+            shared.WaitBeforeCUDAWrite(nullptr);
+            address = reinterpret_cast<CUdeviceptr>(shared.GetCUDADevicePtr());
+            Check(HasDeviceMapping(address), "Missing mapped CUDA buffer");
+            if (signal)
+                shared.SignalCUDAReady(nullptr);
+            bool rejected = false;
+            try
+            {
+                shared.SubmitUpload(VK_NULL_HANDLE);
+            }
+            catch (const std::logic_error&)
+            {
+                rejected = true;
+            }
+            Check(rejected, "Upload accepted before CUDA synchronization");
+        }
+        Check(!HasDeviceMapping(address), "Cancelled interop left a CUDA mapping alive");
     }
 }
 
@@ -521,6 +562,7 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
     CheckTileReuse(preview, settings, original);
     CheckPresentation(display, preview, original);
     CheckPresentationBurst(display, preview);
+    CheckInteropCancellation();
     TimeHotPresentation(display, preview, true);
     TimeHotPresentation(display, preview, false);
     CheckPublication(display, preview, settings, scene, hdr, other.empty() ? scene : other, original);

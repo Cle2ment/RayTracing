@@ -21,7 +21,7 @@ public:
     VkCUDAInterop(const VkCUDAInterop&) = delete;
     VkCUDAInterop& operator=(const VkCUDAInterop&) = delete;
 
-    void* GetCUDADevicePtr() const noexcept { return m_CUDADevPtr; }
+    void* GetCUDADevicePtr() const noexcept { return m_Resources.mapped; }
 
     // After signaling ready, the caller must synchronize CUDA successfully
     // before submitting the corresponding Vulkan wait.
@@ -38,29 +38,36 @@ private:
         cudaExternalSemaphore_t cuda = nullptr;
     };
 
-    VkDeviceSize CreateVulkanBuffer();
-    void ExportToCUDA(VkDeviceSize allocationSize);
-    void CreateSharedSemaphores();
+    // Retire the imports and their Vulkan owners together. Pending submissions
+    // may outlive the interop object, so the queue captures this bundle by value.
+    struct Resources
+    {
+        VkDevice device;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        cudaExternalMemory_t imported = nullptr;
+        void* mapped = nullptr;
+        SharedSemaphore free;  // Vulkan signals; CUDA waits before writing.
+        SharedSemaphore ready; // CUDA signals; Vulkan waits before copying.
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+
+        void CreateSharedSemaphores();
+        VkDeviceSize CreateVulkanBuffer(VkPhysicalDevice physicalDevice, VkDeviceSize size);
+        void ExportToCUDA(VkDeviceSize size, VkDeviceSize allocationSize);
+        bool Destroy() const noexcept;
+    };
+
     void CreateSubmissionResources();
     void BeginCommands();
     void RecordOwnershipTransfer(bool acquire);
     void SubmitCommands(VkSemaphore wait);
-    // CUDA work referencing this object must be drained by the caller.
     bool Release() noexcept;
 
     uint32_t m_Width, m_Height;
-    VkDeviceSize m_Size;
-
-    VkBuffer m_Buffer = VK_NULL_HANDLE;
-    VkDeviceMemory m_Memory = VK_NULL_HANDLE;
-
-    cudaExternalMemory_t m_CUDAExtMem = nullptr;
-    void* m_CUDADevPtr = nullptr;
-
-    SharedSemaphore m_Free;  // Vulkan signals; CUDA waits before writing.
-    SharedSemaphore m_Ready; // CUDA signals; Vulkan waits before copying.
-    VkCommandPool m_CommandPool = VK_NULL_HANDLE;
+    Resources m_Resources;
+    VkQueue m_Queue;
+    uint32_t m_QueueFamily;
     VkCommandBuffer m_CommandBuffer = VK_NULL_HANDLE;
-    VkFence m_Fence = VK_NULL_HANDLE;
     rt::display::BufferState m_BufferState = rt::display::BufferState::Initial;
 };
