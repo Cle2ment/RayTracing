@@ -1,10 +1,6 @@
 #include "../src/rtx/EnvironmentMap.h"
 #include "../src/rtx/Rgbe.h"
 
-#if defined(PN_RGBE_ISPC)
-#include <Windows.h>
-#endif
-
 #include <array>
 #include <cmath>
 #include <exception>
@@ -15,11 +11,7 @@
 
 static void CheckRows()
 {
-#if defined(PN_RGBE_ISPC)
-    if (!IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE))
-        throw std::runtime_error("ISPC verification requires AVX2; production would use scalar RGBE");
-    constexpr auto backend = "ispc";
-#elif defined(PN_RGBE_ZIG)
+#if defined(PN_RGBE_ZIG)
     constexpr auto backend = "zig";
 #else
     constexpr auto backend = "cpp";

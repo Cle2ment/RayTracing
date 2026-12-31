@@ -17,9 +17,9 @@ option_end()
 
 option("rt_rgbe")
 set_default("cpp")
-set_values("cpp", "zig", "ispc")
+set_values("cpp", "zig")
 set_showmenu(true)
-set_description("Studio HDR planar scanline decoder (ISPC uses AVX2 when available)")
+set_description("Studio HDR planar scanline decoder")
 option_end()
 
 -- Use one SDK for both the host includes and Xmake's NVCC toolchain.
@@ -66,10 +66,6 @@ local function add_environment()
         add_defines("PN_RGBE_ZIG")
         add_rules("rt.zig")
         set_values("rt.zig_source", "src/rtx/Rgbe.zig")
-    elseif is_config("rt_rgbe", "ispc") then
-        add_defines("PN_RGBE_ISPC")
-        add_rules("rt.ispc")
-        add_files("src/rtx/Rgbe.ispc")
     end
 end
 

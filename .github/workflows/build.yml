@@ -136,7 +136,7 @@ jobs:
           - configuration: Debug
             rgbe: zig
           - configuration: Release
-            rgbe: ispc
+            rgbe: cpp
 
     steps:
       - name: Checkout Repository
@@ -166,11 +166,6 @@ jobs:
           $bin = Join-Path $env:RUNNER_TEMP $package
           $bin >> $env:GITHUB_PATH
           & "$bin/zig.exe" fmt --check src
-
-      - name: Require ISPC for SIMD tests
-        if: matrix.rgbe == 'ispc'
-        shell: pwsh
-        run: ./scripts/Install-ISPC.ps1
 
       - name: Build and run sphere demo tests
         shell: pwsh

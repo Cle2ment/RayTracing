@@ -25,8 +25,11 @@ export fn peanut_decode_rgbe_zig(
 
     for (0..stride) |x| {
         const scale = scales[exponent[x]];
-        output[x].r = @floatCast(@as(f64, @floatFromInt(row[x])) * scale);
-        output[x].g = @floatCast(@as(f64, @floatFromInt(green[x])) * scale);
-        output[x].b = @floatCast(@as(f64, @floatFromInt(blue[x])) * scale);
+        const bytes: @Vector(3, u8) = .{ row[x], green[x], blue[x] };
+        const rgb: @Vector(3, f64) = @floatFromInt(bytes);
+        const linear: @Vector(3, f32) = @floatCast(rgb * @as(@Vector(3, f64), @splat(scale)));
+        output[x].r = linear[0];
+        output[x].g = linear[1];
+        output[x].b = linear[2];
     }
 }

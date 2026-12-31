@@ -1,6 +1,6 @@
 # clang-cl otherwise treats MSVC's /std:c++23 as C++14 on some LLVM versions.
 If:
-  PathMatch: '(src|examples/spheres|test/studio)/.*\.(cpp|h)'
+  PathMatch: ['(src|examples/spheres|test/studio)/.*\.(cpp|h)', 'verification/environment\.cpp']
 CompileFlags:
   Remove: ['/std:*']
   Add: ['/clang:-std=c++23']
