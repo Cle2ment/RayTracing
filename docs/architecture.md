@@ -42,8 +42,16 @@ CUDA 与 Vulkan 的同步各自完成，不能用其中一个替代另一个。�
 ## 为什么管线用 RAII
 
 [TracePipeline](../src/rtx/TracePipeline.h) 在创建它的线程上持有 CUDA 主上下文引用、OptiX 对象和启动缓冲。
-`TraceSession` 负责场景、材质及可复用的工作缓冲，只借用管线上下文构建加速结构。管线先构造、最后析构；
+`TraceSession` 组装管线、几何、材质和可复用的工作缓冲。管线先构造、最后析构；
 即使 PTX 模块创建失败，已经构造的成员仍会按逆序释放资源并恢复线程上下文。RAII 负责释放顺序，不能替代发射后的同步和错误检查。
+
+[TraceGeometry](../src/rtx/TraceGeometry.h) 借用管线的 OptiX 上下文，持有网格缓冲、网格加速结构（GAS）、实例表和实例加速结构（IAS）。
+初始化时只为实例实际引用的网格建立 GAS。同一网格的多个实例共享 GAS，各自保留变换和稠密索引。复制或移动实例时，`UpdateInstances` 只重建 IAS 和实例表。
+如果新增的引用没有对应 GAS，更新会报错；调用方须丢弃失败的会话，用完整场景重建。文档的 64 位对象 ID 不直接用作设备索引。
+
+[VkCUDAInterop](../src/gpu/VkCUDAInterop.h) 在构造时取得 Vulkan 设备、队列和队列族，后续提交使用同一组句柄。
+`Resources` 把 CUDA 导入对象、Vulkan 缓冲及同步资源放在一起。取消写入时先排空 CUDA 工作；Vulkan 提交仍在途时，延迟释放回调按值保留这组句柄，不访问已经析构的互操作对象。
+[交接协议](../src/gpu/InteropProtocol.h) 决定是否允许复制或销毁，资源的作用域不能替代同步证据。
 
 这里不使用全局 GPU 单例：会话的线程、场景缓存和失败恢复范围不同。Studio 只有 RTX 一条渲染路径，失败必须上报，不需要后端选择工厂。
 独立球体示例有 CPU 和 CUDA 两种实现，保留 `IRenderBackend`。保存操作只需注入一个函数，无需为它再建一套类层次。
