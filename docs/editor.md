@@ -2,6 +2,7 @@
 
 `xmake run` 默认启动 Peanut Studio。编辑器和命令行共用 RTX 路径追踪器。
 把编辑结果保存为 [`.peanut` 工程](studio-project.md) 后，可以换目录继续编辑，也可以用 CLI 批量出图。
+模块依赖和异步保存、呈现的约束见[架构说明](architecture.md)。
 要单独启动球体示例，运行 `xmake run peanut-spheres`。
 
 ## 启动
@@ -119,7 +120,7 @@ cargo +stable clippy --manifest-path tools/peanut-assets/Cargo.toml --locked --a
 
 ## 回归检查
 
-`peanut-workspace-check` 和 `peanut-project-check` 不需要 RTX。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
+下面四项检查不需要 RTX。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
 
 ```powershell
 $bin = 'build/windows/x64/release'
@@ -127,13 +128,17 @@ $data = 'build/editor-fixture'
 xmake f -m release --rt_cuda=off -y
 xmake build peanut-workspace-check
 xmake run peanut-workspace-check
+xmake build peanut-preview-check
+xmake run peanut-preview-check
+xmake build peanut-document-check
+xmake run peanut-document-check
 xmake build peanut-project-check
 & "$bin/peanut-assets.exe" compile "$data/double_instance.glb" "$data/reference.rayscene"
 & "$bin/peanut-project-check.exe" "$data/double_instance.glb" "$data/environment.hdr" "$data/reference.rayscene"
 xmake f -m release --rt_cuda=detect -y
 ```
 
-第一项检查视口输入、复制布局、材质隔离、撤销和重做。第二项检查工程迁移、重关联、版本和摘要、冲突及失败回滚。测试会在临时目录中改坏快照和 HDR 副本的文件头，确认解码失败时保留原清单，修复副本后可以立即重载。以下检查需要 RTX，在同一 PowerShell 会话中继续：
+第一项检查视口输入、复制布局、材质隔离、撤销和重做。预览测试检查请求合并、精修和加载回滚；文档测试检查保存期间的编辑、失败和关闭保护。最后一项检查工程迁移、重关联、版本和摘要、冲突及失败回滚。测试会在临时目录中改坏快照和 HDR 副本的文件头，确认解码失败时保留原清单，修复副本后可以立即重载。以下检查需要 RTX，在同一 PowerShell 会话中继续：
 
 ```powershell
 xmake build peanut-editor
