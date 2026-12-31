@@ -266,6 +266,8 @@ pub(crate) fn load(
                 }
             }
             gltf::buffer::Source::Uri(uri) => {
+                // An external first buffer leaves BIN unused. Release the GLB before I/O.
+                drop(bin.take());
                 let mut data = read_uri(root, uri, dependencies.as_deref_mut())
                     .with_context(|| format!("buffer {id}"))?;
                 ensure!(

@@ -453,6 +453,68 @@ fn compile_editor_dependencies_external_gltf_and_glb() -> Result<()> {
 }
 
 #[test]
+fn compile_editor_glb_ignores_unused_bin_with_external_buffer() -> Result<()> {
+    fn container(doc: &Value) -> Result<Vec<u8>> {
+        const EXTENSION_SIZE: usize = (1 << 20) + 4;
+        let mut text = serde_json::to_vec(doc)?;
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut glb = b"glTF".to_vec();
+        for word in [
+            2,
+            u32::try_from(12 + 8 + text.len() + 8 + 4 + 8 + EXTENSION_SIZE)?,
+            u32::try_from(text.len())?,
+        ] {
+            glb.extend_from_slice(&word.to_le_bytes());
+        }
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(&text);
+        glb.extend_from_slice(&4_u32.to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(b"junk");
+        glb.extend_from_slice(&u32::try_from(EXTENSION_SIZE)?.to_le_bytes());
+        glb.extend_from_slice(b"TEST");
+        glb.resize(glb.len() + EXTENSION_SIZE, 0xcc);
+        Ok(glb)
+    }
+
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    let external = uri_bytes(&doc["buffers"][0]["uri"])?;
+    doc["buffers"][0]["uri"] = json!("mesh.bin");
+    fs::write(temp.0.join("mesh.bin"), &external)?;
+    let glb = container(&doc)?;
+    let input = temp.0.join("unused-bin.glb");
+    fs::write(&input, &glb)?;
+    let output = temp.0.join("glb.rayscene");
+    let deps = output.with_extension("deps");
+    let run = compile_editor(&input, &output, Some(&deps))?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        fs::read(deps)?,
+        expected_deps(&[("", &glb), ("mesh.bin", &external)])
+    );
+
+    let gltf = temp.input("reference.gltf", &doc)?;
+    let reference = temp.0.join("reference.rayscene");
+    let run = compile_editor(&gltf, &reference, None)?;
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(fs::read(output)?, fs::read(reference)?);
+
+    // A later implicit BIN is still invalid even though this container has a BIN chunk.
+    doc["buffers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"byteLength": 4}));
+    fs::write(&input, container(&doc)?)?;
+    let invalid = temp.0.join("invalid.rayscene");
+    let run = compile_editor(&input, &invalid, None)?;
+    assert!(!run.status.success(), "{run:?}");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("buffer 1: BIN must be first"));
+    assert!(!invalid.exists());
+    Ok(())
+}
+
+#[test]
 fn compile_editor_dependencies_never_overwrite_and_rollback_new_packet() -> Result<()> {
     let temp = Temp::new()?;
     let input = temp.input("source.gltf", &document()?)?;
