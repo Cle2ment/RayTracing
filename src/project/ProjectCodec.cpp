@@ -303,6 +303,7 @@ Document DecodeProject(std::span<const std::uint8_t> bytes)
 
 Bytes EncodeProject(Document& document)
 {
+    Require(document.framing.has_value(), "Resolve legacy project framing before encoding");
     Writer writer;
     Transfer(writer, document);
     const auto digest = Hash(writer.bytes);

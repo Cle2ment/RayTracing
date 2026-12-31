@@ -1,5 +1,6 @@
 #include "ProjectSandbox.h"
 #include "../../src/project/Project.h"
+#include "../../src/project/ProjectCodec.h"
 #include "../../src/project/ProjectFiles.h"
 #include "../../src/project/ProjectProtocol.h"
 
@@ -71,6 +72,8 @@ void EarlierViews(const fs::path& file, const Project& opened)
     };
     Bytes old(original.begin(), original.begin() + static_cast<std::ptrdiff_t>(tail));
     verify(old, Workspace::From(opened.packet).framing);
+    auto legacy = project::DecodeProject(project::ReadFileBytes(file));
+    Reject([&] { project::EncodeProject(legacy); }, "Resolve legacy project framing");
     old.insert(old.end(), {'B', 'O', 'X', '1'});
     const auto box = std::span(original).subspan(tail + 16, 24);
     old.insert(old.end(), box.begin(), box.end());
