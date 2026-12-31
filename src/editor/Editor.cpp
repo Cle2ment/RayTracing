@@ -1,9 +1,10 @@
 #include "Editor.h"
+#include "Display.h"
+#include "DocumentSession.h"
 #include "FileDialog.h"
-#include "../project/History.h"
 #include "Panels.h"
 #include "Preview.h"
-#include "Display.h"
+#include "../rtx/Offline.h"
 
 #include <Peanut/Application.h>
 #include <Windows.h>
@@ -11,7 +12,6 @@
 #include <imgui.h>
 
 #include <chrono>
-#include <future>
 #include <iostream>
 #include <string_view>
 #include <stdexcept>
@@ -53,7 +53,7 @@ public:
         Style();
         auto* window = Peanut::Application::Get().GetWindowHandle();
         glfwSetWindowSizeLimits(window, 720, 500, GLFW_DONT_CARE, GLFW_DONT_CARE);
-        m_UI.history = &m_History;
+        m_UI.history = &m_DocumentSession.Edits();
         glfwSetWindowUserPointer(window, this);
         glfwSetWindowCloseCallback(window,
                                    [](GLFWwindow* handle)
@@ -100,7 +100,7 @@ public:
                 throw std::invalid_argument("Open one scene and one HDR environment at a time.");
             destination = path;
         }
-        if (m_Preview.Loading() || m_Saving.valid())
+        if (m_Preview.Loading() || m_DocumentSession.Saving())
             throw std::runtime_error("Wait for the current file operation to finish");
         if (IsProject(scene) && !sky.empty())
             throw std::invalid_argument("Open a project by itself, then choose a new environment");
@@ -130,7 +130,7 @@ public:
                 Peanut::Application::Get().Close();
                 return;
             }
-            if (m_Saving.valid() && m_Saving.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            if (m_DocumentSession.SaveReady())
                 FinishSave();
             if (!m_Dropped.empty())
                 Open(std::exchange(m_Dropped, {}));
@@ -189,12 +189,13 @@ public:
 
     void OnUIRender() override
     {
-        m_UI.loading = m_Preview.Loading() || m_Saving.valid();
+        const bool saving = m_DocumentSession.Saving();
+        m_UI.loading = m_Preview.Loading() || saving;
         m_UI.dirty = Dirty();
         m_UI.canSave = m_Preview.CanSave();
-        m_UI.busy = m_Preview.Busy() || m_Saving.valid();
+        m_UI.busy = m_Preview.Busy() || saving;
         m_UI.pickable = m_UI.texture && m_Preview.Pickable();
-        m_UI.status = m_Saving.valid()                 ? "Saving project..."
+        m_UI.status = saving                           ? "Saving project..."
                       : m_Preview.Interactive()        ? "Interactive preview  /  1 spp"
                       : m_UI.busy                      ? "Updating preview..."
                       : !m_UI.scene                    ? "Drop a scene or open a file"
@@ -207,8 +208,9 @@ public:
             auto actions = Draw(m_UI);
             if ((actions.undo || actions.redo) && m_UI.scene && !m_UI.loading)
             {
-                const bool render = actions.undo ? m_History.UndoAffectsScene() : m_History.RedoAffectsScene();
-                const bool changed = actions.undo ? m_History.Undo(*m_UI.scene) : m_History.Redo(*m_UI.scene);
+                auto& history = m_DocumentSession.Edits();
+                const bool render = actions.undo ? history.UndoAffectsScene() : history.RedoAffectsScene();
+                const bool changed = actions.undo ? history.Undo(*m_UI.scene) : history.Redo(*m_UI.scene);
                 if (render && changed)
                 {
                     actions.motion = false;
@@ -305,71 +307,64 @@ private:
         m_UI.exposure = settings.exposure;
         m_Seed = settings.render.seed;
         m_Batch = settings.render.batchSamples;
-        m_History.Reset();
-        MarkSaved();
+        m_DocumentSession.Adopt(m_UI.document, Settings(), m_Preview.SourceFiles().sky);
+        UpdateDocumentNames();
         m_PendingProject.clear();
         m_Retry = {};
     }
 
-    void MarkSaved()
+    void UpdateDocumentNames()
     {
-        m_History.MarkSaved();
-        m_SavedSettings = Settings();
-        m_SavedSky = m_Preview.SourceFiles().sky;
         m_UI.sceneName = Utf8(m_Preview.SceneFile().filename());
         m_UI.projectName = Utf8(m_Preview.SourceFiles().project.filename());
     }
 
-    bool Dirty() const
-    {
-        return m_UI.scene && (m_History.Dirty() || m_Preview.SourceFiles().relinked || Settings() != m_SavedSettings ||
-                              m_Preview.SourceFiles().sky != m_SavedSky);
-    }
+    bool Dirty() const { return m_DocumentSession.Dirty(Settings(), m_Preview.SourceFiles()); }
 
     bool Save(bool saveAs)
     {
-        if (!m_UI.scene || m_Saving.valid())
-            return false;
-        if (!m_Preview.CanSave())
+        using Availability = DocumentSession::SaveAvailability;
+        const auto available = m_DocumentSession.CanStartSave(m_UI.scene != nullptr, m_Preview.CanSave());
+        if (available != Availability::Ready)
         {
-            if (m_UI.error.empty())
+            if (available == Availability::WaitForPreview && m_UI.error.empty())
                 m_UI.error = "Save requires a completed preview. Wait for rendering or undo the failed edit.";
             return false;
         }
+
         const auto& sources = m_Preview.SourceFiles();
         const auto file = saveAs || sources.project.empty() ? ChooseFile(FileDialog::Save) : sources.project;
         if (file.empty())
             return false;
-        m_History.EndGroup();
         m_UI.error.clear();
-        m_Saving = std::async(std::launch::async, SaveProject, file, sources, *m_UI.scene, Settings());
+        return m_DocumentSession.StartSave(file, sources, m_UI.scene, Settings(), m_Preview.CanSave(), SaveProject);
+    }
+
+    bool FinishSave()
+    {
+        auto saved = m_DocumentSession.FinishSave(m_Preview.SourceFiles());
+        if (!saved)
+            return false;
+        m_Preview.Saved(std::move(*saved));
+        UpdateDocumentNames();
+        std::cout << "Saved project: " << Utf8(m_Preview.SourceFiles().project) << std::endl;
         return true;
     }
 
-    void FinishSave()
+    static DocumentSession::ReplacementChoice AskReplacement()
     {
-        m_Preview.Saved(m_Saving.get());
-        MarkSaved();
-        std::cout << "Saved project: " << Utf8(m_Preview.SourceFiles().project) << std::endl;
-    }
-
-    bool ConfirmReplacement()
-    {
-        if (m_Saving.valid())
-            FinishSave();
-        if (!Dirty())
-            return true;
+        using Choice = DocumentSession::ReplacementChoice;
         const auto choice =
             MessageBoxW(GetActiveWindow(),
                         L"Save changes to the current project?\nChoose No to discard them, or Cancel to keep editing.",
                         L"Peanut Studio", MB_ICONWARNING | MB_YESNOCANCEL | MB_DEFBUTTON3);
-        if (choice == IDNO)
-            return true;
-        if (choice != IDYES || !Save(false))
-            return false;
-        // A failed save or a cancelled dialog must never authorize closing.
-        FinishSave();
-        return true;
+        return choice == IDYES ? Choice::Save : choice == IDNO ? Choice::Discard : Choice::Cancel;
+    }
+
+    bool ConfirmReplacement()
+    {
+        return m_DocumentSession.ConfirmReplacement([this] { return FinishSave(); }, [this] { return Dirty(); },
+                                                    AskReplacement, [this] { return Save(false); });
     }
 
     void Recover(const ResourceIssue& issue)
@@ -444,11 +439,8 @@ private:
     std::vector<fs::path> m_Dropped;
     fs::path m_PendingProject;
     Relink m_Retry;
-    std::future<Sources> m_Saving;
-    History m_History;
+    DocumentSession m_DocumentSession;
     std::optional<FrameBounds> m_OrbitBase;
-    ProjectSettings m_SavedSettings;
-    Asset m_SavedSky;
     PanelState m_UI;
     Display m_Display{kWidth, kHeight};
     Preview m_Preview; // Joins the worker before Display releases the linear slots.

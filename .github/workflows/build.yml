@@ -250,7 +250,7 @@ jobs:
           $fixtures = Join-Path $env:RUNNER_TEMP 'instanced-scene'
           python -B test/fixtures/instanced-scene/generate.py $fixtures
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($target in 'peanut-workspace-check', 'peanut-preview-check') {
+          foreach ($target in 'peanut-workspace-check', 'peanut-preview-check', 'peanut-document-check') {
             xmake build $target
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & "$bin/$target.exe"

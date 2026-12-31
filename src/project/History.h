@@ -99,6 +99,23 @@ public:
     bool RedoAffectsScene() const noexcept { return CanRedo() && m_Redo.back().affectsScene; }
     bool Dirty() const noexcept { return m_Current != m_Saved; }
 
+    // A save completes asynchronously. Only this history can issue a checkpoint;
+    // a later edit must remain dirty when the earlier snapshot reaches disk.
+    class Checkpoint
+    {
+        friend class History;
+        explicit Checkpoint(uint64_t revision) : m_Revision(revision) {}
+        uint64_t m_Revision;
+    };
+
+    Checkpoint BeginSave() noexcept
+    {
+        EndGroup();
+        return Checkpoint(m_Current);
+    }
+
+    void MarkSaved(Checkpoint checkpoint) noexcept { m_Saved = checkpoint.m_Revision; }
+
     void MarkSaved() noexcept
     {
         EndGroup();
