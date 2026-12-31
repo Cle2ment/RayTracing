@@ -4,7 +4,9 @@ target("peanut-project")
 set_default(false)
 set_kind("static")
 set_languages("c++23")
+add_deps("peanut-scene")
 add_files(
+    "../../src/project/ProjectScene.cpp",
     "../../src/project/Workspace.cpp",
     "../../src/project/Project.cpp",
     "../../src/project/ProjectCodec.cpp",
@@ -33,8 +35,8 @@ set_default(false)
 set_kind("binary")
 set_languages("c++23")
 add_deps("peanut-project", "peanut-assets")
-peanut_build.add_environment()
-add_files("../../test/studio/ProjectTests.cpp", "../../src/rtx/ScenePacket.cpp")
+add_packages("glm")
+add_files("../../test/studio/ProjectTests.cpp")
 add_cxflags("/utf-8", "/EHsc", "/W4")
 add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 target_end()

@@ -1,11 +1,13 @@
 #pragma once
 
-#include "TraceSession.h"
+#include "Mesh.h"
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace rt
 {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../rtx/Offline.h"
+#include "../rtx/RenderSettings.h"
 
 #include <cstdint>
 #include <filesystem>

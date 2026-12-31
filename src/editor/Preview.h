@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../project/ProjectScene.h"
+#include "../rtx/Offline.h"
 #include "../gpu/InteropProtocol.h"
 
 #include <array>

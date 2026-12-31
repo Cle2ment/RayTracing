@@ -2,6 +2,7 @@
 
 #include "Film.h"
 #include "Materials.h"
+#include "Mesh.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -13,12 +14,6 @@ namespace rt
 {
 struct ScenePacket;
 struct EnvironmentMap;
-
-struct Mesh
-{
-    std::vector<Vec3> positions;
-    std::vector<Triangle> triangles;
-};
 
 struct TraceMetrics
 {

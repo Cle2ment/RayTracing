@@ -17,6 +17,7 @@ struct View
     glm::vec3 pivot{}; // Center of the automatic orbit view.
 
     ProbeRay Ray(float x, float y) const;
+    ProbeRay RayDelta(glm::vec3 step) const;
 };
 
 View FrameView(const Bounds& box, float aspect);

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Workspace.h"
-#include "../rtx/Offline.h"
+#include "../rtx/EnvironmentMap.h"
+#include "../rtx/RenderSettings.h"
 
 #include <array>
 #include <filesystem>

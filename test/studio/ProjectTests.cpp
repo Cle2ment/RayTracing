@@ -1,5 +1,6 @@
 #include "ProjectSandbox.h"
 #include "../../src/project/Project.h"
+#include "../../src/project/ProjectScene.h"
 #include "../../src/project/ProjectCodec.h"
 #include "../../src/project/ProjectFiles.h"
 #include "../../src/project/ProjectProtocol.h"
@@ -166,6 +167,24 @@ void SkyManifest(const fs::path& root, const fs::path& hdr)
     Check(neutral->width == 1 && neutral->height == 1 && sky.files.empty(), "Neutral sky kept stale dependencies");
 }
 
+void CheckScenePreparation(const rt::ScenePacket& packet, const Workspace& workspace)
+{
+    ProjectScene scene(packet, workspace.anchor);
+    ProjectSettings settings;
+    settings.render.width = 640;
+    settings.render.height = 480;
+    const auto prepared = scene.Prepare(settings, workspace.ExportEdits(), workspace.framing);
+    const auto& view = prepared.view;
+    Check(view.orthographic && view.halfWidth > 0 && view.halfHeight > 0, "Invalid automatic framing");
+    settings.zoom = 2;
+    const auto zoomed = scene.Prepare(settings, {}, workspace.framing);
+    Check(zoomed.view.halfWidth == view.halfWidth / 2 && !zoomed.dirty.instances && !zoomed.dirty.materials &&
+              !zoomed.dirty.lights,
+          "A camera-only edit invalidated scene data");
+    settings.render.height = 0;
+    Reject([&] { scene.Prepare(settings, {}, workspace.framing); }, "Invalid render resolution");
+}
+
 void Test(const fs::path& glb, const fs::path& hdr, const fs::path& packet)
 {
     test::ProjectSandbox sandbox;
@@ -180,6 +199,7 @@ void Test(const fs::path& glb, const fs::path& hdr, const fs::path& packet)
     const auto asset = LoadModel(sources.scene);
     LoadSky(sources.sky);
     auto doc = Workspace::From(asset);
+    CheckScenePreparation(asset, doc);
     Check(doc.instances.size() == 2 && doc.nodes.size() == 3 && !asset.images.empty(), "Wrong GLB fixture");
     doc.Select(doc.instances[1].object.id);
     const auto sourceId = doc.selected;
