@@ -86,13 +86,13 @@ bool OrbitBenchmark(const std::filesystem::path& scene, const std::filesystem::p
     Check(preview.Pickable() && final.size() == original.size() &&
               std::memcmp(original.data(), final.data(), original.size() * sizeof(rt::Vec3)) == 0,
           "Release did not restore the target image");
-    std::cout << "frames=" << frames << " drag_ms=" << ms(release - drag) << " tail_ms=" << ms(release - previous)
-              << " settle_ms=" << ms(done - release) << " exact=1\n";
     const auto last = preview.Metrics();
     Check(last.gasBuilds == base.gasBuilds && last.iasBuilds == base.iasBuilds && last.skyUploads == base.skyUploads &&
               last.materialUploads == base.materialUploads && last.textureUploads == base.textureUploads &&
               last.lightBuilds == base.lightBuilds,
           "Camera movement rebuilt scene resources");
+    std::cout << "frames=" << frames << " drag_ms=" << ms(release - drag) << " tail_ms=" << ms(release - previous)
+              << " settle_ms=" << ms(done - release) << " exact=1\n";
     return frames != 0;
 }
 void CheckFrame(const rt::Frame& frame, const rt::Frame& reference)

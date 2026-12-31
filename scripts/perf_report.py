@@ -1,6 +1,8 @@
 """Collect and compare existing performance captures; never run a benchmark.
 
 Collect one workload on one commit. Each input is one complete capture.
+For editor logs, merge stdout and stderr and verify the producer's exit status.
+A log alone cannot establish that the process exited successfully.
 Metadata JSON: workload, protocol, device (nonempty strings), and environment,
 inputs, build, artifacts (nonempty objects). For a synthetic workload describe
 its generator in inputs. Record actual toolchain/flags in build, actual host,
@@ -24,6 +26,8 @@ import statistics
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Union
 
@@ -44,6 +48,20 @@ CONTEXT = (
     "artifacts",
 )
 Number = Union[int, float]
+EDITOR_FAILURE_PREFIXES = (
+    "Editor test failed:",
+    "Studio display check:",
+    "Editor:",
+    "peanut-editor:",
+    "[cleanup]",
+    "[Interop]",
+    "[vulkan] Error: VkResult",
+    "Glfw Error ",
+    "Could not initalize GLFW!",
+    "GLFW: Vulkan not supported!",
+    "Peanut requires a Vulkan 1.3 graphics device.",
+    "Error no WSI support on physical device",
+)
 
 
 def require(ok: bool, message: str) -> None:
@@ -315,6 +333,15 @@ def log_rows(raw: str, *prefixes: str) -> dict[str, list[dict[str, str]]]:
     output: dict[str, list[dict[str, str]]] = {key: [] for key in prefixes}
     for line in raw.splitlines():
         line = line.strip()
+        failure = line.startswith(EDITOR_FAILURE_PREFIXES)
+        if line.startswith("[Display] "):
+            # Display.cpp logs cleanup errors here, but this fallback is supported.
+            failure = not line.startswith(
+                "[Display] CUDA/Vulkan interop unavailable; using GPU readback:"
+            )
+        if line.startswith("[OptiX] "):
+            failure = not line.startswith(("[OptiX] device=", "[OptiX] launch "))
+        require(not failure, f"editor capture contains failure diagnostic: {line}")
         key, _, _ = line.partition("=")
         if key in output:
             fields = [token.split("=", 1) for token in line.split()]
@@ -580,8 +607,15 @@ def report(
     }
 
 
+def comparison_median(metric: dict[str, Any]) -> Fraction:
+    # Interpret the recorded numbers as decimals and average even medians exactly.
+    return statistics.median(
+        Fraction(str(value)) for batch in metric["values_by_capture"] for value in batch
+    )
+
+
 def compare(
-    before: dict[str, Any], after: dict[str, Any], threshold: float | None
+    before: dict[str, Any], after: dict[str, Any], threshold: float | Decimal | None
 ) -> dict[str, Any]:
     for saved in (before, after):
         require(
@@ -612,6 +646,7 @@ def compare(
     require(left["metrics"].keys() == right["metrics"].keys(), "metric sets differ")
     results = {}
     exceeded = []
+    limit = Fraction(str(threshold)) if threshold is not None else None
     for name, old in left["metrics"].items():
         new = right["metrics"][name]
         for key in ("phase", "unit", "direction"):
@@ -621,20 +656,20 @@ def compare(
             == list(map(len, new["values_by_capture"])),
             f"{name}: capture/sample counts differ",
         )
-        base, candidate = old["statistics"]["median"], new["statistics"]["median"]
+        base, candidate = comparison_median(old), comparison_median(new)
         delta = candidate - base
         adverse = delta if old["direction"] == "lower" else -delta
         regression = 100 * (adverse / base) if base else (0 if not delta else None)
-        if threshold is not None and (
-            regression > threshold if regression is not None else adverse > 0
+        if limit is not None and (
+            regression > limit if regression is not None else adverse > 0
         ):
             exceeded.append(name)
         results[name] = {
             **{key: old[key] for key in ("phase", "unit", "direction")},
             "before": old["statistics"],
             "after": new["statistics"],
-            "delta": delta,
-            "regression_percent": regression,
+            "delta": delta.numerator if delta.denominator == 1 else float(delta),
+            "regression_percent": float(regression) if regression is not None else None,
         }
     return {
         "version": VERSION,
@@ -642,7 +677,7 @@ def compare(
         "workload": before["metadata"]["workload"],
         "before_commit": before["commit"],
         "after_commit": after["commit"],
-        "strict_percent": threshold,
+        "strict_percent": float(threshold) if threshold is not None else None,
         "exceeded": sorted(exceeded),
         "metrics": results,
     }
@@ -658,7 +693,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands = cli.add_subparsers(dest="command", required=True)
     collect = commands.add_parser(
-        "collect", help="collect one workload from complete captures"
+        "collect",
+        help="collect one workload from complete captures",
+        description="For editor logs, merge stdout/stderr and verify the benchmark's exit code.",
     )
     collect.add_argument("kind", choices=PARSERS)
     collect.add_argument(
@@ -674,7 +711,6 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("after", type=Path)
     diff.add_argument(
         "--strict-percent",
-        type=float,
         help="exit 1 if a median regresses by more than this percentage",
     )
     args = cli.parse_args(argv)
@@ -688,11 +724,19 @@ def main(argv: list[str] | None = None) -> int:
             with args.output.open("x", encoding="utf-8", newline="\n") as destination:
                 destination.write(output)
             return 0
+        threshold = None
         if args.strict_percent is not None:
-            number(args.strict_percent, "strict percent")
-        data = compare(
-            decode(read(args.before)), decode(read(args.after)), args.strict_percent
-        )
+            try:
+                threshold = Decimal(args.strict_percent)
+            except InvalidOperation as error:
+                raise ValueError("invalid strict percent") from error
+            require(
+                threshold.is_finite()
+                and threshold >= 0
+                and math.isfinite(float(threshold)),
+                "invalid strict percent",
+            )
+        data = compare(decode(read(args.before)), decode(read(args.after)), threshold)
         print(json.dumps(data, indent=2, allow_nan=False))
         return 1 if data["exceeded"] else 0
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:

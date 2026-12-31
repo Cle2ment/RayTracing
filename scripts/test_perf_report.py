@@ -118,7 +118,7 @@ def render_capture(artifact="b", root="C:/build"):
     }
 
 
-def samples(time, speed=100, *, unit="ms", phase="cold"):
+def samples(time, speed: perf.Number = 100, *, unit="ms", phase="cold"):
     return json.dumps(
         {
             "build": {
@@ -255,6 +255,83 @@ class PerfReportTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 report(kind, raw)
 
+    def test_editor_logs_reject_failure_after_timing_records(self):
+        for kind, raw, diagnostic in (
+            (
+                "editor-orbit",
+                ORBIT,
+                "Editor test failed: Camera movement rebuilt scene resources",
+            ),
+            (
+                "editor-display",
+                DISPLAY,
+                "Studio display check: Motion delivered no frames",
+            ),
+            ("editor-window", WINDOW, "Editor: Invalid display frame"),
+            ("editor-window", WINDOW, "peanut-editor: surface creation failed"),
+            (
+                "editor-display",
+                DISPLAY,
+                "[Display] drain display: invalid resource handle",
+            ),
+            ("editor-window", WINDOW, "[Interop] Unsafe destruction rejected"),
+            (
+                "editor-window",
+                WINDOW,
+                "[OptiX] cuCtxSynchronize(denoiser cleanup) failed: invalid context (201)",
+            ),
+            ("editor-window", WINDOW, "[vulkan] Error: VkResult = -4"),
+            (
+                "editor-window",
+                WINDOW,
+                "Glfw Error 65544: WGL: Failed to create context",
+            ),
+        ):
+            with (
+                self.subTest(diagnostic=diagnostic),
+                self.assertRaisesRegex(
+                    ValueError, "editor capture contains failure diagnostic"
+                ),
+            ):
+                report(kind, f"{raw}\n{diagnostic}\n")
+        for kind, raw in (
+            ("editor-orbit", ORBIT),
+            ("editor-display", DISPLAY),
+            ("editor-window", WINDOW),
+        ):
+            with (
+                self.subTest(kind=kind),
+                self.assertRaisesRegex(ValueError, "failure diagnostic"),
+            ):
+                report(kind, f"{raw}\n  [cleanup] cuCtxPopCurrent failed (201)\n")
+
+    def test_editor_logs_allow_informational_and_readback_messages(self):
+        readback = WINDOW.replace("interop=1", "interop=0")
+        raw = (
+            "[OptiX] device=Example GPU SDK=90100\n"
+            "[Display] CUDA/Vulkan interop unavailable; using GPU readback: export unsupported\n"
+            "[OptiX] launch 800x600 GAS=1 IAS=1\n" + readback
+        )
+        self.assertEqual(
+            report("editor-window", raw)["observed"]["identity"]["interop"], "0"
+        )
+
+    def test_strict_threshold_uses_exact_decimal_medians_in_both_directions(self):
+        old = report("samples", samples([0.3], 0.3))
+        equal = report("samples", samples([0.315], 0.285), commit="2")
+        over = report(
+            "samples", samples([0.3150000000000001], 0.2849999999999999), commit="2"
+        )
+        result = perf.compare(old, equal, 5)
+        self.assertEqual(result["exceeded"], [])
+        self.assertEqual(result["metrics"]["build"]["regression_percent"], 5)
+        self.assertEqual(result["metrics"]["speed"]["regression_percent"], 5)
+        self.assertEqual(perf.compare(old, over, 5)["exceeded"], ["build", "speed"])
+
+        old_even = report("samples", samples([0.1, 0.2]))
+        equal_even = report("samples", samples([0.157, 0.158]), commit="2")
+        self.assertEqual(perf.compare(old_even, equal_even, 5)["exceeded"], [])
+
     def test_sample_comparison_checks_direction_and_explicit_threshold(self):
         old = report("samples", samples([100, 100], 100))
         new = report("samples", samples([106, 106], 95), commit="2")
@@ -316,7 +393,11 @@ class PerfReportTests(unittest.TestCase):
             metadata = root / "metadata.json"
             metadata.write_text(json.dumps(META), encoding="utf-8")
             reports = []
-            for commit, value in (("1", 100), ("2", 106)):
+            for commit, value in (
+                ("1", 0.300),
+                ("2", 0.315),
+                ("3", 0.3150000000000001),
+            ):
                 capture = root / f"{commit}.capture.json"
                 output = root / f"{commit}.report.json"
                 capture.write_text(samples([value]), encoding="utf-8")
@@ -337,12 +418,20 @@ class PerfReportTests(unittest.TestCase):
                     self.assertEqual(perf.main(args), 2)
                 self.assertEqual(output.read_bytes(), original)
                 reports.append(str(output))
-            args = ["compare", *reports]
+            args = ["compare", *reports[:2]]
             with contextlib.redirect_stdout(io.StringIO()) as stdout:
                 self.assertEqual(perf.main(args), 0)
             self.assertEqual(json.loads(stdout.getvalue())["exceeded"], [])
             with contextlib.redirect_stdout(io.StringIO()) as stdout:
-                self.assertEqual(perf.main([*args, "--strict-percent", "5"]), 1)
+                self.assertEqual(perf.main([*args, "--strict-percent", "5"]), 0)
+            self.assertEqual(json.loads(stdout.getvalue())["exceeded"], [])
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(
+                    perf.main(
+                        ["compare", reports[0], reports[2], "--strict-percent", "5"]
+                    ),
+                    1,
+                )
             self.assertEqual(json.loads(stdout.getvalue())["exceeded"], ["build"])
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(perf.main([*args, "--strict-percent", "nan"]), 2)
