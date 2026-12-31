@@ -1,0 +1,35 @@
+# Local, read-only checks. Run with `prek run --all-files`; installing hooks is optional.
+repos:
+  - repo: local
+    hooks:
+      - id: clang-format
+        name: C++ and CUDA formatting
+        language: system
+        entry: clang-format --dry-run --Werror
+        files: '^(src|examples/spheres|test/studio|verification)/.*\.(cpp|h|cu|cuh)$'
+      - id: zig-fmt
+        name: Zig formatting
+        language: system
+        entry: zig fmt --check
+        files: '^(src|examples/spheres)/.*\.zig$'
+      - id: rustfmt
+        name: Asset compiler formatting
+        language: system
+        entry: cargo +stable fmt --manifest-path tools/peanut-assets/Cargo.toml --check
+        files: '^tools/peanut-assets/(.*\.rs|rustfmt\.toml|Cargo\.toml)$'
+        pass_filenames: false
+      - id: stylua
+        name: Xmake formatting
+        language: system
+        entry: stylua --check
+        files: '^xmake(\.lua|/.*\.lua)$'
+      - id: ruff
+        name: Python lint
+        language: system
+        entry: ruff check
+        files: '^(scripts|test/fixtures|\.github/scripts)/.*\.py$'
+      - id: ruff-format
+        name: Python formatting
+        language: system
+        entry: ruff format --check
+        files: '^(scripts|test/fixtures|\.github/scripts)/.*\.py$'

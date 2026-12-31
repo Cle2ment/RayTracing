@@ -1,5 +1,7 @@
 """Check render's scene-linear EXR, AOVs and display-only preview."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import math

@@ -4,6 +4,7 @@
 .clang-format        text eol=lf
 .clang-format-ignore text eol=lf
 .clang-tidy          text eol=lf
+.pre-commit-config.yaml text eol=lf
 .styluaignore        text eol=lf
 *.cpp  text eol=lf
 *.h    text eol=lf

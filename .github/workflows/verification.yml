@@ -18,6 +18,14 @@ jobs:
           "$RUNNER_TEMP/format/bin/pip" install clang-format==23.1.8
           git ls-files -z '*.cpp' '*.h' '*.cu' '*.cuh' |
             xargs -0 "$RUNNER_TEMP/format/bin/clang-format" --dry-run --Werror
+      - name: Check Python tools and local hook configuration
+        run: |
+          source "$RUNNER_TEMP/format/bin/activate"
+          python -m pip install ruff pyright prek
+          prek validate-config .pre-commit-config.yaml
+          prek run ruff --all-files
+          prek run ruff-format --all-files
+          pyright scripts/verify_*.py test/fixtures/load-benchmark/generate.py
 
   native-checks:
     runs-on: ubuntu-latest
