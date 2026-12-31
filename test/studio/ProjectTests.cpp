@@ -67,13 +67,16 @@ void EarlierViews(const fs::path& file, const Project& opened)
         Check(old.workspace.framing == layout && old.settings.orbitBase == layout &&
                   old.workspace.instances.back().position == opened.workspace.instances.back().position,
               "Earlier project was reframed or a saved copy was moved");
+        return old;
     };
     Bytes old(original.begin(), original.begin() + static_cast<std::ptrdiff_t>(tail));
     verify(old, Workspace::From(opened.packet).framing);
     old.insert(old.end(), {'B', 'O', 'X', '1'});
     const auto box = std::span(original).subspan(tail + 16, 24);
     old.insert(old.end(), box.begin(), box.end());
-    verify(old, opened.workspace.framing);
+    const auto box1 = verify(old, opened.workspace.framing);
+    SaveProject(file, box1.sources, box1.workspace, box1.settings);
+    Check(project::ReadFileBytes(file) == original, "Saving BOX1 did not restore the current encoding");
     auto truncated = original;
     truncated.pop_back();
     Resign(truncated);

@@ -7,6 +7,7 @@ set_languages("c++23")
 add_files(
     "../../src/project/Workspace.cpp",
     "../../src/project/Project.cpp",
+    "../../src/project/ProjectCodec.cpp",
     "../../src/project/ProjectFiles.cpp",
     "../../src/project/Import.cpp"
 )
