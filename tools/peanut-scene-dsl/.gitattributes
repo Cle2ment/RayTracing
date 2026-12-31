@@ -1,0 +1,3 @@
+*.hs text eol=lf
+*.cabal text eol=lf
+cabal.project text eol=lf

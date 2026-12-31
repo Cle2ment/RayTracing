@@ -1,0 +1,39 @@
+cabal-version: 3.0
+name:          peanut-scene-dsl
+version:       0.1.0.0
+synopsis:      Composable scenes for Peanut Studio and its render tests
+description:   A standalone scene library and binary glTF generator for testing
+               geometry instancing, lighting and PBR material parameters.
+maintainer:    https://github.com/Cle2ment/PeanutStudio/issues
+category:      Graphics
+license:       MIT
+build-type:    Simple
+
+common settings
+    default-language: Haskell2010
+    ghc-options:      -Wall
+    build-depends:    base >=4.14 && <5
+
+library
+    import:           settings
+    hs-source-dirs:   src
+    exposed-modules:  Peanut.Scene
+                      Peanut.Geometry
+                      Peanut.Presets
+                      Peanut.Export.Gltf
+    build-depends:    bytestring >=0.10 && <0.14, containers >=0.6 && <0.10
+
+executable peanut-scene-dsl
+    import:           settings
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:    peanut-scene-dsl, bytestring >=0.10 && <0.14,
+                      directory >=1.3 && <1.5, filepath >=1.4 && <1.7
+
+test-suite scene-tests
+    import:           settings
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Main.hs
+    other-modules:    GeometryTest
+    build-depends:    peanut-scene-dsl, bytestring >=0.10 && <0.14, containers >=0.6 && <0.10
