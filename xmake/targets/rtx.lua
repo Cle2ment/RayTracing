@@ -8,6 +8,14 @@ function peanut_build.add_environment()
         add_defines("PN_RGBE_ZIG")
         add_rules("rt.zig")
         set_values("rt.zig_source", "src/rtx/Rgbe.zig")
+    elseif is_config("rt_rgbe", "asm") then
+        if not (is_plat("windows") and is_arch("x64")) then
+            on_load(function()
+                raise("The RGBE assembly kernel requires Windows x64")
+            end)
+        end
+        add_defines("PN_RGBE_ASM")
+        add_files("../../src/rtx/Rgbe.asm")
     end
 end
 

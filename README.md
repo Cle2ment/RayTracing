@@ -78,7 +78,7 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio and the CLI decode HDR images in C++ by default. To use Zig for planar RGBE scanlines, put Zig 0.17.1 on `PATH` and set `--rt_rgbe=zig`. Switch back with `--rt_rgbe=cpp`. See [decoder checks and formatting](/docs/editor.md#hdr-解码器).
+Studio and the CLI decode HDR images in C++ by default. For planar RGBE scanlines, select `--rt_rgbe=zig` with Zig on `PATH` or `--rt_rgbe=asm` for the Windows x64 kernels built with `ml64`. The latter selects AVX-512F, AVX2 or scalar C++ at runtime. Switch back with `--rt_rgbe=cpp`. See [decoder checks and formatting](/docs/editor.md#hdr-解码器).
 
 Build the [sphere demo](/screenshots/example-accumulate.png) in [examples/spheres](/examples/spheres) with `xmake build peanut-spheres`, then start it with `xmake run peanut-spheres`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU.
 

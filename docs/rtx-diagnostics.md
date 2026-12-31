@@ -212,6 +212,16 @@ python -B test/fixtures/load-benchmark/generate.py $inputDir
 
 CSV 中 `scene` 计入文件读取、分配和快照校验；`environment` 还包含采样表构建。每项第 0 次是本进程首次调用，不保证磁盘缓存为空。其余各次重新打开文件，比较中位数和范围。计时不含返回对象的销毁或指纹计算。`fingerprint` 覆盖网格位置、索引、材质槽、法线、切线、UV 以及环境纹素的 RGB、密度和别名表，便于发现计算差异，不能替代格式校验或完整图像对照。
 
+单独比较 RGBE 转换时，分别用 `--rt_rgbe=cpp`、`--rt_rgbe=zig` 和 `--rt_rgbe=asm` 配置 Release，重建同一目标后执行：
+
+```powershell
+& build/windows/x64/release/peanut-load-benchmark.exe rgbe 201
+```
+
+`asm` 构建在 `backend` 列报告 `asm-avx512`、`asm-avx2` 或 `asm-cpp`。最后一种表示系统不支持所需指令，实际使用 C++，不能计为汇编成绩。`peanut-environment-check` 除了测试当前选择，还会限制可用指令集，检查较窄路径和标量回退。
+
+固定输入为 4093 个像素的四平面扫描线，不计文件读取、RLE 解包和采样表构建。`first-call` 只测一次，含首次初始化；`hot` 重用同一行，`cold-stream` 轮转约 112 MiB 已访问的输入输出区，不强制清空缓存。后两项每个样本转换 64 行，重复次数可选 1–1000。先核对 `backend`、指纹和逐位校验，再比较每批的中位数、P95、P99 和每秒百万纹素数。小样本只用于检查能否运行。微基准的差异不代表整张 HDR 或首帧的耗时变化。
+
 只测球体 CPU 时，用 `--rt_sphere_simd=zig` 构建 `peanut-spheres-golden`，运行时加 `--require-simd` 排除回退。以下端到端时间包含进程启动和写 PNG，不等同于内核时间：
 
 ```powershell

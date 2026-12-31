@@ -216,10 +216,6 @@ jobs:
           $fixtures = Join-Path $env:RUNNER_TEMP 'instanced-scene'
           python -B test/fixtures/instanced-scene/generate.py $fixtures
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake build peanut-environment-check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$bin/peanut-environment-check.exe" "$fixtures/environment.hdr"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build peanut-workspace-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$bin/peanut-workspace-check.exe"
@@ -229,6 +225,34 @@ jobs:
           & "$bin/peanut-assets.exe" compile "$fixtures/double_instance.glb" "$fixtures/double.rayscene"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$bin/peanut-project-check.exe" "$fixtures/double_instance.glb" "$fixtures/environment.hdr" "$fixtures/double.rayscene"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $decoders = @('${{ matrix.rgbe }}')
+          if ($mode -eq 'release') { $decoders += 'asm' }
+          foreach ($decoder in $decoders) {
+            if ($decoder -eq 'asm') {
+              xmake f -m $mode --rt_cuda=off --rt_sphere_simd=zig --rt_rgbe=asm -y
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+            xmake build peanut-environment-check
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $checks = & "$bin/peanut-environment-check.exe" "$fixtures/environment.hdr"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $checks
+            # Release already requires AVX2 for the sphere SIMD test. A scalar fallback
+            # is valid for users, but cannot count as assembly coverage here.
+            $expected = if ($decoder -eq 'asm') { 'asm-(avx512|avx2)' } else { $decoder }
+            if (!($checks -cmatch "^RGBE ${expected}:")) { throw "Incorrect RGBE test backend: $decoder" }
+            xmake build peanut-load-benchmark
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $csv = & "$bin/peanut-load-benchmark.exe" rgbe 3
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $csv
+            $rows = @($csv | ConvertFrom-Csv)
+            $actual = $rows[0].backend
+            if ($rows.Count -ne 3 -or $actual -cnotmatch "^${expected}$" -or
+                ($rows | Where-Object { $_.backend -cne $actual }) -or
+                !($checks -cmatch "^RGBE ${actual}:")) { throw "RGBE backend mismatch for $decoder" }
+          }
 
   # ── Sphere demo golden image regression test (CPU-only, Python + uv) ──
   golden-test:

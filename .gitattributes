@@ -9,6 +9,7 @@
 *.cu   text eol=lf
 *.cuh  text eol=lf
 *.zig  text eol=lf
+*.asm  text eol=lf
 *.rs   text eol=lf
 *.py   text eol=lf
 *.lua  text eol=lf

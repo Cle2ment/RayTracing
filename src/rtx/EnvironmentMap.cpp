@@ -14,6 +14,16 @@
 #include <string>
 #include <string_view>
 
+#if defined(PN_RGBE_ASM)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace rt
 {
 namespace
@@ -303,13 +313,42 @@ void BuildAlias(EnvironmentMap& map)
 }
 }
 
-#if defined(PN_RGBE_ZIG)
+#if defined(PN_RGBE_ASM)
+namespace
+{
+extern "C" void peanut_rgbe_avx2(const std::uint8_t*, std::uint32_t, EnvironmentTexel*);
+extern "C" void peanut_rgbe_avx512(const std::uint8_t*, std::uint32_t, EnvironmentTexel*);
+
+detail::RgbeLimit AvailableRgbe()
+{
+    // Windows reports support only when it can also preserve the extended register state.
+    static const auto supported = []
+    {
+        if (!IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE))
+            return detail::RgbeLimit::Scalar;
+        return IsProcessorFeaturePresent(PF_AVX512F_INSTRUCTIONS_AVAILABLE) ? detail::RgbeLimit::Avx512
+                                                                            : detail::RgbeLimit::Avx2;
+    }();
+    return supported;
+}
+}
+#elif defined(PN_RGBE_ZIG)
 extern "C" void peanut_decode_rgbe_zig(const std::uint8_t*, std::uint32_t, const double*, EnvironmentTexel*);
 #endif
 
 const char* detail::RgbeBackend()
 {
-#if defined(PN_RGBE_ZIG)
+#if defined(PN_RGBE_ASM)
+    switch (AvailableRgbe())
+    {
+    case RgbeLimit::Avx512:
+        return "asm-avx512";
+    case RgbeLimit::Avx2:
+        return "asm-avx2";
+    default:
+        return "asm-cpp";
+    }
+#elif defined(PN_RGBE_ZIG)
     return "zig";
 #else
     return "cpp";
@@ -344,10 +383,34 @@ void DecodeScalar(const std::uint8_t* row, unsigned width, EnvironmentTexel* out
 #endif
 }
 
+#if defined(PN_RGBE_ASM)
+void detail::DecodeRgbeRowLimited(const std::uint8_t* row, std::uint32_t width, EnvironmentTexel* output,
+                                  RgbeLimit limit)
+{
+    const auto isa = std::min(limit, AvailableRgbe());
+    // Assembly sees the original plane stride and handles only complete vectors.
+    unsigned done = 0;
+    if (isa == RgbeLimit::Avx512 && width >= 16)
+    {
+        peanut_rgbe_avx512(row, width, output);
+        done = width & ~15u;
+    }
+    else if (isa >= RgbeLimit::Avx2 && width >= 8)
+    {
+        peanut_rgbe_avx2(row, width, output);
+        done = width & ~7u;
+    }
+    if (done < width)
+        DecodeScalar(row, width, output, done);
+}
+#endif
+
 void detail::DecodeRgbeRow(const std::uint8_t* row, std::uint32_t width, EnvironmentTexel* output)
 {
 #if defined(PN_RGBE_ZIG)
     peanut_decode_rgbe_zig(row, width, RgbeScales().data(), output);
+#elif defined(PN_RGBE_ASM)
+    DecodeRgbeRowLimited(row, width, output, RgbeLimit::Avx512);
 #else
     DecodeScalar(row, width, output, 0);
 #endif

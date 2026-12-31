@@ -19,6 +19,19 @@ static void CheckRow(const std::vector<std::uint8_t>& row)
     // Hand a valid pointer to every backend even when the row is empty.
     const std::uint8_t empty = 0;
     rt::detail::DecodeRgbeRow(width ? row.data() : &empty, width, output.data() + 1);
+#if defined(PN_RGBE_ASM)
+    for (auto limit : {rt::detail::RgbeLimit::Scalar, rt::detail::RgbeLimit::Avx2})
+    {
+        std::vector<rt::EnvironmentTexel> limited(width + 2, sentinel);
+        rt::detail::DecodeRgbeRowLimited(width ? row.data() : &empty, width, limited.data() + 1, limit);
+        for (unsigned i = 0; i < output.size(); ++i)
+        {
+            using Words = std::array<std::uint32_t, 6>;
+            if (std::bit_cast<Words>(output[i]) != std::bit_cast<Words>(limited[i]))
+                throw std::runtime_error("RGBE fallback mismatch");
+        }
+    }
+#endif
     const auto bits = [](float v) { return std::bit_cast<std::uint32_t>(v); };
     for (unsigned i = 0; i < output.size(); ++i)
     {

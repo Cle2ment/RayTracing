@@ -93,10 +93,11 @@ Studio、CLI 和工程测试通过同一个 Xmake 选项 `rt_rgbe` 选择 HDR �
 
 | 值 | 构建条件 | 运行方式 |
 | --- | --- | --- |
-| `cpp` | MSVC | C++ 标量基准 |
+| `cpp` | MSVC | C++ 标量基准，按指数查双精度缩放表 |
 | `zig` | `PATH` 中的 Zig，CI 使用 0.17.1 | Zig 生成 x64 MSVC 对象，宿主仍用 MSVC 链接。内核在 Debug 和 Release 下均使用 `ReleaseFast` |
+| `asm` | Windows x64、MSVC 的 `ml64` | 按 Windows 报告的可用指令集选择 AVX-512F（16 像素）或 AVX2（8 像素），否则走 C++。不足整块的尾部由 C++ 处理，不需要 Zig |
 
-从仓库根目录运行，选择一个后端即可。检查不需要 GPU。除了读取实际 HDR 和验证采样概率，还会对照标量公式检查全部 256 个指数、非整块行宽和输出边界。
+从仓库根目录运行。把 `--rt_rgbe=zig` 改为 `--rt_rgbe=asm` 即可测试汇编路径。检查不需要 GPU。除了读取实际 HDR 和验证采样概率，还会对照标量公式逐位检查全部尾数与指数的组合、随机行宽和输出边界。性能对照见 [CPU 载入基线](rtx-diagnostics.md#cpu-载入基线)。
 
 ```powershell
 python -B test/fixtures/instanced-scene/generate.py build/rgbe-fixture

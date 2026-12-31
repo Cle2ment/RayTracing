@@ -7,7 +7,7 @@ option_end()
 
 option("rt_rgbe")
 set_default("cpp")
-set_values("cpp", "zig")
+set_values("cpp", "zig", "asm")
 set_showmenu(true)
 set_description("Studio HDR planar scanline decoder")
 option_end()
