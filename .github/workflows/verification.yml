@@ -1,32 +1,27 @@
 name: Renderer and asset verification
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    paths-ignore: &non-native
+      - '**/*.md'
+      - '.github/scripts/**'
+      - '.github/workflows/translate-readme.yml'
+      - '.github/workflows/quality.yml'
+      - 'scripts/golden/**'
+      - 'scripts/perf_report.py'
+      - 'scripts/test_perf_report.py'
+      - 'ruff.toml'
+      - '.pre-commit-config.yaml'
+  pull_request:
+    paths-ignore: *non-native
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  format:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Check C++ and CUDA formatting
-        run: |
-          python3 -m venv "$RUNNER_TEMP/format"
-          "$RUNNER_TEMP/format/bin/pip" install clang-format==23.1.8
-          git ls-files -z '*.cpp' '*.h' '*.cu' '*.cuh' |
-            xargs -0 "$RUNNER_TEMP/format/bin/clang-format" --dry-run --Werror
-      - name: Check Python tools and local hook configuration
-        run: |
-          source "$RUNNER_TEMP/format/bin/activate"
-          python -m pip install ruff pyright prek
-          prek validate-config .pre-commit-config.yaml
-          prek run ruff --all-files
-          prek run ruff-format --all-files
-          pyright scripts/verify_*.py test/fixtures/load-benchmark/generate.py
-
   native-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,11 +54,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Cache Cargo downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-v1-${{ runner.os }}-${{ hashFiles('tools/peanut-assets/Cargo.lock') }}
       - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
         with:
           lake-package-directory: verification
           auto-config: false
-          use-github-cache: false
+          use-github-cache: true
       - name: Check the proof, specification, axioms and production C++ arithmetic
         run: python3 -B scripts/verify_pixel_index.py
       - name: Compare the exact transport model with production shading arithmetic

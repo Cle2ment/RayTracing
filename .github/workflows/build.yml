@@ -3,27 +3,28 @@ name: Build (CUDA + Vulkan)
 on:
   push:
     branches: [ master, dev, nv-render ]
-    paths-ignore:
+    paths-ignore: &non-native
+      - '**/*.md'
       - '.gitignore'
       - '.clangd'
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'docs/**/*.md'
       - '.github/scripts/**'
       - '.github/workflows/translate-readme.yml'
       - '.github/workflows/opencode*.yml'
+      - '.github/workflows/quality.yml'
+      - '.github/workflows/scene-dsl.yml'
+      - 'tools/peanut-scene-dsl/**'
+      - 'verification/*.lean'
+      - 'verification/lake*'
+      - 'scripts/verify_*.py'
+      - 'scripts/perf_report.py'
+      - 'scripts/test_perf_report.py'
+      - '.pre-commit-config.yaml'
+      - 'ruff.toml'
   pull_request:
     branches: [ master, dev ]
-    paths-ignore:
-      - '.gitignore'
-      - '.clangd'
-      - 'README.md'
-      - 'AGENTS.md'
-      - 'docs/**/*.md'
-      - '.github/copilot-instructions.md'
-      - '.github/scripts/**'
-      - '.github/workflows/translate-readme.yml'
-      - '.github/workflows/opencode*.yml'
+    paths-ignore: *non-native
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -34,6 +35,7 @@ jobs:
   debug:
     name: Build (Debug)
     runs-on: windows-2025-vs2026
+    timeout-minutes: 60
     env:
       CONFIGURATION: debug
     steps: &studio-steps
@@ -51,10 +53,30 @@ jobs:
         uses: ./.github/actions/setup-zig
 
       # ── xmake ──
+      # Restrict the shared cache to public xrepo packages, never SDKs or release artifacts.
+      - &cache-xrepo
+        name: Cache Xmake packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/AppData/Local/.xmake/packages/c/catch2
+            ~/AppData/Local/.xmake/packages/g/glfw
+            ~/AppData/Local/.xmake/packages/g/glm
+            ~/AppData/Local/.xmake/packages/s/stb
+          key: xrepo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CONFIGURATION }}-${{ hashFiles('xmake.lua', 'xmake/**/*.lua') }}
+
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: latest
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-v1-${{ runner.os }}-${{ hashFiles('tools/peanut-assets/Cargo.lock') }}
 
       # ── Build ──
       - name: Setup MSVC
@@ -128,6 +150,7 @@ jobs:
     name: Build (Release)
     needs: [debug, test, golden-test]
     runs-on: windows-2025-vs2026
+    timeout-minutes: 60
     env:
       CONFIGURATION: release
     steps: *studio-steps
@@ -136,6 +159,7 @@ jobs:
   test:
     name: Test (${{ matrix.configuration }})
     runs-on: windows-2025-vs2026
+    timeout-minutes: 60
     env:
       CONFIGURATION: ${{ matrix.configuration }}
 
@@ -154,6 +178,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+
+      - *cache-xrepo
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -266,12 +292,15 @@ jobs:
   golden-test:
     name: Golden Image Test
     runs-on: windows-2025-vs2026
+    timeout-minutes: 60
     env:
       CONFIGURATION: Release
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - *cache-xrepo
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1

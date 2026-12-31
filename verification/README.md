@@ -2,7 +2,9 @@
 
 ## 本地质量检查
 
-在仓库根目录用 `prek run --all-files` 执行只读检查，或用 `prek run --files <文件...>` 限定文件。无需安装 Git 钩子。`.pre-commit-config.yaml` 直接调用本机的 clang-format、Zig、Cargo rustfmt、StyLua 和 Ruff。Rust 按整个 crate 检查。静态分析、类型检查和动态检查的完整命令见 [verification.yml](../.github/workflows/verification.yml)。
+在仓库根目录用 `prek run --all-files` 执行只读检查，或用 `prek run --files <文件...>` 限定文件。无需安装 Git 钩子。`.pre-commit-config.yaml` 直接调用本机的 clang-format、Zig、Cargo rustfmt、StyLua 和 Ruff。Rust 按整个 crate 检查。[quality.yml](../.github/workflows/quality.yml) 每次推送都检查格式、Python 类型和翻译脚本；[verification.yml](../.github/workflows/verification.yml) 负责静态分析、动态检查与跨语言差分。纯文档改动跳过原生构建和差分。每周一及手动触发时，各工作流不按路径过滤。
+
+[Windows 构建](../.github/workflows/build.yml) 只缓存公开的 xrepo 依赖、Cargo 下载和经过 SHA-256 校验的 Zig 压缩包，不缓存开发者 SDK 或发行目录。Linux 验证复用 Cargo 下载和 Lake 缓存。缓存命中不跳过测试、Zig 校验或发行检查。
 
 `verification/history.cpp` 用独立的线性时间轴对照编辑器的撤销和重做栈。每步检查选择状态、保存修订、分组取消、分支截断和场景变更标记。默认入口运行 64 组、每组 1024 步；定义 `PEANUT_FUZZ_HISTORY` 后同一模型接收 libFuzzer 的操作序列。Linux CI 对历史和 HDR 测试启用 ASan、UBSan，并限定每次模糊测试为 10,000 次。复现失败时，把产生的输入文件作为参数传给同一模糊测试程序。
 

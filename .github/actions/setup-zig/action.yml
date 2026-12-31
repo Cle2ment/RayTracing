@@ -4,6 +4,11 @@ description: Install and verify the pinned Windows x64 Zig compiler.
 runs:
   using: composite
   steps:
+    - name: Cache the public Zig archive
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ runner.temp }}/zig-x86_64-windows-0.17.1.zip
+        key: zig-archive-${{ runner.os }}-${{ hashFiles('.github/actions/setup-zig/action.yml') }}
     - name: Install Zig 0.17.1
       shell: pwsh
       run: |
@@ -11,7 +16,9 @@ runs:
         $package = "zig-x86_64-windows-$version"
         $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
         $url = "https://ziglang.org/download/$version/$package.zip"
-        Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+        if (!(Test-Path -LiteralPath $zip -PathType Leaf)) {
+          Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+        }
         if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') {
           throw 'Zig archive checksum mismatch'
         }
