@@ -104,60 +104,44 @@ void Preview::Load(std::filesystem::path scene, std::filesystem::path environmen
     if (!environment.empty() && IsProject(scene.empty() ? m_OpenScene : scene))
         throw std::invalid_argument("Open a project by itself, then choose a new environment");
     m_Retry = std::move(retry);
-    m_Stop.request_stop();
-    m_Interactive = false;
-    if (!scene.empty())
+    const bool replaceDocument = !scene.empty();
+    if (replaceDocument)
     {
         // An uncommitted scene and its environment are one replacement. Do not
         // carry that environment into a different scene if the pair is superseded.
         if (!m_OpenScene.empty() || IsProject(scene))
             m_OpenSky.clear();
         m_OpenScene = std::move(scene);
-        m_Requested.document = ++m_Next;
     }
     if (!environment.empty())
         m_OpenSky = std::move(environment);
-    m_Requested.revision = ++m_Revision;
-    m_Queued = true;
+    if (m_Schedule.Load(replaceDocument))
+        m_Stop.request_stop();
 }
 
 void Preview::Request(bool sceneChanged)
 {
-    m_Dirty = true;
-    m_SceneDirty |= sceneChanged;
-    m_Interactive = false;
-    m_Stop.request_stop();
-    m_Requested.revision = ++m_Revision;
-    m_Queued = true;
+    if (m_Schedule.Request(sceneChanged))
+        m_Stop.request_stop();
 }
 
 void Preview::Motion(bool sceneChanged)
 {
-    if (!m_Document || !m_OpenScene.empty() || !m_OpenSky.empty())
-    {
-        Request(sceneChanged);
-        return;
-    }
-    m_Dirty = true;
-    m_SceneDirty |= sceneChanged;
-    m_RefineAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(110);
-    if (!m_Interactive)
-    {
+    if (m_Schedule.Motion(std::chrono::steady_clock::now(), sceneChanged))
         m_Stop.request_stop();
-        m_Requested.revision = ++m_Revision;
-        m_Interactive = true;
-    }
-    // Motion samples are coalesced until a free slot is available, not committed
-    // revisions. Otherwise a continuous stream of input invalidates every frame.
-    m_Queued = true;
 }
 
-void Preview::Start(PreviewSettings settings)
+void Preview::ClearLoad()
 {
-    m_Fast = m_Interactive;
-    if (m_Fast)
+    m_OpenScene.clear();
+    m_OpenSky.clear();
+    m_Retry = {};
+}
+
+void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
+{
+    if (job.fast)
     {
-        m_Requested.revision = ++m_Revision;
         auto& render = settings.render;
         render.width = std::max(1u, render.width / 2);
         render.height = std::max(1u, render.height / 2);
@@ -165,8 +149,6 @@ void Preview::Start(PreviewSettings settings)
         render.bounces = std::min(render.bounces, 2u);
         render.aovs = false;
     }
-    m_Running = m_Requested;
-    m_Queued = false;
     m_Stop = std::stop_source{};
     if (!m_OpenScene.empty())
     {
@@ -186,13 +168,13 @@ void Preview::Start(PreviewSettings settings)
         output = m_Frame.deviceOutput == a ? b : a;
     }
     const bool edit =
-        m_OpenScene.empty() && m_Document && (m_SceneDirty || m_Storage->Camera() != settings.render.camera);
+        m_OpenScene.empty() && m_Document && (job.sceneChanged || m_Storage->Camera() != settings.render.camera);
     auto edits = edit ? m_Document->ExportEdits() : SceneEdits{};
     m_Work = m_Worker->Submit(Worker::Task{
         [settings, output, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
          sources = Loading() ? std::optional(m_Sources) : std::nullopt, retry = m_Retry,
          framing = m_OpenScene.empty() && m_Document ? m_Document->framing : FrameBounds{}, edits = std::move(edits),
-         identity = m_Running.document, stop = m_Stop.get_token()](Renderer& renderer) mutable
+         identity = job.version.document, stop = m_Stop.get_token()](Renderer& renderer) mutable
         {
             Result out;
             if (stop.stop_requested())
@@ -268,8 +250,7 @@ void Preview::Start(PreviewSettings settings)
 bool Preview::Update(const PreviewSettings& settings, const Present& present)
 {
     using namespace std::chrono_literals;
-    if (m_Interactive && !m_Work.valid() && !m_Queued && std::chrono::steady_clock::now() >= m_RefineAt)
-        Request(false);
+    m_Schedule.QueueRefinement(std::chrono::steady_clock::now());
     if (m_Work.valid() && m_Work.wait_for(0s) != std::future_status::ready)
         return false;
     bool presented = false;
@@ -279,7 +260,7 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
         {
             // Observe exceptions even from superseded jobs, but never publish an old result.
             auto result = m_Work.get();
-            if (m_Running == m_Requested)
+            if (m_Schedule.CanPublish())
             {
                 if (present && result.frame.deviceOutput)
                     present(result.frame, result.settings);
@@ -291,49 +272,25 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
                 if (result.sources)
                 {
                     m_Sources = std::move(*result.sources);
-                    m_OpenScene.clear();
-                    m_OpenSky.clear();
-                    m_Retry = {};
+                    ClearLoad();
                 }
                 m_Storage = std::move(result.storage);
                 m_Sky = std::move(result.sky);
                 m_Frame = std::move(result.frame);
-                m_Presented = m_Running;
                 m_Width = result.settings.render.width;
                 m_Height = result.settings.render.height;
                 m_Metrics = result.metrics;
-                m_Dirty = m_Fast;
-                if (!m_Queued)
-                    m_SceneDirty = false;
                 presented = true;
             }
+            m_Schedule.Complete(presented);
         }
-        if (m_Queued)
-            Start(settings);
+        if (const auto job = m_Schedule.Start())
+            Start(settings, *job);
     }
     catch (...)
     {
-        if (m_Running == m_Requested)
-        {
-            // Motion coalesces new input without invalidating a sample already
-            // running. Report a failed sample, but keep that newer input alive.
-            if (m_Fast && m_Queued)
-                throw;
-            m_Interactive = false;
-            m_Queued = false;
-            const bool loading = Loading();
-            m_Retry = {};
-            m_OpenScene.clear();
-            m_OpenSky.clear();
-            if (loading)
-            {
-                // Restore both fields together. A pending edit gets a fresh revision
-                // even when the rejected document had a different revision history.
-                m_Requested = m_Presented;
-                if (m_Dirty && m_Document)
-                    Request(false);
-            }
-        }
+        if (m_Schedule.Failed())
+            ClearLoad();
         // Cancellation returns an empty result. An actual failure, even from
         // superseded work, must reach the caller without losing the new request.
         throw;

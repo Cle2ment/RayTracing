@@ -29,6 +29,15 @@ else
 end
 target_end()
 
+-- CPU-only editor policy checks: no window, native GPU SDK, or asset compiler.
+target("peanut-preview-check")
+set_default(false)
+set_kind("binary")
+set_languages("c++23")
+add_files("../../test/studio/PreviewScheduleTests.cpp")
+add_cxflags("/utf-8", "/EHsc", "/W4")
+target_end()
+
 -- Studio is the only default entry point; the sphere demo remains explicit.
 for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-display-check" }) do
     target(program)

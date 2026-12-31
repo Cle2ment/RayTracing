@@ -250,10 +250,12 @@ jobs:
           $fixtures = Join-Path $env:RUNNER_TEMP 'instanced-scene'
           python -B test/fixtures/instanced-scene/generate.py $fixtures
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake build peanut-workspace-check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$bin/peanut-workspace-check.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($target in 'peanut-workspace-check', 'peanut-preview-check') {
+            xmake build $target
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & "$bin/$target.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           xmake build peanut-project-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$bin/peanut-assets.exe" compile "$fixtures/double_instance.glb" "$fixtures/double.rayscene"
