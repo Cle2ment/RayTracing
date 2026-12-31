@@ -29,7 +29,11 @@ public:
     void Load(std::filesystem::path scene, std::filesystem::path environment, Relink retry = {});
     bool Loading() const { return m_Schedule.Loading(); }
     const Sources& SourceFiles() const { return m_Sources; }
-    void Saved(Sources sources) { m_Sources = std::move(sources); }
+    void Saved(Sources sources)
+    {
+        RequireOutsidePresentation();
+        m_Sources = std::move(sources);
+    }
     const ProjectSettings& OpenedSettings() const { return m_Opened; }
     void Request(bool sceneChanged = true);
     void Motion(bool sceneChanged = false);
@@ -38,6 +42,7 @@ public:
     unsigned Height() const { return m_Height; }
     const rt::TraceMetrics& Metrics() const { return m_Metrics; }
     // Present a current candidate before replacing the document, film and picks.
+    // The callback may inspect but must not mutate the preview or its document.
     // A throwing callback rejects the candidate and keeps the previous image.
     using Present = std::function<void(const rt::Frame&, const ProjectSettings&)>;
     bool Update(const PreviewSettings& settings, const Present& present = {});
@@ -74,12 +79,14 @@ private:
     rt::Frame m_Frame;
     unsigned m_Width{}, m_Height{};
     PreviewSchedule m_Schedule;
+    bool m_Presenting{};
     rt::TraceMetrics m_Metrics;
     struct Worker;
     std::unique_ptr<Worker> m_Worker;
     std::stop_source m_Stop;
     std::future<Result> m_Work;
     void Start(PreviewSettings settings, const PreviewSchedule::Job& job);
+    void RequireOutsidePresentation() const;
     void ClearLoad();
 };
 }

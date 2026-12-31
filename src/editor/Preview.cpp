@@ -97,8 +97,15 @@ Preview::~Preview()
     m_Worker.reset();
 }
 
+void Preview::RequireOutsidePresentation() const
+{
+    if (m_Presenting)
+        throw std::logic_error("Cannot modify preview during presentation");
+}
+
 void Preview::Load(std::filesystem::path scene, std::filesystem::path environment, Relink retry)
 {
+    RequireOutsidePresentation();
     if (scene.empty() && environment.empty())
         return;
     if (!environment.empty() && IsProject(scene.empty() ? m_OpenScene : scene))
@@ -121,12 +128,14 @@ void Preview::Load(std::filesystem::path scene, std::filesystem::path environmen
 
 void Preview::Request(bool sceneChanged)
 {
+    RequireOutsidePresentation();
     if (m_Schedule.Request(sceneChanged))
         m_Stop.request_stop();
 }
 
 void Preview::Motion(bool sceneChanged)
 {
+    RequireOutsidePresentation();
     if (m_Schedule.Motion(std::chrono::steady_clock::now(), sceneChanged))
         m_Stop.request_stop();
 }
@@ -249,6 +258,7 @@ void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
 
 bool Preview::Update(const PreviewSettings& settings, const Present& present)
 {
+    RequireOutsidePresentation();
     using namespace std::chrono_literals;
     m_Schedule.QueueRefinement(std::chrono::steady_clock::now());
     if (m_Work.valid() && m_Work.wait_for(0s) != std::future_status::ready)
@@ -263,7 +273,11 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
             if (m_Schedule.CanPublish())
             {
                 if (present && result.frame.deviceOutput)
+                {
+                    m_Presenting = true;
                     present(result.frame, result.settings);
+                    m_Presenting = false;
+                }
                 if (result.replacement)
                 {
                     m_Document = std::move(result.replacement);
@@ -289,6 +303,7 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
     }
     catch (...)
     {
+        m_Presenting = false;
         if (m_Schedule.Failed())
             ClearLoad();
         // Cancellation returns an empty result. An actual failure, even from

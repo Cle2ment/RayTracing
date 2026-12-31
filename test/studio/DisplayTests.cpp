@@ -270,6 +270,30 @@ void CheckPublication(studio::Display& display, studio::Preview& preview, const 
     Check(callbacks == 1 && preview.Identity() > identity && preview.SceneFile() == scene && preview.SkyFile() == hdr &&
               DeviceOutput(preview.Frame()) == presentedFilm && SameLinear(original, ReadLinear(film, original.size())),
           "Resubmission did not publish only the newest replacement and preserve the old film");
+    // A callback cannot queue a new load between the revision check and publication.
+    const auto current = preview.Identity();
+    preview.Request(false);
+    bool blocked = false;
+    try
+    {
+        Finish(preview, settings,
+               [&](const rt::Frame&, const studio::ProjectSettings&)
+               {
+                   preview.Load(alternate, hdr);
+                   throw std::runtime_error("Reentrant load was accepted during presentation");
+               });
+    }
+    catch (const std::logic_error& error)
+    {
+        blocked = std::string_view(error.what()) == "Cannot modify preview during presentation";
+    }
+    Check(blocked && !preview.Busy() && !preview.Loading() && !preview.CanSave() && preview.Identity() == current &&
+              DeviceOutput(preview.Frame()) == presentedFilm,
+          "Reentrant presentation changed the document or published a stale frame");
+    preview.Request(false);
+    Finish(preview, settings);
+    Check(preview.Identity() == current && preview.SceneFile() == scene && SameLinear(original, ReadLinear(preview)),
+          "Redraw failed after rejecting a reentrant load");
     std::cout << "publication_rollback=1 superseded_callbacks=0\n";
 }
 
