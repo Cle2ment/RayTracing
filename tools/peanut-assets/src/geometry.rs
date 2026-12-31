@@ -33,7 +33,7 @@ pub struct Primitive {
 /// Bounds come from the decoded positions, not the accessor's JSON metadata.
 pub(crate) fn read_mesh(
     mesh: gltf::Mesh<'_>,
-    buffers: &[Vec<u8>],
+    buffers: &[impl AsRef<[u8]>],
     warnings: &mut Vec<String>,
 ) -> Result<Mesh> {
     let mesh_index = mesh.index();
@@ -76,7 +76,7 @@ pub(crate) fn read_mesh(
 
 fn read_primitive(
     primitive: &gltf::Primitive<'_>,
-    buffers: &[Vec<u8>],
+    buffers: &[impl AsRef<[u8]>],
     output: &mut Mesh,
     notes: &mut [bool; 5],
 ) -> Result<()> {
@@ -149,7 +149,7 @@ fn read_primitive(
         check_layout(&accessor, buffers, Target::ArrayBuffer).with_context(|| label.clone())?;
     }
 
-    let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
+    let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(AsRef::as_ref));
     // Even discarded attributes are checked for malformed float data.
     for (semantic, _) in primitive.attributes() {
         match semantic {
@@ -238,7 +238,11 @@ fn read_primitive(
     Ok(())
 }
 
-fn check_layout(accessor: &gltf::Accessor<'_>, buffers: &[Vec<u8>], target: Target) -> Result<()> {
+fn check_layout(
+    accessor: &gltf::Accessor<'_>,
+    buffers: &[impl AsRef<[u8]>],
+    target: Target,
+) -> Result<()> {
     ensure!(
         accessor.sparse().is_none(),
         "sparse accessors are unsupported"
@@ -288,7 +292,8 @@ fn check_layout(accessor: &gltf::Accessor<'_>, buffers: &[Vec<u8>], target: Targ
     let parent = view.buffer();
     let data = buffers
         .get(parent.index())
-        .context("buffer data is missing")?;
+        .context("buffer data is missing")?
+        .as_ref();
     let view_end = view
         .offset()
         .checked_add(view.length())

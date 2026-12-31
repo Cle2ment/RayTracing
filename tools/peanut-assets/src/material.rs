@@ -128,7 +128,7 @@ pub fn read_materials(doc: &gltf::Document, buffers: &[Vec<u8>], root: &Path) ->
 
 pub(crate) fn read_materials_with_dependencies(
     doc: &gltf::Document,
-    buffers: &[Vec<u8>],
+    buffers: &[impl AsRef<[u8]>],
     root: &Path,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Result<Materials> {
@@ -305,7 +305,7 @@ fn read_material(material: &json::Material, textures: &[(usize, Sampler)]) -> Re
 fn read_image(
     image: &json::Image,
     doc: &json::Root,
-    buffers: &[Vec<u8>],
+    buffers: &[impl AsRef<[u8]>],
     root: &Path,
     remaining: &mut u64,
     dependencies: Option<&mut Dependencies>,
@@ -326,7 +326,8 @@ fn read_image(
                 .with_context(|| format!("invalid buffer index {buffer_index}"))?;
             let buffer = buffers
                 .get(buffer_index)
-                .with_context(|| format!("missing bytes for buffer {buffer_index}"))?;
+                .with_context(|| format!("missing bytes for buffer {buffer_index}"))?
+                .as_ref();
             let start = view.byte_offset.map_or(0, |v| v.0);
             let end = start
                 .checked_add(view.byte_length.0)

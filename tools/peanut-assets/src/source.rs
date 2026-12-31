@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -136,7 +137,7 @@ fn check_numbers(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
+fn parse(bytes: &[u8]) -> Result<(Document, Option<Range<usize>>)> {
     let (text, bin) = if bytes.starts_with(b"glTF") {
         ensure!(
             bytes.len() >= 12 && bytes[8..12] == (bytes.len() as u32).to_le_bytes(),
@@ -164,7 +165,11 @@ fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
                 .get(size..)
                 .context("truncated GLB extension chunk")?;
         }
-        (glb.json, glb.bin.map(|b| b.into_owned()))
+        let bin = glb
+            .bin
+            .as_ref()
+            .map(|_| 28 + json_len..20 + json_len + bin_len);
+        (glb.json, bin)
     } else {
         (bytes.into(), None)
     };
@@ -217,13 +222,21 @@ fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
     Ok((Document::from_json(root)?, bin))
 }
 
+pub(crate) struct Buffer(Vec<u8>, Range<usize>);
+
+impl AsRef<[u8]> for Buffer {
+    fn as_ref(&self) -> &[u8] {
+        &self.0[self.1.clone()]
+    }
+}
+
 pub(crate) fn load(
     bytes: Vec<u8>,
     root: &Path,
     mut dependencies: Option<&mut Dependencies>,
-) -> Result<(Document, Vec<Vec<u8>>)> {
-    let (doc, mut bin) = parse(&bytes)?;
-    drop(bytes);
+) -> Result<(Document, Vec<Buffer>)> {
+    let (doc, bin) = parse(&bytes)?;
+    let mut bin = bin.map(|range| (bytes, range));
     let mut buffers = Vec::new();
     let mut remaining = MAX_BYTES;
     for buffer in doc.buffers() {
@@ -233,23 +246,38 @@ pub(crate) fn load(
             len > 0 && len <= remaining,
             "buffer {id}: invalid length or total exceeds 256 MiB"
         );
-        let mut data = match buffer.source() {
+        let data = match buffer.source() {
             gltf::buffer::Source::Bin => {
                 ensure!(id == 0, "buffer {id}: BIN must be first");
-                let bytes = bin.take().context("missing GLB BIN chunk")?;
-                ensure!(bytes.len() <= len + 3, "unexpected GLB BIN padding");
-                bytes
+                let (bytes, range) = bin.take().context("missing GLB BIN chunk")?;
+                let actual = range.len();
+                ensure!(actual <= len + 3, "unexpected GLB BIN padding");
+                ensure!(
+                    actual >= len,
+                    "buffer {id}: expected {len} bytes, got {actual}"
+                );
+                let payload = range.start..range.start + len;
+                // Reuse the already loaded container for the usual case. Do not
+                // keep a large unrelated JSON/extension chunk live during decode.
+                if bytes.capacity() - len <= 1 << 20 {
+                    Buffer(bytes, payload)
+                } else {
+                    Buffer(bytes[payload].to_vec(), 0..len)
+                }
             }
-            gltf::buffer::Source::Uri(uri) => read_uri(root, uri, dependencies.as_deref_mut())
-                .with_context(|| format!("buffer {id}"))?,
+            gltf::buffer::Source::Uri(uri) => {
+                let mut data = read_uri(root, uri, dependencies.as_deref_mut())
+                    .with_context(|| format!("buffer {id}"))?;
+                ensure!(
+                    data.len() >= len,
+                    "buffer {id}: expected {len} bytes, got {}",
+                    data.len()
+                );
+                data.truncate(len);
+                data.shrink_to_fit();
+                Buffer(data, 0..len)
+            }
         };
-        ensure!(
-            data.len() >= len,
-            "buffer {id}: expected {len} bytes, got {}",
-            data.len()
-        );
-        data.truncate(len);
-        data.shrink_to_fit();
         buffers.push(data);
         remaining -= len;
     }
@@ -267,4 +295,78 @@ pub(crate) fn load(
         );
     }
     Ok((doc, buffers))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn glb(declared: usize, bin: Option<&[u8]>, extension_len: usize) -> Vec<u8> {
+        let mut json =
+            format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{declared}}}]}}"#)
+                .into_bytes();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut bytes = b"glTF".to_vec();
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]); // Total length is filled in after the chunks.
+        bytes.extend_from_slice(&u32::try_from(json.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(b"JSON");
+        bytes.extend_from_slice(&json);
+        if let Some(bin) = bin {
+            bytes.extend_from_slice(&u32::try_from(bin.len()).unwrap().to_le_bytes());
+            bytes.extend_from_slice(b"BIN\0");
+            bytes.extend_from_slice(bin);
+        }
+        if extension_len != 0 {
+            bytes.extend_from_slice(&u32::try_from(extension_len).unwrap().to_le_bytes());
+            bytes.extend_from_slice(b"TEST");
+            bytes.resize(bytes.len() + extension_len, 0xcc);
+        }
+        let len = u32::try_from(bytes.len()).unwrap();
+        bytes[8..12].copy_from_slice(&len.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn glb_bin_reuses_container_and_hides_padding() -> Result<()> {
+        let bytes = glb(3, Some(&[1, 2, 3, 0]), 0);
+        let allocation = bytes.as_ptr();
+        let (_, buffers) = load(bytes, Path::new("."), None)?;
+        assert_eq!(buffers.len(), 1);
+        assert_eq!(buffers[0].0.as_ptr(), allocation);
+        assert_eq!(buffers[0].as_ref(), &[1, 2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn glb_bin_does_not_keep_a_large_extension_or_expose_padding() -> Result<()> {
+        let bytes = glb(3, Some(&[1, 2, 3, 0]), (1 << 20) + 4);
+        let (_, buffers) = load(bytes, Path::new("."), None)?;
+        assert_eq!(buffers.len(), 1);
+        assert_eq!(buffers[0].0.len(), 3);
+        assert_eq!(buffers[0].as_ref(), &[1, 2, 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn glb_bin_rejects_missing_short_and_excess_data() {
+        for (declared, bin, expected) in [
+            (3, None, "missing GLB BIN chunk"),
+            (
+                5,
+                Some(&[1, 2, 3, 4][..]),
+                "buffer 0: expected 5 bytes, got 4",
+            ),
+            (
+                3,
+                Some(&[1, 2, 3, 0, 0, 0, 0, 0][..]),
+                "unexpected GLB BIN padding",
+            ),
+        ] {
+            let Err(error) = load(glb(declared, bin, 0), Path::new("."), None) else {
+                panic!("expected import to fail: {expected}");
+            };
+            assert_eq!(error.to_string(), expected);
+        }
+    }
 }
