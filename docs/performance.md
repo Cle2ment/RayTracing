@@ -1,0 +1,55 @@
+# 跨提交性能对照
+
+`scripts/perf_report.py` 读已有基准的原始文件，不启动渲染或修改输入。每份报告对应一个提交、一种负载、一组参数。先在固定设备上构建并验证两个提交，再交错运行，分别保留每次进程的输出。首次调用不等于操作系统文件缓存已清空。
+
+## 采集
+
+从仓库根目录执行。把 `context.json` 的示例值换成实测配置。同一个提交的多次采集不能混用二进制。`--commit` 填被测程序的完整提交号，不一定是报告工具所在的提交。
+
+```json
+{
+  "workload": "double-instance",
+  "protocol": "320x240, 16 spp, 6 bounces, reference 128, 5 runs, 5 warm",
+  "device": "RTX 5070 Ti Laptop GPU",
+  "environment": {"os": "Windows x64", "driver": "实际驱动版本", "power": "接电"},
+  "inputs": {"scene_sha256": "快照摘要", "hdr_sha256": "环境摘要"},
+  "build": {"mode": "release", "rgbe": "cpp", "compiler": "编译器及参数"},
+  "artifacts": {"exe_sha256": "程序摘要", "ptx_sha256": "PTX 摘要"}
+}
+```
+
+```powershell
+$sha = git rev-parse HEAD
+uv run --no-project python -B scripts/perf_report.py collect render --commit $sha --metadata context.json -o before.json run/baseline.json
+```
+
+| 类型 | 每个输入文件 |
+| --- | --- |
+| `render` | [离线基准](rtx-diagnostics.md) `benchmark_render.py` 的 `baseline.json`，保留每个进程的热帧中位数和 P95 |
+| `loading`、`rgbe` | `peanut-load-benchmark` 读取快照和 HDR、或单测解码内核的原始 CSV；不要把行内百分位当成独立样本 |
+| `editor-display` | `peanut-display-check` 的完整显示和设备回放日志 |
+| `editor-orbit` | `peanut-editor-check --orbit` 的完整日志，要求复位后 `exact=1` |
+| `editor-window` | [真实窗口](editor.md)日志，每份仅一次从视口内开始的右拖，保持相同轨迹和时长 |
+| `samples` | 有单位和方向的 JSON 样本，适用于构建、资产、内存和发行体积 |
+
+例如 `samples` 可以记录同一套构建协议下的不同指标。冷构建和增量构建、禁用缓存和热命中要分开。测 ZIP 时固定打包清单和压缩参数，峰值内存需说明测的是进程工作集、设备有效载荷还是整机占用。
+
+```json
+{
+  "clean-build": {"phase": "cold", "unit": "ms", "direction": "lower", "values": [42100, 41760]},
+  "cache-hit": {"phase": "warm", "unit": "percent", "direction": "higher", "values": [89, 91]}
+}
+```
+
+## 比较
+
+把第二个提交的报告另存为 `after.json`。报告内含原始日志和本机路径，共享前检查敏感信息。
+
+```powershell
+uv run --no-project python -B scripts/perf_report.py compare before.json after.json
+uv run --no-project python -B scripts/perf_report.py compare before.json after.json --strict-percent 5
+```
+
+工具从原始数据复算统计值，要求除 `artifacts` 外的上下文一致，且采集次数、各项样本数、单位、方向和负载身份匹配。`regression_percent` 为正表示退化。基线为零且有变化时百分比为 `null`，按变化方向判断。输入错误退出 2；默认只报告，指定阈值后任一指标的中位数退化超过阈值退出 1。
+
+普通 CI 验证解析和比较逻辑，不对共享机器的耗时设门槛。严格比较只用于固定设备；通过 5% 退化检查不代表有 5% 收益。判断是否采用优化时，核对原始分布、首帧与热帧、完整业务路径和图像一致性。对照不同后端时单独报告，不要改写身份字段让工具接受不兼容数据。

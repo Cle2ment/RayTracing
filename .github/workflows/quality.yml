@@ -31,6 +31,8 @@ jobs:
           prek validate-config .pre-commit-config.yaml
           prek run ruff --all-files
           prek run ruff-format --all-files
-          pyright scripts/verify_*.py test/fixtures/load-benchmark/generate.py
+          pyright scripts/perf_report.py scripts/test_perf_report.py scripts/verify_*.py test/fixtures/load-benchmark/generate.py
+      - name: Check performance report formats and regression decisions
+        run: python3 -B -m unittest discover -s scripts -p 'test_perf_report.py' -v
       - name: Test README translation safeguards
         run: python3 -B -m unittest discover -s .github/scripts -p "test_translate_readme.py" -v

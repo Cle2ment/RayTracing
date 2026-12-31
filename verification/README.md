@@ -2,6 +2,8 @@
 
 ## 本地质量检查
 
+跨提交比较和原始数据格式见[性能对照](../docs/performance.md)。
+
 在仓库根目录用 `prek run --all-files` 执行只读检查，或用 `prek run --files <文件...>` 限定文件。无需安装 Git 钩子。`.pre-commit-config.yaml` 直接调用本机的 clang-format、Zig、Cargo rustfmt、StyLua 和 Ruff。Rust 按整个 crate 检查。[quality.yml](../.github/workflows/quality.yml) 每次推送都检查格式、Python 类型和翻译脚本；[verification.yml](../.github/workflows/verification.yml) 负责静态分析、动态检查与跨语言差分。纯文档改动跳过原生构建和差分。每周一及手动触发时，各工作流不按路径过滤。
 
 [Windows 构建](../.github/workflows/build.yml) 只缓存公开的 xrepo 依赖、Cargo 下载和经过 SHA-256 校验的 Zig 压缩包，不缓存开发者 SDK 或发行目录。Linux 验证复用 Cargo 下载和 Lake 缓存。缓存命中不跳过测试、Zig 校验或发行检查。
