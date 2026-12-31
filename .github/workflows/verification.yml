@@ -39,6 +39,8 @@ jobs:
         run: python3 -B scripts/verify_interop.py
       - name: Compare project identities and little-endian records with Lean
         run: python3 -B scripts/verify_project.py
+      - name: Audit RGBE plane indices and compare byte perturbations with Lean
+        run: python3 -B scripts/verify_rgbe.py
       - name: Check the CPU asset importer and compare indexing with Lean
         working-directory: tools/peanut-assets
         run: |

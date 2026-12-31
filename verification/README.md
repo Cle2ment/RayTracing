@@ -1,5 +1,16 @@
 # 渲染与资产验证
 
+## RGBE 行布局
+
+```powershell
+zig test src/rtx/Rgbe.zig -O Debug --cache-dir build/rgbe-test
+python -B scripts/verify_rgbe.py
+```
+
+第二条命令需要 Lean 和接受 GCC 参数的 C++20 编译器，不依赖 Zig。在 Windows x64 上可加 `--zig-object <对象文件>` 和 `--asm-object <对象文件>`，同时检查与宿主链接器兼容的 Zig 和汇编实现。`Rgbe.lean` 证明四平面索引有界且互不重叠、合法行的字节数可用 32 位表示，以及 24 字节纹素内的 RGB 写入与采样字段隔离。`RgbeAudit.lean` 检查定理类型与传递公理依赖。
+
+`rgbe.cpp` 每次只改一个输入字节，将生产解码器实际改变的输出偏移与 Lean 对照。测试包含错误平面负控、非法宽度和坐标。证明不覆盖文件解析、浮点舍入或机器指令；尾数、指数、随机行宽和输出护栏由 `peanut-environment-check` 另行验证。[CPU 载入基线](../docs/rtx-diagnostics.md#cpu-载入基线)说明如何比较性能。
+
 ## 像素索引
 
 从仓库根目录运行。验证需要 Python 3.9+、Elan 和能接受 GCC 参数的 C++17 编译器。
