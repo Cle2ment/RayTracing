@@ -6,7 +6,7 @@
 struct Scene;
 class Camera;
 
-/// Abstract rendering backend — GPU (CUDA) or CPU (C++/ISPC).
+/// Abstract rendering backend — GPU (CUDA) or CPU (C++/Zig).
 /// The orchestrator (Renderer) owns the output image and frame counter;
 /// the backend owns its own device-specific resources and path tracing logic.
 class IRenderBackend

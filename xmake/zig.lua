@@ -4,7 +4,7 @@ rule("rt.zig")
 before_build(function(target)
     import("core.project.depend")
     import("lib.detect.find_tool")
-    local zig = assert(find_tool("zig"), "rt_rgbe=zig requires zig on PATH (tested with 0.17.1)")
+    local zig = assert(find_tool("zig"), "Zig kernels require zig on PATH (tested with 0.17.1)")
     -- Package managers may keep the same launcher when switching compilers.
     local version = os.iorunv(zig.program, { "version" }):match("%S+")
     local source = target:values("rt.zig_source")
@@ -14,6 +14,7 @@ before_build(function(target)
         source,
         "-target",
         "x86_64-windows-msvc",
+        "-mcpu=" .. (target:values("rt.zig_cpu") or "baseline"),
         "-O",
         "ReleaseFast",
         "-femit-bin=" .. object,

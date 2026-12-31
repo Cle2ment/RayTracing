@@ -29,7 +29,7 @@ $changes = git -C $root status --porcelain=v1 --untracked-files=normal --ignore-
 if ($LASTEXITCODE) { throw 'Cannot check the source tree' }
 Push-Location -LiteralPath $root
 try {
-    xmake f -m release --rt_cuda=on --rt_rgbe=cpp -y
+    xmake f -m release --rt_cuda=on --rt_rgbe=cpp --rt_sphere_simd=detect -y
     if ($LASTEXITCODE) { throw 'Release configuration failed' }
     foreach ($program in 'peanut-editor', 'peanut-cli', 'peanut-spheres') {
         xmake build -r $program
@@ -129,7 +129,7 @@ try {
         'entry=peanut-editor.exe'
         'pn_cuda=True'
         'pn_optix=True'
-        "pn_ispc=$($spheres.arguments -contains '-DPN_ISPC')"
+        "pn_sphere_zig=$($spheres.arguments -contains '-DPN_SPHERE_ZIG')"
     ) | Set-Content -LiteralPath "$stage\build-info.txt" -Encoding utf8
     $sums = Get-ChildItem -LiteralPath $stage -File -Recurse -Force | ForEach-Object {
         $relative = [IO.Path]::GetRelativePath($stage, $_.FullName).Replace('\', '/')

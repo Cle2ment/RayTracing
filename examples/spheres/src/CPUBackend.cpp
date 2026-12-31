@@ -7,23 +7,49 @@
 #include <execution>
 #include <numeric>
 
-#ifdef PN_ISPC
-#include <ispc/PathTracer_ispc.h>
+#ifdef PN_SPHERE_ZIG
+#include <intrin.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
 
-namespace
+// Mirrors TraceData in PathTracer.zig. Each worker borrows the same scene
+// and writes only [begin, end) in the four output planes.
+struct TraceData
 {
-bool CanUseISPC()
-{
-    // PathTracer_ispc is compiled for AVX2 only.
-    static const bool supported = ::IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != FALSE;
-    return supported;
-}
-}
+    float camPosX, camPosY, camPosZ;
+    const float *rayDirX, *rayDirY, *rayDirZ;
+    const float *sphPosX, *sphPosY, *sphPosZ, *sphRadius;
+    const int32_t* sphMatIdx;
+    const float *matAlbedoR, *matAlbedoG, *matAlbedoB, *matRoughness, *matMetallic;
+    const float *matEmissionR, *matEmissionG, *matEmissionB, *matEmissionPower;
+    float *outputR, *outputG, *outputB, *outputA;
+    const float *bvhMinX, *bvhMinY, *bvhMinZ, *bvhMaxX, *bvhMaxY, *bvhMaxZ;
+    const int32_t *bvhLeftFirst, *bvhCount, *bvhSphereIndices;
+    uint32_t frameIndex;
+    int32_t maxBounces;
+};
+static_assert(sizeof(TraceData) == 264 && offsetof(TraceData, rayDirX) == 16 && offsetof(TraceData, outputR) == 152 &&
+              offsetof(TraceData, frameIndex) == 256);
+extern "C" void peanut_trace_pixels(const TraceData* data, uint32_t begin, uint32_t end);
 #endif
+
+bool CPUBackend::SupportsSimd() noexcept
+{
+#ifdef PN_SPHERE_ZIG
+    static const bool supported = []
+    {
+        int regs[4];
+        __cpuid(regs, 1);
+        constexpr int kFma = 1 << 12;
+        return (regs[2] & kFma) && ::IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE);
+    }();
+    return supported;
+#else
+    return false;
+#endif
+}
 
 // ──────────────────────────────────────────────
 // OnResize
@@ -38,14 +64,13 @@ void CPUBackend::OnResize(uint32_t width, uint32_t height)
     m_Height = height;
     const size_t pixelCount = static_cast<size_t>(width) * height;
     m_AccumulationData.resize(pixelCount);
-#ifdef PN_ISPC
-    if (CanUseISPC())
+#ifdef PN_SPHERE_ZIG
+    if (SupportsSimd() && pixelCount <= UINT32_MAX)
     {
-        m_ISPCOutputR.resize(pixelCount);
-        m_ISPCOutputG.resize(pixelCount);
-        m_ISPCOutputB.resize(pixelCount);
-        m_ISPCOutputA.resize(pixelCount);
-        return;
+        m_OutputR.resize(pixelCount);
+        m_OutputG.resize(pixelCount);
+        m_OutputB.resize(pixelCount);
+        m_OutputA.resize(pixelCount);
     }
 #endif
     m_Rows.resize(height);
@@ -59,29 +84,27 @@ void CPUBackend::OnResize(uint32_t width, uint32_t height)
 void CPUBackend::Render(const Scene& scene, const Camera& camera, uint32_t* outputBuffer, uint32_t frameIndex,
                         int maxBounces)
 {
-    m_ActiveScene = &scene;
     m_ActiveCamera = &camera;
     m_MaxBounces = maxBounces;
     m_AccumFrameIndex = frameIndex;
-#ifdef PN_ISPC
-    const bool useISPC = CanUseISPC();
-#endif
-    if (scene.Version != m_LastBvhSceneVersion)
+    // Revisions are local to a scene. Never pass an empty or stale BVH to the packet kernel.
+    if (m_ActiveScene != &scene || scene.Version != m_LastBvhSceneVersion || m_BVH.IsEmpty() != scene.Spheres.empty())
     {
         m_BVH.Build(scene);
-#ifdef PN_ISPC
-        if (useISPC)
-            PackISPCScene(scene);
+#ifdef PN_SPHERE_ZIG
+        if (SupportsSimd())
+            PackSimdScene(scene);
 #endif
+        m_ActiveScene = &scene;
         m_LastBvhSceneVersion = scene.Version;
     }
 
-#ifdef PN_ISPC
-    if (useISPC)
+#ifdef PN_SPHERE_ZIG
+    if (SupportsSimd() && !m_BVH.IsEmpty() && !m_AccumulationData.empty() && m_AccumulationData.size() <= UINT32_MAX)
     {
         if (m_LastRayDirectionsVersion != camera.GetRayDirectionsVersion())
-            PackISPCDirections(camera);
-        RenderISPC(camera, outputBuffer);
+            PackSimdDirections(camera);
+        RenderSimd(camera, outputBuffer);
         return;
     }
 #endif
@@ -100,63 +123,63 @@ uint32_t CPUBackend::AccumulatePixel(size_t index, const glm::vec4& sample)
     return PathTracerCore::ConvertToRGBA(glm::clamp(average, glm::vec4(0.0f), glm::vec4(1.0f)));
 }
 
-#ifdef PN_ISPC
-void CPUBackend::PackISPCDirections(const Camera& camera)
+#ifdef PN_SPHERE_ZIG
+void CPUBackend::PackSimdDirections(const Camera& camera)
 {
     const auto& directions = camera.GetRayDirections();
-    m_ISPCRayDirX.resize(directions.size());
-    m_ISPCRayDirY.resize(directions.size());
-    m_ISPCRayDirZ.resize(directions.size());
+    m_RayDirX.resize(directions.size());
+    m_RayDirY.resize(directions.size());
+    m_RayDirZ.resize(directions.size());
     for (size_t i = 0; i < directions.size(); ++i)
     {
-        m_ISPCRayDirX[i] = directions[i].x;
-        m_ISPCRayDirY[i] = directions[i].y;
-        m_ISPCRayDirZ[i] = directions[i].z;
+        m_RayDirX[i] = directions[i].x;
+        m_RayDirY[i] = directions[i].y;
+        m_RayDirZ[i] = directions[i].z;
     }
     m_LastRayDirectionsVersion = camera.GetRayDirectionsVersion();
 }
 
-void CPUBackend::PackISPCScene(const Scene& scene)
+void CPUBackend::PackSimdScene(const Scene& scene)
 {
     const uint32_t sphereCount = static_cast<uint32_t>(scene.Spheres.size());
-    m_ISCPSphPosX.resize(sphereCount);
-    m_ISCPSphPosY.resize(sphereCount);
-    m_ISCPSphPosZ.resize(sphereCount);
-    m_ISCPSphRadius.resize(sphereCount);
-    m_ISCPSphMatIdx.resize(sphereCount);
+    m_SphPosX.resize(sphereCount);
+    m_SphPosY.resize(sphereCount);
+    m_SphPosZ.resize(sphereCount);
+    m_SphRadius.resize(sphereCount);
+    m_SphMatIdx.resize(sphereCount);
     for (uint32_t i = 0; i < sphereCount; i++)
     {
         const auto& s = scene.Spheres[i];
-        m_ISCPSphPosX[i] = s.Position.x;
-        m_ISCPSphPosY[i] = s.Position.y;
-        m_ISCPSphPosZ[i] = s.Position.z;
-        m_ISCPSphRadius[i] = s.Radius;
-        m_ISCPSphMatIdx[i] = s.MaterialIndex;
+        m_SphPosX[i] = s.Position.x;
+        m_SphPosY[i] = s.Position.y;
+        m_SphPosZ[i] = s.Position.z;
+        m_SphRadius[i] = s.Radius;
+        m_SphMatIdx[i] = s.MaterialIndex;
     }
 
     // ── Pack materials (SoA layout) ──
     const uint32_t matCount = static_cast<uint32_t>(scene.Materials.size());
-    m_ISPCMatAlbedoR.resize(matCount);
-    m_ISPCMatAlbedoG.resize(matCount);
-    m_ISPCMatAlbedoB.resize(matCount);
-    m_ISPCMatRoughness.resize(matCount);
-    m_ISPCMatMetallic.resize(matCount);
-    m_ISPCMatEmissionR.resize(matCount);
-    m_ISPCMatEmissionG.resize(matCount);
-    m_ISPCMatEmissionB.resize(matCount);
-    m_ISPCMatEmissionPower.resize(matCount);
+    m_MatAlbedoR.resize(matCount);
+    m_MatAlbedoG.resize(matCount);
+    m_MatAlbedoB.resize(matCount);
+    m_MatRoughness.resize(matCount);
+    m_MatMetallic.resize(matCount);
+    m_MatEmissionR.resize(matCount);
+    m_MatEmissionG.resize(matCount);
+    m_MatEmissionB.resize(matCount);
+    m_MatEmissionPower.resize(matCount);
     for (uint32_t i = 0; i < matCount; i++)
     {
         const auto& m = scene.Materials[i];
-        m_ISPCMatAlbedoR[i] = m.Albedo.x;
-        m_ISPCMatAlbedoG[i] = m.Albedo.y;
-        m_ISPCMatAlbedoB[i] = m.Albedo.z;
-        m_ISPCMatRoughness[i] = m.Roughness;
-        m_ISPCMatMetallic[i] = m.Metallic;
-        m_ISPCMatEmissionR[i] = m.EmissionColor.x;
-        m_ISPCMatEmissionG[i] = m.EmissionColor.y;
-        m_ISPCMatEmissionB[i] = m.EmissionColor.z;
-        m_ISPCMatEmissionPower[i] = m.EmissionPower;
+        m_MatAlbedoR[i] = m.Albedo.x;
+        m_MatAlbedoG[i] = m.Albedo.y;
+        m_MatAlbedoB[i] = m.Albedo.z;
+        m_MatRoughness[i] = m.Roughness;
+        m_MatMetallic[i] = m.Metallic;
+        m_MatEmissionR[i] = m.EmissionColor.x;
+        m_MatEmissionG[i] = m.EmissionColor.y;
+        m_MatEmissionB[i] = m.EmissionColor.z;
+        m_MatEmissionPower[i] = m.EmissionPower;
     }
 
     // ── Pack BVH (SoA layout) ──
@@ -165,55 +188,84 @@ void CPUBackend::PackISPCScene(const Scene& scene)
         const auto& bvhSpIndices = m_BVH.SphereIndices();
         const size_t bvhCount = bvhNodes.size();
 
-        m_ISPCBvhMinX.resize(bvhCount);
-        m_ISPCBvhMinY.resize(bvhCount);
-        m_ISPCBvhMinZ.resize(bvhCount);
-        m_ISPCBvhMaxX.resize(bvhCount);
-        m_ISPCBvhMaxY.resize(bvhCount);
-        m_ISPCBvhMaxZ.resize(bvhCount);
-        m_ISPCBvhLeftFirst.resize(bvhCount);
-        m_ISPCBvhCount.resize(bvhCount);
+        m_BvhMinX.resize(bvhCount);
+        m_BvhMinY.resize(bvhCount);
+        m_BvhMinZ.resize(bvhCount);
+        m_BvhMaxX.resize(bvhCount);
+        m_BvhMaxY.resize(bvhCount);
+        m_BvhMaxZ.resize(bvhCount);
+        m_BvhLeftFirst.resize(bvhCount);
+        m_BvhCount.resize(bvhCount);
         for (size_t i = 0; i < bvhCount; i++)
         {
             const auto& node = bvhNodes[i];
-            m_ISPCBvhMinX[i] = node.Bounds.Min.x;
-            m_ISPCBvhMinY[i] = node.Bounds.Min.y;
-            m_ISPCBvhMinZ[i] = node.Bounds.Min.z;
-            m_ISPCBvhMaxX[i] = node.Bounds.Max.x;
-            m_ISPCBvhMaxY[i] = node.Bounds.Max.y;
-            m_ISPCBvhMaxZ[i] = node.Bounds.Max.z;
-            m_ISPCBvhLeftFirst[i] = node.LeftFirst;
-            m_ISPCBvhCount[i] = node.Count;
+            m_BvhMinX[i] = node.Bounds.Min.x;
+            m_BvhMinY[i] = node.Bounds.Min.y;
+            m_BvhMinZ[i] = node.Bounds.Min.z;
+            m_BvhMaxX[i] = node.Bounds.Max.x;
+            m_BvhMaxY[i] = node.Bounds.Max.y;
+            m_BvhMaxZ[i] = node.Bounds.Max.z;
+            m_BvhLeftFirst[i] = node.LeftFirst;
+            m_BvhCount[i] = node.Count;
         }
 
-        m_ISPCBvhSphereIndices.assign(bvhSpIndices.begin(), bvhSpIndices.end());
+        m_BvhSphereIndices.assign(bvhSpIndices.begin(), bvhSpIndices.end());
     }
 }
 
-void CPUBackend::RenderISPC(const Camera& camera, uint32_t* outputBuffer)
+void CPUBackend::RenderSimd(const Camera& camera, uint32_t* outputBuffer)
 {
     const auto& camPos = camera.GetPosition();
-    const size_t pixelCount = m_AccumulationData.size();
-    const size_t sphereCount = m_ISCPSphRadius.size();
+    const TraceData data{
+        .camPosX = camPos.x,
+        .camPosY = camPos.y,
+        .camPosZ = camPos.z,
+        .rayDirX = m_RayDirX.data(),
+        .rayDirY = m_RayDirY.data(),
+        .rayDirZ = m_RayDirZ.data(),
+        .sphPosX = m_SphPosX.data(),
+        .sphPosY = m_SphPosY.data(),
+        .sphPosZ = m_SphPosZ.data(),
+        .sphRadius = m_SphRadius.data(),
+        .sphMatIdx = m_SphMatIdx.data(),
+        .matAlbedoR = m_MatAlbedoR.data(),
+        .matAlbedoG = m_MatAlbedoG.data(),
+        .matAlbedoB = m_MatAlbedoB.data(),
+        .matRoughness = m_MatRoughness.data(),
+        .matMetallic = m_MatMetallic.data(),
+        .matEmissionR = m_MatEmissionR.data(),
+        .matEmissionG = m_MatEmissionG.data(),
+        .matEmissionB = m_MatEmissionB.data(),
+        .matEmissionPower = m_MatEmissionPower.data(),
+        .outputR = m_OutputR.data(),
+        .outputG = m_OutputG.data(),
+        .outputB = m_OutputB.data(),
+        .outputA = m_OutputA.data(),
+        .bvhMinX = m_BvhMinX.data(),
+        .bvhMinY = m_BvhMinY.data(),
+        .bvhMinZ = m_BvhMinZ.data(),
+        .bvhMaxX = m_BvhMaxX.data(),
+        .bvhMaxY = m_BvhMaxY.data(),
+        .bvhMaxZ = m_BvhMaxZ.data(),
+        .bvhLeftFirst = m_BvhLeftFirst.data(),
+        .bvhCount = m_BvhCount.data(),
+        .bvhSphereIndices = m_BvhSphereIndices.data(),
+        .frameIndex = m_AccumFrameIndex,
+        .maxBounces = m_MaxBounces,
+    };
 
-    // ── Call ISPC kernel ──
-    ispc::ISPCRenderPixels(
-        camPos.x, camPos.y, camPos.z, m_ISPCRayDirX.data(), m_ISPCRayDirY.data(), m_ISPCRayDirZ.data(),
-        m_ISCPSphPosX.data(), m_ISCPSphPosY.data(), m_ISCPSphPosZ.data(), m_ISCPSphRadius.data(),
-        m_ISCPSphMatIdx.data(), m_ISPCMatAlbedoR.data(), m_ISPCMatAlbedoG.data(), m_ISPCMatAlbedoB.data(),
-        m_ISPCMatRoughness.data(), m_ISPCMatMetallic.data(), m_ISPCMatEmissionR.data(), m_ISPCMatEmissionG.data(),
-        m_ISPCMatEmissionB.data(), m_ISPCMatEmissionPower.data(), m_ISPCOutputR.data(), m_ISPCOutputG.data(),
-        m_ISPCOutputB.data(), m_ISPCOutputA.data(), static_cast<int32_t>(pixelCount), static_cast<int32_t>(sphereCount),
-        // BVH data
-        m_ISPCBvhMinX.data(), m_ISPCBvhMinY.data(), m_ISPCBvhMinZ.data(), m_ISPCBvhMaxX.data(), m_ISPCBvhMaxY.data(),
-        m_ISPCBvhMaxZ.data(), m_ISPCBvhLeftFirst.data(), m_ISPCBvhCount.data(), m_ISPCBvhSphereIndices.data(),
-        static_cast<int32_t>(m_ISPCBvhLeftFirst.size()), static_cast<int32_t>(m_AccumFrameIndex), m_MaxBounces);
-
-    for (size_t i = 0; i < pixelCount; ++i)
-    {
-        const glm::vec4 sample(m_ISPCOutputR[i], m_ISPCOutputG[i], m_ISPCOutputB[i], m_ISPCOutputA[i]);
-        outputBuffer[i] = AccumulatePixel(i, sample);
-    }
+    std::for_each(std::execution::par, m_Rows.begin(), m_Rows.end(),
+                  [this, &data, outputBuffer](uint32_t y)
+                  {
+                      const uint32_t begin = y * m_Width;
+                      const uint32_t end = begin + m_Width;
+                      peanut_trace_pixels(&data, begin, end);
+                      for (uint32_t i = begin; i < end; ++i)
+                      {
+                          const glm::vec4 sample(m_OutputR[i], m_OutputG[i], m_OutputB[i], m_OutputA[i]);
+                          outputBuffer[i] = AccumulatePixel(i, sample);
+                      }
+                  });
 }
 #endif
 

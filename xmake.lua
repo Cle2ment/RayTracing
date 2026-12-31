@@ -5,7 +5,7 @@ set_xmakever("3.1.3")
 
 set_defaultmode("release")
 add_rules("mode.debug", "mode.release", "mode.releasedbg")
-includes("xmake/ispc.lua", "xmake/zig.lua", "xmake/clangd.lua", "xmake/optix.lua")
+includes("xmake/zig.lua", "xmake/clangd.lua", "xmake/optix.lua")
 add_rules("rt.clangd")
 
 option("rt_cuda")
@@ -20,6 +20,13 @@ set_default("cpp")
 set_values("cpp", "zig")
 set_showmenu(true)
 set_description("Studio HDR planar scanline decoder")
+option_end()
+
+option("rt_sphere_simd")
+set_default("detect")
+set_values("detect", "cpp", "zig")
+set_showmenu(true)
+set_description("Sphere CPU renderer: detect Zig, force parallel C++, or require Zig for AVX2/FMA")
 option_end()
 
 -- Use one SDK for both the host includes and Xmake's NVCC toolchain.
@@ -58,7 +65,6 @@ local function optix_headers()
     end
 end
 local optix = cuda and optix_headers()
-local ispc = os.isfile("vendor/ispc/bin/ispc.exe")
 
 local function add_environment()
     add_files("src/rtx/EnvironmentMap.cpp")
@@ -69,11 +75,27 @@ local function add_environment()
     end
 end
 
-local function add_ispc()
-    if ispc then
-        add_defines("PN_ISPC")
-        add_rules("rt.ispc")
-        add_files("examples/spheres/src/PathTracer.ispc")
+local function sphere_simd()
+    if is_config("rt_sphere_simd", "zig") then
+        return true
+    end
+    if is_plat("windows") and is_arch("x64") and not is_config("rt_sphere_simd", "cpp") then
+        for _, dir in ipairs(path.splitenv(os.getenv("PATH") or "")) do
+            if os.isfile(path.join(dir, "zig.exe")) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local use_zig = sphere_simd()
+local function add_sphere_simd()
+    if use_zig then
+        add_defines("PN_SPHERE_ZIG")
+        add_rules("rt.zig")
+        set_values("rt.zig_source", "examples/spheres/src/PathTracer.zig")
+        set_values("rt.zig_cpu", "baseline+avx2+fma")
     end
 end
 
@@ -197,7 +219,7 @@ end
 -- Config defines
 add_defines(is_mode("debug") and "PN_DEBUG" or "PN_RELEASE")
 
-add_ispc()
+add_sphere_simd()
 if cuda then
     add_cuda_session()
     add_files("examples/spheres/src/CUDABackend.cpp", "src/gpu/VkCUDAInterop.cpp", { languages = "c++23" })
@@ -409,7 +431,7 @@ set_default(false)
 set_languages("c++23")
 add_packages("glm")
 add_files("examples/spheres/src/Camera.cpp", "examples/spheres/src/BVH.cpp", "examples/spheres/src/CPUBackend.cpp")
-add_ispc()
+add_sphere_simd()
 add_files("examples/spheres/tests/*.cpp")
 add_includedirs("examples/spheres/src")
 add_packages("catch2", { components = { "main", "lib" } })
@@ -436,4 +458,4 @@ if is_plat("windows") then
     add_defines("NOMINMAX")
 end
 
-add_ispc()
+add_sphere_simd()

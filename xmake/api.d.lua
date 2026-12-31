@@ -18,6 +18,8 @@ function get_config(name) end
 ---@return boolean
 function is_plat(...) end
 ---@return boolean
+function is_arch(...) end
+---@return boolean
 function is_mode(...) end
 ---@return boolean
 function is_config(name, ...) end
@@ -28,7 +30,6 @@ function rule(name) end
 function rule_end() end
 function set_kind(kind) end
 function set_basename(name) end
-function set_extensions(...) end
 function set_languages(...) end
 function add_requires(...) end
 function add_rules(...) end
@@ -42,12 +43,10 @@ function add_deps(...) end
 function add_cxflags(...) end
 function add_cuflags(...) end
 function add_cugencodes(...) end
-function on_config(callback) end
 function on_load(callback) end
 function on_build(callback) end
 function on_run(callback) end
 function before_build(callback) end
-function before_buildcmd_file(callback) end
 function after_build(callback) end
 function raise(message, ...) end
 

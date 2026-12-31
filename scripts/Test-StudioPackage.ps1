@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $Directory).FullName
 $info = Get-Content -LiteralPath "$root\build-info.txt" -Raw | ConvertFrom-StringData
 if ($info.entry -cne 'peanut-editor.exe' -or $info.pn_cuda -cne 'True' -or $info.pn_optix -cne 'True' -or
-    $info.pn_ispc -cnotin 'True', 'False' -or $info.source_dirty -cnotin 'True', 'False' -or
+    $info.pn_sphere_zig -cnotin 'True', 'False' -or $info.source_dirty -cnotin 'True', 'False' -or
     $info.commit_sha -cnotmatch '^[0-9a-f]{40}$') {
     throw 'Invalid Studio package metadata'
 }

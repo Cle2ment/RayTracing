@@ -15,7 +15,9 @@
 
 static void PrintUsage(const char* prog)
 {
-    fprintf(stderr, "Usage: %s --output <path.png> [--width W] [--height H] [--frames N] [--bounces B]\n", prog);
+    fprintf(stderr,
+            "Usage: %s --output <path.png> [--width W] [--height H] [--frames N] [--bounces B] [--require-simd]\n",
+            prog);
     fprintf(stderr, "  --output   Output PNG path (required)\n");
     fprintf(stderr, "  --width    Image width  (default: 800)\n");
     fprintf(stderr, "  --height   Image height (default: 600)\n");
@@ -30,6 +32,7 @@ int main(int argc, char* argv[])
     uint32_t height = 600;
     int totalFrames = 100;
     int maxBounces = 5;
+    bool requireSimd = false;
 
     // Parse CLI arguments
     for (int i = 1; i < argc; ++i)
@@ -44,6 +47,8 @@ int main(int argc, char* argv[])
             totalFrames = atoi(argv[++i]);
         else if (strcmp(argv[i], "--bounces") == 0 && i + 1 < argc)
             maxBounces = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--require-simd") == 0)
+            requireSimd = true;
         else
         {
             PrintUsage(argv[0]);
@@ -61,6 +66,12 @@ int main(int argc, char* argv[])
     if (width == 0 || height == 0 || totalFrames <= 0 || maxBounces <= 0)
     {
         fprintf(stderr, "Error: width/height/frames/bounces must be positive\n");
+        return 1;
+    }
+
+    if (requireSimd && (!CPUBackend::SupportsSimd() || uint64_t(width) * height > UINT32_MAX))
+    {
+        fprintf(stderr, "Error: --require-simd needs a Zig build, AVX2/FMA and a 32-bit pixel count\n");
         return 1;
     }
 

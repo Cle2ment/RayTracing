@@ -59,3 +59,66 @@ TEST_CASE("CPU averages samples, resets and handles an empty BVH", "[CPU][BVH]")
     backend.Render(scene, camera, &pixel, 1, 1);
     REQUIRE(pixel == 0xff000000u);
 }
+
+TEST_CASE("CPU traces mixed materials across complete packets and short row tails", "[CPU][BVH]")
+{
+    Camera camera(45.0f, 0.1f, 100.0f);
+    CPUBackend backend;
+    Scene scene;
+    scene.Materials = {{.EmissionColor = {1, 0, 0}, .EmissionPower = 1},
+                       {.EmissionColor = {0, 1, 0}, .EmissionPower = 1}};
+
+    for (uint32_t width : {7u, 8u, 9u, 17u})
+    {
+        CAPTURE(width);
+        camera.OnResize(width, 3);
+        backend.OnResize(width, 3);
+        const auto& directions = camera.GetRayDirections();
+        scene.Spheres.clear();
+        for (size_t i = 0; i < directions.size(); ++i)
+        {
+            if (i % 3 != 2)
+                scene.Spheres.push_back({.Position = camera.GetPosition() + 4.0f * directions[i],
+                                         .Radius = 0.05f,
+                                         .MaterialIndex = static_cast<int>(i % 3)});
+        }
+        ++scene.Version;
+
+        constexpr uint32_t kGuard = 0x12345678;
+        constexpr uint32_t kColors[] = {0xff0000ff, 0xff00ff00, 0xff000000};
+        std::vector<uint32_t> pixels(directions.size() + 2, kGuard);
+        backend.Render(scene, camera, pixels.data() + 1, 1, 1);
+        REQUIRE(pixels.front() == kGuard);
+        REQUIRE(pixels.back() == kGuard);
+        for (size_t i = 0; i < directions.size(); ++i)
+            REQUIRE(pixels[i + 1] == kColors[i % 3]);
+    }
+}
+
+TEST_CASE("CPU rebuilds the BVH and materials when scenes share a revision", "[CPU][BVH]")
+{
+    Camera camera(45.0f, 0.1f, 100.0f);
+    camera.OnResize(1, 1);
+    CPUBackend backend;
+    backend.OnResize(1, 1);
+
+    Scene empty;
+    Scene red;
+    red.Spheres.emplace_back();
+    red.Materials.push_back({.EmissionColor = {1, 0, 0}, .EmissionPower = 1});
+    Scene green = red;
+    green.Materials[0].EmissionColor = {0, 1, 0};
+    uint32_t pixel = 0;
+    for (uint32_t version : {UINT32_MAX, 0u})
+    {
+        empty.Version = red.Version = green.Version = version;
+        backend.Render(red, camera, &pixel, 1, 1);
+        REQUIRE(pixel == 0xff0000ffu);
+        backend.Render(empty, camera, &pixel, 1, 1);
+        REQUIRE(pixel == 0xff000000u);
+        backend.Render(red, camera, &pixel, 1, 1);
+        REQUIRE(pixel == 0xff0000ffu);
+        backend.Render(green, camera, &pixel, 1, 1);
+        REQUIRE(pixel == 0xff00ff00u);
+    }
+}

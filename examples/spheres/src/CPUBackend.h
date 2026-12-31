@@ -17,6 +17,7 @@ public:
     CPUBackend() = default;
     ~CPUBackend() override = default;
 
+    [[nodiscard]] static bool SupportsSimd() noexcept;
     void OnResize(uint32_t width, uint32_t height) override;
     void Render(const Scene& scene, const Camera& camera, uint32_t* outputBuffer, uint32_t frameIndex,
                 int maxBounces) override;
@@ -38,10 +39,10 @@ private:
 
     [[nodiscard]] uint32_t AccumulatePixel(size_t index, const glm::vec4& sample);
     void RenderCPUFallback(uint32_t* outputBuffer);
-#ifdef PN_ISPC
-    void PackISPCScene(const Scene& scene);
-    void PackISPCDirections(const Camera& camera);
-    void RenderISPC(const Camera& camera, uint32_t* outputBuffer);
+#ifdef PN_SPHERE_ZIG
+    void PackSimdScene(const Scene& scene);
+    void PackSimdDirections(const Camera& camera);
+    void RenderSimd(const Camera& camera, uint32_t* outputBuffer);
 #endif
 
 private:
@@ -60,22 +61,22 @@ private:
     BVH m_BVH;
     uint32_t m_LastBvhSceneVersion = UINT32_MAX; // Rebuild BVH on scene change
 
-#ifdef PN_ISPC
+#ifdef PN_SPHERE_ZIG
     uint64_t m_LastRayDirectionsVersion = 0;
-    // ISPC SoA packing buffers (reused across frames to avoid reallocation)
-    std::vector<float> m_ISPCRayDirX, m_ISPCRayDirY, m_ISPCRayDirZ;
-    std::vector<float> m_ISCPSphPosX, m_ISCPSphPosY, m_ISCPSphPosZ;
-    std::vector<float> m_ISCPSphRadius;
-    std::vector<int32_t> m_ISCPSphMatIdx;
-    std::vector<float> m_ISPCMatAlbedoR, m_ISPCMatAlbedoG, m_ISPCMatAlbedoB;
-    std::vector<float> m_ISPCMatRoughness, m_ISPCMatMetallic;
-    std::vector<float> m_ISPCMatEmissionR, m_ISPCMatEmissionG, m_ISPCMatEmissionB;
-    std::vector<float> m_ISPCMatEmissionPower;
-    std::vector<float> m_ISPCOutputR, m_ISPCOutputG, m_ISPCOutputB, m_ISPCOutputA;
+    // SIMD SoA packing buffers (reused across frames to avoid reallocation)
+    std::vector<float> m_RayDirX, m_RayDirY, m_RayDirZ;
+    std::vector<float> m_SphPosX, m_SphPosY, m_SphPosZ;
+    std::vector<float> m_SphRadius;
+    std::vector<int32_t> m_SphMatIdx;
+    std::vector<float> m_MatAlbedoR, m_MatAlbedoG, m_MatAlbedoB;
+    std::vector<float> m_MatRoughness, m_MatMetallic;
+    std::vector<float> m_MatEmissionR, m_MatEmissionG, m_MatEmissionB;
+    std::vector<float> m_MatEmissionPower;
+    std::vector<float> m_OutputR, m_OutputG, m_OutputB, m_OutputA;
     // BVH SoA packing buffers
-    std::vector<float> m_ISPCBvhMinX, m_ISPCBvhMinY, m_ISPCBvhMinZ;
-    std::vector<float> m_ISPCBvhMaxX, m_ISPCBvhMaxY, m_ISPCBvhMaxZ;
-    std::vector<int32_t> m_ISPCBvhLeftFirst, m_ISPCBvhCount;
-    std::vector<int32_t> m_ISPCBvhSphereIndices;
+    std::vector<float> m_BvhMinX, m_BvhMinY, m_BvhMinZ;
+    std::vector<float> m_BvhMaxX, m_BvhMaxY, m_BvhMaxZ;
+    std::vector<int32_t> m_BvhLeftFirst, m_BvhCount;
+    std::vector<int32_t> m_BvhSphereIndices;
 #endif
 };
