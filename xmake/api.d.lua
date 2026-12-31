@@ -119,7 +119,3 @@ json = {}
 ---@param options? table
 ---@return string?
 function io.readfile(filename, options) end
-
--- These two globals are supplied by Premake, not Xmake (Peanut/PeanutExternal.lua).
-function group(name) end
-function include(directory) end
