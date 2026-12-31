@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -237,9 +238,12 @@ void BuildAlias(EnvironmentMap& map)
     constexpr double mix = 1.0 / 1024;
     const double deltaPhi = 2 * pi / map.width;
     const double deltaTheta = pi / map.height;
+    const unsigned count = static_cast<unsigned>(map.texels.size());
+    // Cache luminance in the buffer that will later hold the scaled probabilities.
+    auto scaled = std::make_unique_for_overwrite<double[]>(count);
     std::vector<double> solidAngles(map.height);
     double total = 0, cosTheta = 1;
-    for (unsigned y = 0; y < map.height; ++y)
+    for (unsigned y = 0, start = 0; y < map.height; ++y, start += map.width)
     {
         const double cosNext = y + 1 == map.height ? -1.0 : std::cos((y + 1) * deltaTheta);
         const double area = deltaPhi * (cosTheta - cosNext);
@@ -247,12 +251,14 @@ void BuildAlias(EnvironmentMap& map)
         cosTheta = cosNext;
         double luminance = 0;
         for (unsigned x = 0; x < map.width; ++x)
-            luminance += Luminance(map.texels[std::size_t(y) * map.width + x].radiance);
+        {
+            const double value = Luminance(map.texels[start + x].radiance);
+            scaled[start + x] = value;
+            luminance += value;
+        }
         total += luminance * area;
     }
 
-    const unsigned count = static_cast<unsigned>(map.texels.size());
-    std::vector<double> scaled(count);
     // While a texel is queued, reuse its alias field as the next index.
     unsigned small = count, large = count;
     const auto push = [&](unsigned& head, unsigned i)
@@ -266,15 +272,18 @@ void BuildAlias(EnvironmentMap& map)
         head = map.texels[i].alias;
         return i;
     };
-    for (unsigned i = 0; i < count; ++i)
+    for (unsigned y = 0, start = 0; y < map.height; ++y, start += map.width)
     {
-        auto& texel = map.texels[i];
-        // Mix densities first; multiplying by the texel's solid angle gives its mass.
-        const double density =
-            total > 0 ? (1 - mix) * Luminance(texel.radiance) / total + mix * uniformPdf : uniformPdf;
-        texel.pdf = static_cast<float>(density);
-        scaled[i] = density * solidAngles[i / map.width] * count;
-        push(scaled[i] < 1 ? small : large, i);
+        const double area = solidAngles[y];
+        const unsigned end = start + map.width;
+        for (unsigned i = start; i < end; ++i)
+        {
+            // Mix densities first; multiplying by the texel's solid angle gives its mass.
+            const double density = total > 0 ? (1 - mix) * scaled[i] / total + mix * uniformPdf : uniformPdf;
+            map.texels[i].pdf = static_cast<float>(density);
+            scaled[i] = density * area * count;
+            push(scaled[i] < 1 ? small : large, i);
+        }
     }
     while (small != count && large != count)
     {
