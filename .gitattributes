@@ -8,7 +8,6 @@
 *.h    text eol=lf
 *.cu   text eol=lf
 *.cuh  text eol=lf
-*.ispc text eol=lf
 *.zig  text eol=lf
 *.rs   text eol=lf
 *.py   text eol=lf
@@ -25,7 +24,6 @@ Walnut/vendor/GLFW/**      linguist-vendored
 Walnut/vendor/imgui/**     linguist-vendored
 Walnut/vendor/stb_image/** linguist-vendored
 Walnut/vendor/bin/**       linguist-vendored
-vendor/ispc/**             linguist-vendored
 
 # ── Docs ──
 screenshots/**  linguist-documentation

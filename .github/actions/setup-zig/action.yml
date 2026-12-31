@@ -1,0 +1,24 @@
+name: Setup Zig
+description: Install and verify the pinned Windows x64 Zig compiler.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Zig 0.17.1
+      shell: pwsh
+      run: |
+        $version = '0.17.1'
+        $package = "zig-x86_64-windows-$version"
+        $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
+        $url = "https://ziglang.org/download/$version/$package.zip"
+        Invoke-WebRequest -Uri $url -OutFile $zip -MaximumRetryCount 3 -RetryIntervalSec 5
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') {
+          throw 'Zig archive checksum mismatch'
+        }
+        Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+        $bin = Join-Path $env:RUNNER_TEMP $package
+        $installed = & "$bin/zig.exe" version
+        if ($LASTEXITCODE -or $installed -cne $version) {
+          throw "Expected Zig $version, got $installed"
+        }
+        $bin >> $env:GITHUB_PATH

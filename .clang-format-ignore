@@ -4,4 +4,3 @@ build/**
 .xmake/**
 tools/peanut-assets/target/**
 verification/.lake/**
-examples/spheres/src/PathTracer_ispc*.h

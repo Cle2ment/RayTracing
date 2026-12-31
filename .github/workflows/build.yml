@@ -46,6 +46,10 @@ jobs:
       - name: Setup Build Dependencies
         uses: ./.github/actions/setup-deps
 
+      - name: Setup Zig for the release sphere demo
+        if: env.CONFIGURATION == 'release'
+        uses: ./.github/actions/setup-zig
+
       # ── xmake ──
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -65,6 +69,10 @@ jobs:
           if ($mode -eq 'release') {
             ./scripts/Package-Studio.ps1 -Destination build/studio
             ./scripts/Test-StudioPackage.ps1 -Directory build/studio -ExpectedCommit $env:GITHUB_SHA
+            $info = Get-Content -LiteralPath build/studio/build-info.txt -Raw | ConvertFrom-StringData
+            if ($info.pn_sphere_zig -cne 'True') {
+              throw 'The release package must include Zig SIMD for the sphere demo'
+            }
           } else {
             xmake f -m $mode --rt_cuda=on -y
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -139,8 +147,11 @@ jobs:
             rgbe: cpp
 
     steps:
+      # The Release matrix entry needs scripts/golden and the test/golden output directory.
       - name: Checkout Repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
@@ -152,30 +163,47 @@ jobs:
         with:
           arch: amd64
 
-      - name: Install Zig and check Zig formatting
+      - name: Setup Zig
+        uses: ./.github/actions/setup-zig
+
+      - name: Check Zig formatting
         if: matrix.rgbe == 'zig'
         shell: pwsh
-        run: |
-          $package = 'zig-x86_64-windows-0.17.1'
-          $zip = Join-Path $env:RUNNER_TEMP "$package.zip"
-          Invoke-WebRequest "https://ziglang.org/download/0.17.1/$package.zip" -OutFile $zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') {
-            throw 'Zig archive checksum mismatch'
-          }
-          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
-          $bin = Join-Path $env:RUNNER_TEMP $package
-          $bin >> $env:GITHUB_PATH
-          & "$bin/zig.exe" fmt --check src
+        run: zig fmt --check src examples/spheres/src
 
-      - name: Build and run sphere demo tests
+      - name: Build and run sphere demo tests with Zig
         shell: pwsh
         run: |
           $mode = '${{ matrix.configuration }}'.ToLowerInvariant()
-          xmake f -m $mode --rt_cuda=off --rt_rgbe=${{ matrix.rgbe }} -y
+          xmake f -m $mode --rt_cuda=off --rt_sphere_simd=zig --rt_rgbe=${{ matrix.rgbe }} -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build peanut-spheres-check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake run peanut-spheres-check
+
+      - name: Render a partial SIMD block with Zig
+        if: matrix.configuration == 'Release'
+        shell: pwsh
+        run: |
+          xmake build peanut-spheres-golden
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $output = Join-Path $env:RUNNER_TEMP 'spheres-zig.png'
+          & 'build/windows/x64/release/peanut-spheres-golden.exe' --require-simd --output $output --width 17 --height 13 --frames 2 --bounces 5
+
+      - &setup-golden-uv
+        name: Setup uv
+        if: github.job == 'golden-test' || matrix.configuration == 'Release'
+        uses: astral-sh/setup-uv@v5
+
+      - &run-golden-ci
+        name: Check sphere demo render self-consistency
+        if: github.job == 'golden-test' || matrix.configuration == 'Release'
+        shell: pwsh
+        working-directory: scripts/golden
+        run: |
+          uv sync --frozen
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv run --frozen python test_golden.py --ci
 
       - name: Check ${{ matrix.rgbe }} RGBE, editing and portable projects without a GPU
         shell: pwsh
@@ -218,22 +246,12 @@ jobs:
         with:
           arch: amd64
 
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Install Python Dependencies
-        shell: pwsh
-        working-directory: scripts/golden
-        run: uv sync --frozen
-
       - name: Build peanut-spheres-golden
         shell: pwsh
         run: |
-          xmake f -m release --rt_cuda=off -y
+          xmake f -m release --rt_cuda=off --rt_sphere_simd=cpp --rt_rgbe=cpp -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           xmake build peanut-spheres-golden
 
-      - name: Run sphere demo golden image test
-        shell: pwsh
-        working-directory: scripts/golden
-        run: uv run --frozen python test_golden.py --ci
+      - *setup-golden-uv
+      - *run-golden-ci

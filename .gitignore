@@ -1,8 +1,5 @@
 # ─── Dependencies (vendored) ───
 vendor/*
-!vendor/ispc/
-vendor/ispc/*
-!vendor/ispc/.gitkeep
 
 # ─── Build System (xmake) ───
 build/
@@ -26,11 +23,6 @@ bin-int/
 *.cubin
 *.fatbin
 nvcc_temp/
-
-# ─── ISPC Generated ───
-examples/spheres/src/PathTracer.ispc.obj
-examples/spheres/src/PathTracer_ispc.h
-examples/spheres/src/PathTracer_ispc_*.h
 
 # ─── IDE & Editor ───
 .cache/
