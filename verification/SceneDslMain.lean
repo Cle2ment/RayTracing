@@ -9,7 +9,7 @@ def main : IO Unit := do
   repeat
     let line ← input.getLine
     if line.isEmpty then break
-    let arg := line.trimAscii
+    let arg := (line.dropSuffix "\n").dropSuffix "\r"
     if let some (side, count) := (do
       if !arg.all Char.isDigit then none else
         let side ← arg.toNat?

@@ -10,7 +10,7 @@ from pathlib import Path
 from verify_pixel_index import VERIFY, compare, evaluate
 
 MODEL = ["lake", "env", "lean", "--run", "SceneDslMain.lean"]
-INVALID_SIDES = ("0", "129", "-1", "2.5", "two", "18446744073709551617")
+INVALID_SIDES = ("0", "129", "-1", "2.5", "two", " 2 ", "2\t", "18446744073709551617")
 
 
 def duplicate_first_center(source: Path, dest: Path) -> None:
