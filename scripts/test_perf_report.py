@@ -37,6 +37,7 @@ cold-stream,cpp,4093,64,201,0.2,0.22,0.23,1309.76,0123456789abcdef
 DISPLAY = (
     """[OptiX] device=Example GPU SDK=90100
 init_to_first_frame_ms=100
+[OptiX] Denoiser ready (800x600, 75.5 MB scratch)
 first_denoise_capture_interop_ms=3 first_denoise_capture_readback_ms=2
 hot_mode=interop samples=32 p50_ms=0.4 p95_ms=0.7
 hot_mode=readback samples=32 p50_ms=0.6 p95_ms=0.9

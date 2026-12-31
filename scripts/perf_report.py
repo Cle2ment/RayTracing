@@ -340,7 +340,9 @@ def log_rows(raw: str, *prefixes: str) -> dict[str, list[dict[str, str]]]:
                 "[Display] CUDA/Vulkan interop unavailable; using GPU readback:"
             )
         if line.startswith("[OptiX] "):
-            failure = not line.startswith(("[OptiX] device=", "[OptiX] launch "))
+            failure = not line.startswith(
+                ("[OptiX] device=", "[OptiX] launch ", "[OptiX] Denoiser ready (")
+            )
         require(not failure, f"editor capture contains failure diagnostic: {line}")
         key, _, _ = line.partition("=")
         if key in output:
