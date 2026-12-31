@@ -31,6 +31,20 @@ cargo +stable test --locked --manifest-path tools/peanut-assets/Cargo.toml
 
 `PNDEPS01` 是 8 字节 ASCII 标识，后接小端 `u32` 条目数。每条依次为小端 `u32` 路径字节数、UTF-8 路径和 32 字节 SHA-256。首项路径为空，表示输入文件；后面是相对输入文件目录的外部缓冲区和图像，按路径升序去重。GLB 内嵌资源和数据 URI 已经包含在主文件中。摘要取自实际导入的字节；同一路径在一次导入中读出不同内容会报错。Studio 用这张表复制和校验[工程资产](../../docs/studio-project.md)。
 
+### 可选的本地编译缓存
+
+反复编译同一个自包含 GLB 或内嵌资源的 glTF 时，可以把 `--cache-dir DIR` 放在清单路径之后。两次运行要用不同的输出文件名。Studio 默认不启用缓存。
+
+```powershell
+$inputFile = 'build/asset-check/fixtures/double_instance.glb'
+xmake run peanut-assets compile-editor $inputFile build/asset-check/a.rayscene build/asset-check/a.deps --cache-dir build/asset-check/cache
+xmake run peanut-assets compile-editor $inputFile build/asset-check/b.rayscene build/asset-check/b.deps --cache-dir build/asset-check/cache
+```
+
+只使用自己控制的本地目录。缓存校验能发现意外损坏，不能认证第三方提供的快照。键包含主文件内容、编译器可执行文件和格式标识。命中时仍读取源文件、校验缓存长度和摘要、重新生成清单并写出快照，只跳过解析、图像解码和序列化。实例多、快照小时较有利；快照很大时，读取和校验缓存可能比重新编译更慢。
+
+含外部依赖的输入始终重新导入。每个目录有 16 个固定槽，每槽的快照最多 64 MiB。成功写完两个输出后，工具通过同目录硬链接发布缓存，不覆盖旧槽。槽冲突、条目损坏、编译器超过 64 MiB 或文件系统不支持硬链接时，仍可正常编译，原因写入标准错误。缓存不会自动淘汰；持续冲突或有中断留下的 `.pending` 文件时，可改用新的空目录。
+
 ## 约定与边界
 
 - 米制右手系，+Y 朝上，相机沿局部 −Z 观察。列向量，世界变换为父世界矩阵乘局部矩阵。摘要把仿射矩阵的前三行写成 `objectToWorld`，与 [双实例场景样本](../../test/fixtures/instanced-scene/README.md)一致。

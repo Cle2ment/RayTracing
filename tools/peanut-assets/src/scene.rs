@@ -371,21 +371,24 @@ impl Document {
 
 impl Scene {
     pub fn load(path: &Path) -> Result<Self> {
-        Self::load_impl(path, None)
+        let (path, bytes) = source::read_main(path)?;
+        Self::load_impl(path, bytes, None)
     }
 
     pub fn load_with_dependencies(path: &Path) -> Result<(Self, Dependencies)> {
-        let mut dependencies = Dependencies(BTreeMap::new());
-        let scene = Self::load_impl(path, Some(&mut dependencies))?;
+        let (path, bytes) = source::read_main(path)?;
+        let (mut dependencies, _) = Dependencies::from_main(&bytes);
+        let scene = Self::load_impl(path, bytes, Some(&mut dependencies))?;
         Ok((scene, dependencies))
     }
 
-    fn load_impl(path: &Path, mut dependencies: Option<&mut Dependencies>) -> Result<Self> {
-        let path = path
-            .canonicalize()
-            .with_context(|| format!("resolve {}", path.display()))?;
+    pub(crate) fn load_impl(
+        path: PathBuf,
+        bytes: Vec<u8>,
+        mut dependencies: Option<&mut Dependencies>,
+    ) -> Result<Self> {
         let root = path.parent().context("asset has no parent directory")?;
-        let (doc, buffers) = source::load(&path, root, dependencies.as_deref_mut())?;
+        let (doc, buffers) = source::load(bytes, root, dependencies.as_deref_mut())?;
         let document = Document::import(&doc)?;
         let mut warnings = Vec::new();
         let meshes = doc

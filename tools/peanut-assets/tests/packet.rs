@@ -599,6 +599,242 @@ fn verify_deps_reports_missing_files_and_invalid_arguments() -> Result<()> {
 }
 
 #[test]
+fn uncached_import_errors_check_asset_parent_before_reading() -> Result<()> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let root = cwd.ancestors().last().unwrap();
+    let temp = Temp::new()?;
+    let output = temp.0.join("result.rayscene");
+    let deps = output.with_extension("deps");
+    let run = compile_editor(root, &output, Some(&deps))?;
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{run:?}");
+    assert!(stderr.contains("asset has no parent directory"), "{stderr}");
+    assert!(!output.exists());
+    assert!(!deps.exists());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn uncached_import_errors_keep_read_context_when_open_is_denied() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let temp = Temp::new()?;
+    let input = temp.input("locked.gltf", &document()?)?;
+    let resolved = input.canonicalize()?;
+    // Deny data reads even though canonicalization and metadata still work.
+    let _lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&input)?;
+    let output = temp.0.join("result.rayscene");
+    let run = compile(&input, &output)?;
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "{run:?}");
+    assert!(
+        stderr.contains(&format!("read {}", resolved.display())),
+        "{stderr}"
+    );
+    assert!(!output.exists());
+    Ok(())
+}
+
+fn cached_compile(input: &Path, output: &Path, deps: &Path, cache: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_peanut-assets"));
+    command
+        .arg("compile-editor")
+        .arg(input)
+        .arg(output)
+        .arg(deps)
+        .arg("--cache-dir")
+        .arg(cache);
+    command
+}
+
+fn cache_message(run: &Output, message: &str) {
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains(message),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn compile_editor_cache_matches_uncached_and_misses_on_source_change() -> Result<()> {
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    let input = temp.input("source.gltf", &doc)?;
+    let dir = temp.0.join("local cache");
+    let reference = temp.0.join("uncached.rayscene");
+    let reference_deps = reference.with_extension("deps");
+    let run = compile_editor(&input, &reference, Some(&reference_deps))?;
+    assert!(run.status.success(), "{run:?}");
+    let expected = fs::read(&reference)?;
+    let expected_deps = fs::read(&reference_deps)?;
+
+    for (name, message) in [("cold", "cache miss"), ("hot", "cache hit")] {
+        let output = temp.0.join(name).with_extension("rayscene");
+        let deps = output.with_extension("deps");
+        let run = cached_compile(&input, &output, &deps, &dir).output()?;
+        assert!(run.status.success(), "{run:?}");
+        cache_message(&run, message);
+        assert_eq!(fs::read(output)?, expected);
+        assert_eq!(fs::read(deps)?, expected_deps);
+    }
+
+    doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][0] = json!(0.75);
+    temp.input("source.gltf", &doc)?;
+    let output = temp.0.join("changed.rayscene");
+    let deps = output.with_extension("deps");
+    let run = cached_compile(&input, &output, &deps, &dir).output()?;
+    assert!(run.status.success(), "{run:?}");
+    cache_message(&run, "cache miss");
+    assert_ne!(fs::read(output)?, expected);
+    assert_ne!(fs::read(deps)?, expected_deps);
+    Ok(())
+}
+
+#[test]
+fn compile_editor_cache_bypasses_external_dependencies() -> Result<()> {
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    let mut bin = uri_bytes(&doc["buffers"][0]["uri"])?;
+    doc["buffers"][0]["uri"] = json!("mesh%20data.bin");
+    let input = temp.input("source.gltf", &doc)?;
+    let mesh = temp.0.join("mesh data.bin");
+    let dir = temp.0.join("cache");
+
+    let mut previous = None;
+    for (name, position) in [("first", 0.0_f32), ("second", 0.25)] {
+        bin[..4].copy_from_slice(&position.to_le_bytes());
+        fs::write(&mesh, &bin)?;
+        let output = temp.0.join(name).with_extension("rayscene");
+        let deps = output.with_extension("deps");
+        let run = cached_compile(&input, &output, &deps, &dir).output()?;
+        assert!(run.status.success(), "{run:?}");
+        cache_message(&run, "cache bypass: external dependencies");
+        assert!(!dir.exists());
+        let bytes = fs::read(output)?;
+        if let Some(previous) = previous {
+            assert_ne!(bytes, previous);
+        }
+        previous = Some(bytes);
+        assert_eq!(
+            fs::read(deps)?,
+            expected_deps(&[("", &fs::read(&input)?), ("mesh data.bin", &bin)])
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compile_editor_cache_rejects_corruption_and_recompiles() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let dir = temp.0.join("cache");
+    let cold = temp.0.join("cold.rayscene");
+    let cold_deps = cold.with_extension("deps");
+    let run = cached_compile(&input, &cold, &cold_deps, &dir).output()?;
+    assert!(run.status.success(), "{run:?}");
+    let slot = fs::read_dir(&dir)?.next().unwrap()?.path();
+    let valid = fs::read(&slot)?;
+    let truncated = &valid[..valid.len() - 1];
+    let mut corrupt = valid.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    let mut extended = valid.clone();
+    extended.push(0);
+    for (i, bytes) in [&corrupt, truncated, &extended].into_iter().enumerate() {
+        fs::write(&slot, bytes)?;
+        let output = temp.0.join(format!("repair-{i}.rayscene"));
+        let deps = output.with_extension("deps");
+        let run = cached_compile(&input, &output, &deps, &dir).output()?;
+        assert!(run.status.success(), "{run:?}");
+        cache_message(&run, "cache entry rejected");
+        assert_eq!(fs::read(output)?, fs::read(&cold)?);
+        assert_eq!(fs::read(deps)?, fs::read(&cold_deps)?);
+    }
+    Ok(())
+}
+
+#[test]
+fn compile_editor_cache_keeps_output_checks_and_requires_a_manifest() -> Result<()> {
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let dir = temp.0.join("cache");
+    let output = temp.0.join("result.rayscene");
+    let deps = output.with_extension("deps");
+
+    let run = Command::new(env!("CARGO_BIN_EXE_peanut-assets"))
+        .arg("compile-editor")
+        .arg(&input)
+        .arg(&output)
+        .arg("--cache-dir")
+        .arg(&dir)
+        .output()?;
+    assert!(!run.status.success(), "{run:?}");
+    cache_message(&run, "usage:");
+    assert!(!output.exists());
+    assert!(!dir.exists());
+
+    fs::write(&deps, b"preexisting manifest")?;
+    let run = cached_compile(&input, &output, &deps, &dir).output()?;
+    assert!(!run.status.success(), "{run:?}");
+    assert!(!output.exists());
+    assert!(!dir.exists());
+    assert_eq!(fs::read(&deps)?, b"preexisting manifest");
+
+    let cold = temp.0.join("cold.rayscene");
+    let run = cached_compile(&input, &cold, &cold.with_extension("deps"), &dir).output()?;
+    assert!(run.status.success(), "{run:?}");
+    let run = cached_compile(&input, &output, &deps, &dir).output()?;
+    assert!(!run.status.success(), "{run:?}");
+    cache_message(&run, "cache hit");
+    assert!(!output.exists());
+    assert_eq!(fs::read(&deps)?, b"preexisting manifest");
+
+    fs::write(&output, b"preexisting packet")?;
+    let run = cached_compile(&input, &output, &deps, &dir).output()?;
+    assert!(!run.status.success(), "{run:?}");
+    assert_eq!(fs::read(output)?, b"preexisting packet");
+    assert_eq!(fs::read(deps)?, b"preexisting manifest");
+    Ok(())
+}
+
+#[test]
+fn compile_editor_cache_concurrent_publication_leaves_one_usable_entry() -> Result<()> {
+    use std::process::Stdio;
+
+    let temp = Temp::new()?;
+    let input = temp.input("source.gltf", &document()?)?;
+    let dir = temp.0.join("cache");
+    let (a, b) = (temp.0.join("a.rayscene"), temp.0.join("b.rayscene"));
+    let (ad, bd) = (a.with_extension("deps"), b.with_extension("deps"));
+    let first = cached_compile(&input, &a, &ad, &dir)
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let second = cached_compile(&input, &b, &bd, &dir)
+        .stderr(Stdio::piped())
+        .spawn()?;
+    for process in [first, second] {
+        let run = process.wait_with_output()?;
+        assert!(run.status.success(), "{run:?}");
+    }
+    assert_eq!(fs::read(&a)?, fs::read(&b)?);
+    assert_eq!(fs::read(&ad)?, fs::read(&bd)?);
+    let entries = fs::read_dir(&dir)?.collect::<io::Result<Vec<_>>>()?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].path().extension().unwrap(), "pncache");
+
+    let hot = temp.0.join("hot.rayscene");
+    let hot_deps = hot.with_extension("deps");
+    let run = cached_compile(&input, &hot, &hot_deps, &dir).output()?;
+    assert!(run.status.success(), "{run:?}");
+    cache_message(&run, "cache hit");
+    assert_eq!(fs::read(hot)?, fs::read(a)?);
+    assert_eq!(fs::read(hot_deps)?, fs::read(ad)?);
+    Ok(())
+}
+
+#[test]
 fn count_limit_precedes_writes_and_cli_cleans_failed_output() -> Result<()> {
     let temp = Temp::new()?;
     let mut doc = document()?;

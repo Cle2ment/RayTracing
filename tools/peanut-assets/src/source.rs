@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Component, Path};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -20,7 +21,27 @@ fn read_file(path: &Path) -> Result<Vec<u8>> {
         "expected a regular file up to 256 MiB: {}",
         path.display()
     );
-    fs::read(path).with_context(|| format!("read {}", path.display()))
+    let file = fs::File::open(path).with_context(|| format!("read {}", path.display()))?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("read {}", path.display()))?;
+    ensure!(
+        bytes.len() <= MAX_BYTES,
+        "file exceeds 256 MiB: {}",
+        path.display()
+    );
+    Ok(bytes)
+}
+
+pub(crate) fn read_main(path: &Path) -> Result<(PathBuf, Vec<u8>)> {
+    let path = path
+        .canonicalize()
+        .with_context(|| format!("resolve {}", path.display()))?;
+    // Report a root path as missing its asset directory before attempting I/O.
+    path.parent().context("asset has no parent directory")?;
+    let bytes = read_file(&path)?;
+    Ok((path, bytes))
 }
 
 fn decode_path(uri: &str) -> Result<String> {
@@ -197,17 +218,12 @@ fn parse(bytes: &[u8]) -> Result<(Document, Option<Vec<u8>>)> {
 }
 
 pub(crate) fn load(
-    path: &Path,
+    bytes: Vec<u8>,
     root: &Path,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Result<(Document, Vec<Vec<u8>>)> {
-    let (doc, mut bin) = {
-        let bytes = read_file(path)?;
-        if let Some(dependencies) = dependencies.as_deref_mut() {
-            dependencies.record(String::new(), &bytes)?;
-        }
-        parse(&bytes)?
-    };
+    let (doc, mut bin) = parse(&bytes)?;
+    drop(bytes);
     let mut buffers = Vec::new();
     let mut remaining = MAX_BYTES;
     for buffer in doc.buffers() {

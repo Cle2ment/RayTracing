@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use peanut_assets::{packet, scene::Scene};
+use peanut_assets::{cache, dependencies::Dependencies, packet, scene::Scene};
 use serde_json::json;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
@@ -7,7 +7,7 @@ use std::path::Path;
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps]\n       peanut-assets verify-deps INPUT MANIFEST";
+    let usage = "usage: peanut-assets <scene.gltf|scene.glb>\n       peanut-assets compile INPUT OUTPUT.rayscene\n       peanut-assets compile-editor INPUT OUTPUT.rayscene [OUTPUT.deps [--cache-dir DIR]]\n       peanut-assets verify-deps INPUT MANIFEST";
     let file = args.next().context(usage)?;
     if file == "verify-deps" {
         let input = args.next().context(usage)?;
@@ -20,12 +20,28 @@ fn main() -> Result<()> {
         let output = args.next().context(usage)?;
         let editor = file == "compile-editor";
         let deps = if editor { args.next() } else { None };
+        let cache_dir = match args.next() {
+            Some(flag) => {
+                ensure!(
+                    flag == "--cache-dir"
+                        && deps.as_deref().is_some_and(|path| path != "--cache-dir"),
+                    usage
+                );
+                Some(args.next().context(usage)?)
+            }
+            None => None,
+        };
+        ensure!(
+            deps.as_deref().is_none_or(|path| path != "--cache-dir"),
+            usage
+        );
         ensure!(args.next().is_none(), usage);
         return compile(
             Path::new(&input),
             Path::new(&output),
             editor,
             deps.as_deref().map(Path::new),
+            cache_dir.as_deref().map(Path::new),
         );
     }
     ensure!(args.next().is_none(), usage);
@@ -63,7 +79,13 @@ fn verify_deps(input: &Path, manifest: &Path) -> Result<()> {
     Ok(())
 }
 
-fn compile(input: &Path, output: &Path, editor: bool, deps: Option<&Path>) -> Result<()> {
+fn compile(
+    input: &Path,
+    output: &Path,
+    editor: bool,
+    deps: Option<&Path>,
+    cache_dir: Option<&Path>,
+) -> Result<()> {
     ensure!(
         output
             .extension()
@@ -80,6 +102,15 @@ fn compile(input: &Path, output: &Path, editor: bool, deps: Option<&Path>) -> Re
             "output must not name a Windows alternate data stream"
         );
     }
+    if let Some((dir, deps)) = cache_dir.zip(deps) {
+        let (mut packet, dependencies) = cache::PreparedPacket::prepare(input, dir)
+            .with_context(|| format!("import {}", input.display()))?;
+        write_outputs(output, Some((deps, &dependencies)), |file| {
+            packet.write_packet(file)
+        })?;
+        packet.publish();
+        return Ok(());
+    }
     let (scene, dependencies) = if deps.is_some() {
         Scene::load_with_dependencies(input).map(|(scene, deps)| (scene, Some(deps)))
     } else {
@@ -87,27 +118,41 @@ fn compile(input: &Path, output: &Path, editor: bool, deps: Option<&Path>) -> Re
     }
     .with_context(|| format!("import {}", input.display()))?;
 
-    write_new(output, |file| {
-        {
-            let mut writer = BufWriter::new(file);
+    write_outputs(output, deps.zip(dependencies.as_ref()), |file| {
+        write_buffered(file, |writer| {
             if editor {
-                packet::write_editor(&scene, &mut writer)?;
+                packet::write_editor(&scene, writer)
             } else {
-                packet::write(&scene, &mut writer)?;
+                packet::write(&scene, writer)
             }
-            writer.flush()?;
-        }
+        })
+    })
+}
+
+fn write_outputs(
+    output: &Path,
+    manifest: Option<(&Path, &Dependencies)>,
+    write_packet: impl FnOnce(File) -> Result<()>,
+) -> Result<()> {
+    write_new(output, |file| {
+        write_packet(file)?;
         // A manifest failure also rolls back the packet created above.
-        if let Some((path, dependencies)) = deps.zip(dependencies) {
+        if let Some((path, dependencies)) = manifest {
             write_new(path, |file| {
-                let mut writer = BufWriter::new(file);
-                dependencies.write(&mut writer)?;
-                writer.flush()?;
-                Ok(())
+                write_buffered(file, |writer| dependencies.write(writer))
             })?;
         }
         Ok(())
     })
+}
+
+fn write_buffered(
+    file: File,
+    write: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
+) -> Result<()> {
+    let mut writer = BufWriter::new(file);
+    write(&mut writer)?;
+    Ok(writer.flush()?)
 }
 
 fn write_new(output: &Path, write: impl FnOnce(File) -> Result<()>) -> Result<()> {

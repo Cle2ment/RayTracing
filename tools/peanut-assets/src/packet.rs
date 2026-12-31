@@ -17,6 +17,8 @@ const MAX_NAME_BYTES: usize = 4096;
 const MAX_TOTAL_NAME_BYTES: usize = 16 << 20;
 const MAX_GEOMETRY: usize = 4_000_000;
 const ABSENT: u32 = u32::MAX;
+pub(crate) const MAGIC: &[u8; 8] = b"RAYSCENE";
+pub(crate) const EDITOR_VERSION: u32 = 2;
 
 /// Serializes a validated scene snapshot as v1. Limit errors leave the writer untouched;
 /// an I/O error may leave partial output. The caller owns flushing and publication.
@@ -44,9 +46,9 @@ fn write_packet(scene: &Scene, writer: impl Write, editor: bool) -> Result<()> {
     check_limits(scene, camera_count, editor)?;
 
     let mut out = Packet(writer);
-    out.0.write_all(b"RAYSCENE")?;
+    out.0.write_all(MAGIC)?;
     out.words([
-        if editor { 2 } else { 1 },
+        if editor { EDITOR_VERSION } else { 1 },
         index(asset.meshes.len())?,
         index(snapshot.instances.len())?,
         index(asset.materials.materials.len())?,
