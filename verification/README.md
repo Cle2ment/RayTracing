@@ -4,7 +4,7 @@
 
 跨提交比较和原始数据格式见[性能对照](../docs/performance.md)。
 
-在仓库根目录用 `prek run --all-files` 执行只读检查，或用 `prek run --files <文件...>` 限定文件。无需安装 Git 钩子。`.pre-commit-config.yaml` 直接调用本机的 clang-format、Zig、Cargo rustfmt、StyLua 和 Ruff。Rust 按整个 crate 检查。[quality.yml](../.github/workflows/quality.yml) 每次推送都检查格式、Python 类型和翻译脚本；[verification.yml](../.github/workflows/verification.yml) 负责静态分析、动态检查与跨语言差分。纯文档改动跳过原生构建和差分。每周一及手动触发时，各工作流不按路径过滤。
+在仓库根目录用 `prek run --all-files` 执行只读检查，或用 `prek run --files <文件...>` 限定文件。无需安装 Git 钩子。`.pre-commit-config.yaml` 直接调用本机的 clang-format、Zig、Cargo rustfmt、StyLua、Ormolu、HLint 和 Ruff。Rust 按整个 crate 检查。[quality.yml](../.github/workflows/quality.yml) 每次推送都检查格式、Python 类型和翻译脚本；[verification.yml](../.github/workflows/verification.yml) 负责静态分析、动态检查与跨语言差分。纯文档改动跳过原生构建和差分。每周一及手动触发时，各工作流不按路径过滤。
 
 [Windows 构建](../.github/workflows/build.yml) 只缓存公开的 xrepo 依赖、Cargo 下载和经过 SHA-256 校验的 Zig 压缩包，不缓存开发者 SDK 或发行目录。Linux 验证复用 Cargo 下载和 Lake 缓存。缓存命中不跳过测试、Zig 校验或发行检查。
 
@@ -60,6 +60,18 @@ python -B scripts/test_optix.py build/windows/x64/release/peanut.exe
 审查时先核对验收类型和前提，再看证明。不得以 `sorry`、`admit`、新增公理或弱化规格消除失败。
 改动 `Audit.lean`、工具链、CI、观测顺序或对照数据时须独立复核。信任 Lean 内核和上述公理；
 编译器、驱动、硬件及测试程序不在证明范围内。差分测试不能证明所有 C++ / PTX 实现都满足模型。
+
+## 球体网格跨语言差分
+
+按 [Scene DSL](../tools/peanut-scene-dsl/README.md) 构建生成器和 Rust 资产编译器。回到仓库根目录，在已安装 Lake 和支持 C++20 的 `g++` 的环境中运行：
+
+```powershell
+uv run --no-project python -B scripts/verify_scene_dsl.py $gen $assets
+```
+
+`$gen`、`$assets` 须为可执行文件的绝对路径。脚本构建并审计 [SceneDsl](SceneDsl.lean)，让 Haskell 生成 `sphere-grid` GLB，经 Rust 编译后由 C++ 的 `rt::LoadScene` 读取。逐行核对实例 ID、网格和材质引用、二倍平移坐标。负控把第一枚球移到第二枚球的位置；即使两层读取器都接受该文件，差分也必须检出。另测越界和非整数边长。
+
+Lean 证明边长 1–128 对应 1–16384 个实例、坐标界限与奇偶性、镜像对称和行优先索引的一一对应。[公理审计](SceneDslAudit.lean) 仅允许 `propext`。证明不覆盖 GLB 编解码、浮点运算或渲染，实际实现由差分抽查。
 
 ## 资产索引与场景不变量
 

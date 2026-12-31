@@ -7,4 +7,4 @@ warningAsError = true
 
 [[lean_lib]]
 name = "Verification"
-roots = ["PixelIndex", "Audit", "Main", "Assets", "AssetAudit", "AssetMain", "Transport", "TransportAudit", "TransportMain", "Interop", "InteropAudit", "InteropMain", "Project", "ProjectAudit", "ProjectMain", "Rgbe", "RgbeAudit", "RgbeMain"]
+roots = ["PixelIndex", "Audit", "Main", "Assets", "AssetAudit", "AssetMain", "Transport", "TransportAudit", "TransportMain", "Interop", "InteropAudit", "InteropMain", "Project", "ProjectAudit", "ProjectMain", "Rgbe", "RgbeAudit", "RgbeMain", "SceneDsl", "SceneDslAudit", "SceneDslMain"]

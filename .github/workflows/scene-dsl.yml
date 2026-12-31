@@ -5,11 +5,27 @@ on:
     paths:
       - tools/peanut-scene-dsl/**
       - tools/peanut-assets/**
+      - scripts/verify_scene_dsl.py
+      - scripts/verify_pixel_index.py
+      - src/rtx/**
+      - verification/SceneDsl*.lean
+      - verification/PixelIndex.lean
+      - verification/scene_dsl.cpp
+      - verification/lake*
+      - verification/lean-toolchain
       - .github/workflows/scene-dsl.yml
   pull_request:
     paths:
       - tools/peanut-scene-dsl/**
       - tools/peanut-assets/**
+      - scripts/verify_scene_dsl.py
+      - scripts/verify_pixel_index.py
+      - src/rtx/**
+      - verification/SceneDsl*.lean
+      - verification/PixelIndex.lean
+      - verification/scene_dsl.cpp
+      - verification/lake*
+      - verification/lean-toolchain
       - .github/workflows/scene-dsl.yml
   schedule:
     - cron: '23 5 * * 1'
@@ -85,3 +101,10 @@ jobs:
       - name: Check generated scenes through the asset compiler
         working-directory: tools/peanut-scene-dsl
         run: python3 -B test/integration.py "$SCENE_DSL_GENERATOR" ../peanut-assets/target/release/peanut-assets
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
+        with:
+          lake-package-directory: verification
+          auto-config: false
+          use-github-cache: true
+      - name: Compare sphere-grid objects loaded by C++ with the Lean model
+        run: python3 -B scripts/verify_scene_dsl.py "$SCENE_DSL_GENERATOR" tools/peanut-assets/target/release/peanut-assets
