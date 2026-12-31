@@ -334,6 +334,39 @@ def verify_scattering(exe: Path, scene: Path, black: Path, layer: str) -> None:
     np.testing.assert_array_equal(colors(planes), read_pfm(legacy / "linear.pfm", 1, 1))
 
 
+def verify_tile_storage(exe: Path, scene: Path, black: Path, directory: Path) -> None:
+    # Keep the entire frame in one tile for both runs. Only the second run
+    # needs persistent double-precision RGB and three RGB AOV sums.
+    peaks = []
+    for batch in ("2", "1"):
+        result = run(
+            exe,
+            scene,
+            black,
+            directory / f"storage-{batch}.exr",
+            "--width",
+            "128",
+            "--height",
+            "128",
+            "--samples",
+            "2",
+            "--batch-spp",
+            batch,
+            "--aovs",
+            "--benchmark",
+            "1",
+        )
+        success(result)
+        (metrics,) = [
+            json.loads(line[6:])
+            for line in result.stdout.splitlines()
+            if line.startswith("BENCH ")
+        ]
+        peaks.append(metrics["peak_bytes"])
+    if peaks[1] - peaks[0] != 128 * 128 * (3 + 9) * 8:
+        raise ValueError(f"unexpected single/multi-batch tile storage: {peaks}")
+
+
 def verify_tiling(exe: Path, scene: Path, black: Path, directory: Path) -> None:
     # 65² crosses the 4096-pixel launch limit only at the larger batch size.
     images = []
@@ -420,6 +453,7 @@ def verify(compiler: Path, exe: Path, directory: Path) -> None:
         compile_packet(compiler, fixtures[layer], packet)
         verify_scattering(exe, packet, black, layer)
     verify_tiling(exe, scene, black, directory)
+    verify_tile_storage(exe, scene, black, directory)
     verify_rejections(exe, scene, black, directory)
     print(
         "RTX render: EXR/PFM parity, AOVs, preview exposure, HDR controls and rejections passed"

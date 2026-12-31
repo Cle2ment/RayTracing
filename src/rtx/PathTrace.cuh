@@ -179,7 +179,7 @@ __device__ inline void RenderPixel(const LaunchParams& launch, ProbeRay center, 
     const auto& sky = launch.environment;
     const auto& path = launch.path;
     const unsigned pixel = sky.firstPixel + index;
-    auto* rgb = path.accumulation + 3ull * index;
+    auto* rgb = path.accumulation ? path.accumulation + 3ull * index : nullptr;
     Spectrum sum{};
     if (path.firstSample)
         sum = {rgb[0], rgb[1], rgb[2]};
@@ -208,13 +208,17 @@ __device__ inline void RenderPixel(const LaunchParams& launch, ProbeRay center, 
     }
     if (path.rayCounts)
         path.rayCounts[index] = rays;
-    rgb[0] = sum.x;
-    rgb[1] = sum.y;
-    rgb[2] = sum.z;
+    if (rgb)
+    {
+        rgb[0] = sum.x;
+        rgb[1] = sum.y;
+        rgb[2] = sum.z;
+    }
     sky.output[index] = sum.Mean(end);
     if (path.aovs)
     {
-        path.sums[index] = film;
+        if (path.sums)
+            path.sums[index] = film;
         auto& aov = path.aovs[index];
         aov.direct = MeanFilm(film.direct, end);
         aov.indirect = MeanFilm(film.indirect, end);

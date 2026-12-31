@@ -372,6 +372,30 @@ struct TraceSession::State
     OptixTraversableHandle scene{};
     unsigned instanceCount{};
 
+    void PreparePathBuffers(size_t count, unsigned samples, std::span<FilmAov> layers)
+    {
+        if (countRays)
+        {
+            rayCounts.Reserve(count * sizeof(unsigned));
+            path.rayCounts = reinterpret_cast<unsigned*>(rayCounts.data);
+        }
+        if (!layers.empty())
+            aovs.Reserve(layers.size_bytes());
+        path.aovs = layers.empty() ? nullptr : reinterpret_cast<FilmAov*>(aovs.data);
+
+        // Only another launch for this tile needs the unrounded sums. A previous
+        // multi-batch frame may have left capacity behind; do not expose it here.
+        const bool continued = samples > batchSamples;
+        if (continued)
+        {
+            accumulation.Reserve(count * 3 * sizeof(double));
+            if (!layers.empty())
+                sums.Reserve(count * sizeof(FilmSum));
+        }
+        path.accumulation = continued ? reinterpret_cast<double*>(accumulation.data) : nullptr;
+        path.sums = continued && path.aovs ? reinterpret_cast<FilmSum*>(sums.data) : nullptr;
+    }
+
     void Launch(unsigned width, unsigned height, bool indicesOnly, bool sample, EnvironmentLaunch lighting = {})
     {
         const LaunchParams launch{scene,
@@ -740,8 +764,12 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
     state.hits.Reserve(rays.size() * sizeof(ProbeHit));
     state.shading.samples.Reserve(rays.size() * sizeof(MaterialSample));
     const auto radianceBytes = rays.size() * sizeof(Vec3);
-    state.radiance.Reserve(radianceBytes);
-    lighting.output = reinterpret_cast<Vec3*>(state.radiance.data);
+    // Launch synchronizes before return. A device-only preview can write directly
+    // into the caller's unpublished tile; keep staging for host color validation.
+    const bool direct = deviceOutput && output.empty();
+    if (!direct)
+        state.radiance.Reserve(radianceBytes);
+    lighting.output = reinterpret_cast<Vec3*>(direct ? deviceOutput : state.radiance.data);
     lighting.samples = samples;
     lighting.seed = seed;
     lighting.firstPixel = firstPixel;
@@ -749,20 +777,7 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
     const auto count = static_cast<unsigned>(rays.size());
     if (state.path.bounces)
     {
-        if (state.countRays)
-        {
-            state.rayCounts.Reserve(rays.size() * sizeof(unsigned));
-            state.path.rayCounts = reinterpret_cast<unsigned*>(state.rayCounts.data);
-        }
-        if (!layers.empty())
-        {
-            state.aovs.Reserve(layers.size_bytes());
-            state.sums.Reserve(layers.size() * sizeof(FilmSum));
-        }
-        state.path.aovs = layers.empty() ? nullptr : reinterpret_cast<FilmAov*>(state.aovs.data);
-        state.path.sums = layers.empty() ? nullptr : reinterpret_cast<FilmSum*>(state.sums.data);
-        state.accumulation.Reserve(rays.size() * 3 * sizeof(double));
-        state.path.accumulation = reinterpret_cast<double*>(state.accumulation.data);
+        state.PreparePathBuffers(count, samples, layers);
         for (unsigned first = 0; first < samples; first += state.batchSamples)
         {
             state.path.firstSample = first;
@@ -779,7 +794,7 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
             if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z) || c.x < 0 || c.y < 0 || c.z < 0)
                 throw std::runtime_error("Invalid linear radiance from lighting pass");
     }
-    if (deviceOutput)
+    if (deviceOutput && !direct)
     {
         CUDA(cuMemcpyDtoD(static_cast<CUdeviceptr>(deviceOutput), state.radiance.data, radianceBytes));
         // The target may be consumed on a different stream after return.

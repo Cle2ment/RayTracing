@@ -23,11 +23,11 @@ struct PathLaunch
 {
     const TriangleEmitter* lights;
     unsigned lightCount, bounces;
-    double* accumulation; // Interleaved RGB; continued only within this ray batch.
+    double* accumulation; // Interleaved RGB, null for single-batch tiles.
     ProbeRay dx, dy;
     unsigned firstSample;
     FilmAov* aovs; // Null for beauty-only rendering.
-    FilmSum* sums;
+    FilmSum* sums; // Only present when AOVs span multiple launches.
     float skyCos, skySin, nearClip;
     unsigned* rayCounts; // Optional per-pixel OptiX trace calls, including shadows.
 };
