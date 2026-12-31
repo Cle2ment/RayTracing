@@ -18,6 +18,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+    cache-mode: none
     uses: ./.github/workflows/opencode-respond.yml
     with:
       model: deepseek/deepseek-v4-pro
