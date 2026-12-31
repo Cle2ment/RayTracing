@@ -63,7 +63,9 @@ xmake run
 
 `Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` ciblent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours d'exécution avant de recompiler.
 
-Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Gardez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
+[Xmake](/xmake/options.lua) récupère GLM, GLFW, stb et le framework de test Catch2 via xrepo. Aucun répertoire `vendor/` n’est nécessaire à la racine du dépôt. Conservez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré par Studio et `Peanut/vendor/imgui` au commit enregistré par Peanut.
+
+Après un changement de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Xmake actualise `compile_commands.json` pour clangd.
 
 ## Tests et démo de sphère
 

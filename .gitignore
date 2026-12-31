@@ -1,5 +1,5 @@
-# ─── Dependencies (vendored) ───
-vendor/*
+# Ignore leftover dependency copies in older checkouts.
+/vendor/
 
 # ─── Build System (xmake) ───
 build/

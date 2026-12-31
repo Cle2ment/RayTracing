@@ -63,7 +63,9 @@ xmake run
 
 `Setup.bat` 会初始化缺失的子模块，要求安装 CUDA，并以 Release 模式构建 Studio 和 CLI。`xmake build` 和 `xmake run` 默认使用 `peanut-editor`。要仅重新构建 CLI，请使用 `xmake build peanut-cli`。重新构建前请关闭正在运行的程序。
 
-Xmake 通过 xrepo 解析 GLM、GLFW、stb 和 Catch2，并为 clangd 刷新 `compile_commands.json`。更改 SDK 后，请运行 `xmake f -c -m release --rt_cuda=on -y` 并重新构建。请将 [Peanut](https://github.com/Cle2ment/Peanut) 保持在记录的提交，并将 ImGui 保持在 Peanut 选择的修订版本。
+[Xmake](/xmake/options.lua) 通过 xrepo 获取 GLM、GLFW、stb 和测试框架 Catch2。仓库根目录不需要 `vendor/`。[Peanut](https://github.com/Cle2ment/Peanut) 使用 Studio 记录的提交，`Peanut/vendor/imgui` 使用 Peanut 记录的提交。
+
+更换 SDK 后，运行 `xmake f -c -m release --rt_cuda=on -y` 并重新构建。Xmake 会为 clangd 刷新 `compile_commands.json`。
 
 ## 测试和球体演示
 

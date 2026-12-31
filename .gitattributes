@@ -21,13 +21,6 @@
 *.ps1  text eol=crlf
 *.bat  text eol=crlf
 
-# ── Vendored ──
-Walnut/vendor/glm/**       linguist-vendored
-Walnut/vendor/GLFW/**      linguist-vendored
-Walnut/vendor/imgui/**     linguist-vendored
-Walnut/vendor/stb_image/** linguist-vendored
-Walnut/vendor/bin/**       linguist-vendored
-
 # ── Docs ──
 screenshots/**  linguist-documentation
 docs/**         linguist-documentation
