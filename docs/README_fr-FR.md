@@ -9,7 +9,7 @@
 
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/w/)
 [![CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
-[![ISPC](https://img.shields.io/badge/CPU_Accel-ISPC-0071C5?logo=intel&logoColor=white)](https://ispc.github.io/)
+[![Zig](https://img.shields.io/badge/CPU_SIMD-Zig-F7A41D?logo=zig&logoColor=white)](https://ziglang.org/)
 [![Python](https://img.shields.io/badge/Test-Python_3-3776AB?logo=python&logoColor=white)](https://python.org/)
 
 [![uv](https://img.shields.io/badge/Package-uv-7248B9?logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
@@ -78,9 +78,11 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio et la CLI utilisent C++ pour le décodage HDR par défaut. Pour expérimenter avec des lignes de balayage RGBE planaires, définissez `--rt_rgbe=zig` (Zig 0.17.1 dans `PATH`) ou `--rt_rgbe=ispc` (exécutez d'abord `.\scripts\Install-ISPC.ps1`). Consultez [vérifications des décodeurs et formatage](/docs/editor.md#hdr-解码器) avant de recompiler. Utilisez `--rt_rgbe=cpp` pour revenir en arrière.
+Studio et la CLI décodent les images HDR en C++ par défaut. Pour convertir les lignes RGBE planaires avec Zig, ajoutez Zig 0.17.1 au `PATH` et choisissez `--rt_rgbe=zig`. Utilisez `--rt_rgbe=cpp` pour revenir au C++. Voir les [vérifications du décodeur et le formatage](/docs/editor.md#hdr-解码器).
 
-Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glisser, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU. Le chemin CPU utilise ISPC lorsqu'il est compilé avec `vendor/ispc/bin/ispc.exe` et exécuté sur un système compatible AVX2, sinon du C++ parallèle. Pour installer le compilateur facultatif, exécutez `.\scripts\Install-ISPC.ps1` avant la configuration.
+Compilez la [démo de sphères](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. La fenêtre Vulkan prend en charge le glisser avec le bouton droit, WASD et Q/E. Seule cette démo peut basculer de CUDA vers le CPU.
+
+Par défaut (`--rt_sphere_simd=detect`), sous Windows x64, Xmake inclut le noyau Zig si `zig.exe` figure dans le `PATH`. Choisissez `zig` pour exiger le compilateur ou `cpp` pour ne compiler que le moteur CPU parallèle en C++. Si le processeur ne prend pas en charge à la fois AVX2 et FMA, la démo utilise le C++. Ce réglage est indépendant de `rt_rgbe`.
 
 ## Guides techniques
 

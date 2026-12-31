@@ -9,7 +9,7 @@
 
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/w/)
 [![CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
-[![ISPC](https://img.shields.io/badge/CPU_Accel-ISPC-0071C5?logo=intel&logoColor=white)](https://ispc.github.io/)
+[![Zig](https://img.shields.io/badge/CPU_SIMD-Zig-F7A41D?logo=zig&logoColor=white)](https://ziglang.org/)
 [![Python](https://img.shields.io/badge/Test-Python_3-3776AB?logo=python&logoColor=white)](https://python.org/)
 
 [![uv](https://img.shields.io/badge/Package-uv-7248B9?logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
@@ -78,9 +78,11 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio and the CLI use C++ for HDR decoding by default. To experiment with planar RGBE scanlines, set `--rt_rgbe=zig` (Zig 0.17.1 on `PATH`) or `--rt_rgbe=ispc` (run `.\scripts\Install-ISPC.ps1` first). See [decoder checks and formatting](/docs/editor.md#hdr-解码器) before rebuilding. Use `--rt_rgbe=cpp` to switch back.
+Studio and the CLI decode HDR images in C++ by default. To use Zig for planar RGBE scanlines, put Zig 0.17.1 on `PATH` and set `--rt_rgbe=zig`. Switch back with `--rt_rgbe=cpp`. See [decoder checks and formatting](/docs/editor.md#hdr-解码器).
 
-Build the [sphere demo](/screenshots/example-accumulate.png) in [examples/spheres](/examples/spheres) with `xmake build peanut-spheres`, then start it with `xmake run peanut-spheres`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU. The CPU path uses ISPC when built with `vendor/ispc/bin/ispc.exe` and run on an AVX2-capable system, otherwise parallel C++. To install the optional compiler, run `.\scripts\Install-ISPC.ps1` before configuring.
+Build the [sphere demo](/screenshots/example-accumulate.png) in [examples/spheres](/examples/spheres) with `xmake build peanut-spheres`, then start it with `xmake run peanut-spheres`. Its Vulkan window supports right-drag, WASD and Q/E. Only this renderer can fall back from CUDA to the CPU.
+
+The demo’s CPU renderer uses `--rt_sphere_simd=detect` by default. On Windows x64, Xmake includes the Zig kernel if it finds `zig.exe` on `PATH`. Choose `zig` to require the compiler or `cpp` to build only the parallel C++ path. The kernel runs only on CPUs with AVX2 and FMA; other CPUs use C++. This option is independent of `rt_rgbe`.
 
 ## Technical guides
 

@@ -27,9 +27,9 @@
 
 - `SphereApp.cpp` 负责场景和 ImGui；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
 - `CUDABackend` 管理互操作，`CUDASession` 负责场景上传、计算和回读。遵守 `OutputDelivered()` 和外部输出状态，不能假定主机输出缓冲可用。GPU 失败时丢弃失败帧，由 `Renderer` 重新从 CPU 首样本开始。`peanut-spheres-readback` 测严格 GPU 路径，不能回退。
-- `PN_CUDA`、`PN_OPTIX` 和 `PN_ISPC` 分别控制可选后端功能。ISPC 需在配置前安装至 `vendor/ispc/bin/ispc.exe`，可运行 `scripts\Install-ISPC.ps1`。仅在系统支持 AVX2 时分派给 `PathTracer.ispc`；否则使用 `CPUBackend.cpp` 的并行 C++。两条路径的 Golden 基准不可混用。
+- 球体 CPU 路径用 `--rt_sphere_simd=detect` 探测 Zig，`zig` 强制编入 `PN_SPHERE_ZIG`，`cpp` 只构建并行 C++。运行 Zig 内核需要 AVX2 和 FMA；验证时给 `peanut-spheres-golden` 加 `--require-simd` 排除回退。不同后端的 Golden 基准不可混用。
 - `CUDARenderer.h` 的 `GPUPacked*` 和 `CUDATypes.cuh` 的 `GPU*` 结构必须同时更新，保留布局断言。球体 20 字节、材质 36 字节、`float3` 12 字节，对齐均为 4 字节；BVH 节点也要逐字段匹配。
-- 仅自发光材质照明。在更新路径权重前累加 `contribution * emission`。修改 GGX VNDF、BVH 或阈值时核对 `PathTracerCore.h`、`CPUBackend.cpp`、`CUDARenderer.cuh`、`PathTracer.ispc` 和 `Constants.h`，用 `peanut-spheres-check` 跑 Catch2，用 `peanut-spheres-golden` 配合 `scripts/golden/` 验证 CPU 图像。
+- 仅自发光材质照明。在更新路径权重前累加 `contribution * emission`。修改 GGX VNDF、BVH 或阈值时核对 `PathTracerCore.h`、`CPUBackend.cpp`、`CUDARenderer.cuh`、`PathTracer.zig` 和 `Constants.h`，用 `peanut-spheres-check` 跑 Catch2，用 `peanut-spheres-golden` 配合 `scripts/golden/` 验证 CPU 图像。
 - 保持现有类名、`m_` 成员、`k` 常量、`GPUPacked` 主机类型、`GPU` 设备类型和 `CUDARenderer_` 接口约定。GLM 实验扩展在包含对应头文件前定义 `GLM_ENABLE_EXPERIMENTAL`。
 
 ### 球体示例历史改动
@@ -38,8 +38,8 @@
 | --- | --- | --- |
 | 正确性 | 修复 9 个缺陷 | #13 |
 | 资源管理 | `std::vector`、CUDA 错误检查和 RAII、Peanut 内存管理 | #14、#15 |
-| 渲染性能 | CUDA 优化、ISPC 缓存和反弹上限 | #16、#17 |
+| 渲染性能 | CUDA 优化、SIMD 缓存和反弹上限 | #16、#17 |
 | C++ 规范 | 类型转换、`Constants.h` 和 `noexcept` | #18、#19 |
 | 渲染后端 | `IRenderBackend` 抽象和 Peanut 全局状态 | #21、#22 |
-| 加速结构 | CPU、ISPC 和 GPU 的 BVH 加速及 OptiX 修复 | #23、#24、#25 |
-| 健壮性与维护 | CUDA 错误检查、ISPC 溢出、相机常量和大函数拆分 | #30–#53 |
+| 加速结构 | CPU、SIMD 和 GPU 的 BVH 加速及 OptiX 修复 | #23、#24、#25 |
+| 健壮性与维护 | CUDA 错误检查、SIMD 溢出、相机常量和大函数拆分 | #30–#53 |

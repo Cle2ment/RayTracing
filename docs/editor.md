@@ -89,13 +89,12 @@ $bin = 'build/windows/x64/release'
 
 ## HDR 解码器
 
-Studio、CLI 和工程测试通过同一个 Xmake 选项 `rt_rgbe` 选择 HDR 行解码器。默认 `cpp` 不要求安装 Zig 或 ISPC。实验范围只包括 RLE 解包后从四个字节平面到线性 RGB 的转换。文件校验、非 RLE 像素、采样表和 GPU 上传仍由原来的代码处理。
+Studio、CLI 和工程测试通过同一个 Xmake 选项 `rt_rgbe` 选择 HDR 行解码器。默认 `cpp` 不要求安装 Zig。实验范围只包括 RLE 解包后从四个字节平面到线性 RGB 的转换。文件校验、非 RLE 像素、采样表和 GPU 上传仍由原来的代码处理。
 
 | 值 | 构建条件 | 运行方式 |
 | --- | --- | --- |
 | `cpp` | MSVC | C++ 标量基准 |
 | `zig` | `PATH` 中的 Zig，CI 使用 0.17.1 | Zig 生成 x64 MSVC 对象，宿主仍用 MSVC 链接。内核在 Debug 和 Release 下均使用 `ReleaseFast` |
-| `ispc` | 配置前运行 `.\scripts\Install-ISPC.ps1`（1.30.0） | 有 AVX2 时执行 ISPC，否则应用使用 C++。专用检查在无 AVX2 时明确报错，避免把回退当成 SIMD 测试通过 |
 
 从仓库根目录运行，选择一个后端即可。检查不需要 GPU。除了读取实际 HDR 和验证采样概率，还会对照标量公式检查全部 256 个指数、非整块行宽和输出边界。
 
@@ -107,13 +106,12 @@ xmake build peanut-environment-check
 xmake f -m release --rt_cuda=detect --rt_rgbe=cpp -y
 ```
 
-Xmake 会记住后端。要在应用中试用，配置 `--rt_cuda=on` 和所选 `--rt_rgbe` 后，重新构建 `peanut-editor`、`peanut-cli`。`rt_rgbe` 不控制球体示例的 ISPC 开关。
+Xmake 会记住后端。要在应用中试用，配置 `--rt_cuda=on` 和所选 `--rt_rgbe` 后，重新构建 `peanut-editor`、`peanut-cli`。球体示例使用独立选项 `rt_sphere_simd`，不受 `rt_rgbe` 影响。
 
-格式检查使用原生工具。CI 在 Windows 上分别构建 Zig 和 ISPC，Linux 上验证 C++ 基准和 Rust 工具；ISPC 与 C++ 共用根目录 `.clang-format`（CI 使用 23.1.8）。
+CI 在 Windows 上构建 Zig 解码器和球体 SIMD 内核，在 Linux 上验证 C++ 解码器和 Rust 工具。检查两处 Zig 源码和 Rust 工具的命令如下：
 
 ```powershell
-zig fmt --check src
-clang-format --dry-run --Werror src/rtx/Rgbe.ispc examples/spheres/src/PathTracer.ispc
+zig fmt --check src examples/spheres/src
 cargo +stable fmt --manifest-path tools/peanut-assets/Cargo.toml --check
 cargo +stable clippy --manifest-path tools/peanut-assets/Cargo.toml --locked --all-targets -- -D warnings
 ```

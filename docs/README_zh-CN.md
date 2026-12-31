@@ -9,7 +9,7 @@
 
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/w/)
 [![CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
-[![ISPC](https://img.shields.io/badge/CPU_Accel-ISPC-0071C5?logo=intel&logoColor=white)](https://ispc.github.io/)
+[![Zig](https://img.shields.io/badge/CPU_SIMD-Zig-F7A41D?logo=zig&logoColor=white)](https://ziglang.org/)
 [![Python](https://img.shields.io/badge/Test-Python_3-3776AB?logo=python&logoColor=white)](https://python.org/)
 
 [![uv](https://img.shields.io/badge/Package-uv-7248B9?logo=uv&logoColor=white)](https://docs.astral.sh/uv/)
@@ -78,9 +78,11 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio 和 CLI 默认使用 C++ 进行 HDR 解码。要试验平面 RGBE 扫描线，请设置 `--rt_rgbe=zig`（`PATH` 中的 Zig 0.17.1）或 `--rt_rgbe=ispc`（先运行 `.\scripts\Install-ISPC.ps1`）。重新构建前请参阅[解码器检查和格式](/docs/editor.md#hdr-解码器)。使用 `--rt_rgbe=cpp` 可切换回来。
+Studio 和 CLI 默认用 C++ 解码 HDR。要用 Zig 转换平面 RGBE 扫描线，请将 Zig 0.17.1 加入 `PATH`，配置 `--rt_rgbe=zig`。用 `--rt_rgbe=cpp` 切回 C++。详见[解码器检查和格式](/docs/editor.md#hdr-解码器)。
 
-使用 `xmake build peanut-spheres` 构建 [examples/spheres](/examples/spheres) 中的[球体演示](/screenshots/example-accumulate.png)，然后使用 `xmake run peanut-spheres` 启动。其 Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有此渲染器可以从 CUDA 回退到 CPU。CPU 路径在使用 `vendor/ispc/bin/ispc.exe` 构建并在支持 AVX2 的系统上运行时使用 ISPC，否则使用并行 C++。要安装可选编译器，请在配置前运行 `.\scripts\Install-ISPC.ps1`。
+运行 `xmake build peanut-spheres` 构建 [examples/spheres](/examples/spheres) 中的[球体示例](/screenshots/example-accumulate.png)，再用 `xmake run peanut-spheres` 启动。Vulkan 窗口支持右键拖动、WASD 和 Q/E。只有这个示例能从 CUDA 回退到 CPU。
+
+球体示例默认使用 `--rt_sphere_simd=detect`。在 Windows x64 上，Xmake 在 `PATH` 中找到 `zig.exe` 就会编入 Zig 内核。设为 `zig` 则必须安装编译器，设为 `cpp` 则只构建并行 C++ 路径。运行时只有同时支持 AVX2 和 FMA 的 CPU 才使用 Zig 内核，其余使用 C++。此选项与 `rt_rgbe` 相互独立。
 
 ## 技术指南
 
