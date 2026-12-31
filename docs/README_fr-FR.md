@@ -25,10 +25,10 @@ Peanut Studio est un éditeur et un traceur de chemins Windows pour NVIDIA RTX. 
 
 Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github.com/Cle2ment/PeanutStudio/releases). Il contient deux projets modifiables, pas l'application. Extrayez-le en conservant les deux dossiers `assets-*`. Déposez `camera-wide.peanut` ou `camera-pair.peanut` dans Studio pour ouvrir la vue correspondante.
 
-Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
+Si la version inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, et du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
-1. Déposez un fichier statique `.glb` ou `.gltf` dans la fenêtre, éventuellement avec un `.hdr`. Conservez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
-2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
+1. Déposez un fichier `.glb` ou `.gltf` statique dans la fenêtre, éventuellement avec un `.hdr`. Gardez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
+2. Faites un clic droit-glissé pour orbiter en mode **Auto frame** et molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
 3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez le fichier `.peanut` seul.
 
 ![Deux instances avec des couleurs de base différentes, rendues à 256 échantillons par pixel](/screenshots/studio-pair.png)
@@ -52,7 +52,7 @@ La compilation CI utilise CUDA Toolkit 13.5.0 (`CUDA_PATH`), les [en-têtes Opti
 
 La version source n'inclut pas les pilotes ni les SDK de développement. Obtenez-les auprès de leurs fournisseurs selon leurs licences respectives.
 
-Clonez récursivement comme indiqué ci-dessous. Les archives source de GitHub omettent les sous-modules Peanut et Dear ImGui.
+Clonez récursivement comme indiqué ci-dessous. Les archives sources de GitHub omettent les sous-modules Peanut et Dear ImGui.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
@@ -61,13 +61,13 @@ cd PeanutStudio
 xmake run
 ```
 
-`Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` utilisent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours d'exécution avant de recompiler.
+`Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` ciblent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours avant de recompiler.
 
-Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Maintenez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
+Xmake résout GLM, GLFW, stb et Catch2 via xrepo et actualise `compile_commands.json` pour clangd. Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Gardez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré et ImGui à la révision sélectionnée par Peanut.
 
 ## Tests et démo de sphère
 
-Pour exécuter les tests CPU sans SDK NVIDIA, sélectionnez explicitement les cibles. La vérification du projet nécessite également Rust et un fixture, comme décrit dans le [guide de l'éditeur](/docs/editor.md). Xmake mémorise la configuration.
+Pour exécuter les tests CPU sans SDK NVIDIA, sélectionnez explicitement les cibles. La vérification du projet nécessite aussi Rust et un fixture, comme décrit dans le [guide de l'éditeur](/docs/editor.md). Xmake mémorise la configuration.
 
 ```powershell
 xmake f -m release --rt_cuda=off -y
@@ -78,16 +78,16 @@ xmake run peanut-workspace-check
 xmake f -m release --rt_cuda=detect -y
 ```
 
-Studio et la CLI décodent les images HDR en C++ par défaut. Pour convertir les lignes RGBE planaires avec Zig, ajoutez Zig 0.17.1 au `PATH` et choisissez `--rt_rgbe=zig`. Utilisez `--rt_rgbe=cpp` pour revenir au C++. Voir les [vérifications du décodeur et le formatage](/docs/editor.md#hdr-解码器).
+Studio et la CLI décodent les images HDR en C++ par défaut. Pour utiliser Zig pour les lignes de balayage RGBE planaires, placez Zig 0.17.1 dans `PATH` et définissez `--rt_rgbe=zig`. Revenez en arrière avec `--rt_rgbe=cpp`. Voir [vérifications du décodeur et formatage](/docs/editor.md#hdr-解码器).
 
-Compilez la [démo de sphères](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. La fenêtre Vulkan prend en charge le glisser avec le bouton droit, WASD et Q/E. Seule cette démo peut basculer de CUDA vers le CPU.
+Compilez la [démo de sphère](/screenshots/example-accumulate.png) dans [examples/spheres](/examples/spheres) avec `xmake build peanut-spheres`, puis lancez-la avec `xmake run peanut-spheres`. Sa fenêtre Vulkan prend en charge le clic droit-glissé, WASD et Q/E. Seul ce moteur de rendu peut revenir de CUDA au CPU.
 
-Par défaut (`--rt_sphere_simd=detect`), sous Windows x64, Xmake inclut le noyau Zig si `zig.exe` figure dans le `PATH`. Choisissez `zig` pour exiger le compilateur ou `cpp` pour ne compiler que le moteur CPU parallèle en C++. Si le processeur ne prend pas en charge à la fois AVX2 et FMA, la démo utilise le C++. Ce réglage est indépendant de `rt_rgbe`.
+Le moteur de rendu CPU de la démo utilise `--rt_sphere_simd=detect` par défaut. Sous Windows x64, Xmake inclut le noyau Zig s'il trouve `zig.exe` dans `PATH`. Choisissez `zig` pour exiger le compilateur ou `cpp` pour compiler uniquement le chemin C++ parallèle. Le noyau ne s'exécute que sur les CPU avec AVX2 et FMA ; les autres CPU utilisent C++. Cette option est indépendante de `rt_rgbe`.
 
 ## Guides techniques
 
 - [Contrôles de l'éditeur et vérifications RTX](/docs/editor.md) · [Format de projet et récupération](/docs/studio-project.md) · [CLI et canaux EXR](/docs/rtx-diagnostics.md)
 - [Fonctionnalités glTF prises en charge](/tools/peanut-assets/README.md) · [Format d'instantané](/docs/scene-packet.md) · [Modèles légers et tests différentiels](/verification/README.md)
-- [Packaging Windows et vérifications de version](/docs/distribution.md) · [Mentions tierces](/docs/third-party-notices.txt)
+- [Empaquetage Windows et vérifications de version](/docs/distribution.md) · [Mentions tierces](/docs/third-party-notices.txt)
 
 [Licence MIT](/LICENSE) · Copyright (c) 2026 Cle2ment
