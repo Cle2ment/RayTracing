@@ -1,0 +1,87 @@
+name: Scene DSL
+
+on:
+  push:
+    paths:
+      - tools/peanut-scene-dsl/**
+      - tools/peanut-assets/**
+      - .github/workflows/scene-dsl.yml
+  pull_request:
+    paths:
+      - tools/peanut-scene-dsl/**
+      - tools/peanut-assets/**
+      - .github/workflows/scene-dsl.yml
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scene-dsl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Identify runner toolchains
+        id: toolchains
+        run: |
+          ghc --version
+          cabal --version
+          rust_version="$(rustc +stable --version)"
+          echo "rust=$rust_version" >> "$GITHUB_OUTPUT"
+          echo "$rust_version"
+      - name: Cache asset compiler dependencies and build
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/peanut-assets/target
+          key: scene-assets-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchains.outputs.rust }}-${{ hashFiles('tools/peanut-assets/Cargo.lock', 'tools/peanut-assets/Cargo.toml') }}-${{ hashFiles('tools/peanut-assets/src/**') }}
+          restore-keys: |
+            scene-assets-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchains.outputs.rust }}-${{ hashFiles('tools/peanut-assets/Cargo.lock', 'tools/peanut-assets/Cargo.toml') }}-
+      - name: Check Haskell formatting and hints
+        working-directory: tools/peanut-scene-dsl
+        run: |
+          lint_dir="$RUNNER_TEMP/scene-dsl-lint"
+          mkdir -p "$lint_dir"
+          sudo apt-get update
+          (
+            cd "$lint_dir"
+            apt-get download ormolu hlint libnuma1 libyaml-0-2
+            for package in ./*.deb; do
+              dpkg-deb -x "$package" root
+            done
+          )
+          export PATH="$lint_dir/root/usr/bin:$PATH"
+          lib_dir="$(find "$lint_dir/root/usr/lib" -mindepth 1 -maxdepth 1 -type d -name '*-linux-gnu' -print -quit)"
+          test -n "$lib_dir"
+          export LD_LIBRARY_PATH="$lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export hlint_datadir="$lint_dir/root/usr/share/hlint"
+          ormolu --version
+          hlint --version
+          git ls-files -z -- '*.hs' | xargs -0 ormolu --mode check
+          hlint src app test
+      - name: Build and test the scene DSL offline
+        working-directory: tools/peanut-scene-dsl
+        run: |
+          export CABAL_DIR="$RUNNER_TEMP/scene-dsl-cabal"
+          mkdir -p "$CABAL_DIR"
+          printf 'active-repositories: :none\n' > "$CABAL_DIR/config"
+          cabal build all --enable-tests --offline --ghc-options=-Werror
+          cabal test --offline --ghc-options=-Werror --test-show-details=direct
+          generator="$(cabal list-bin --offline exe:peanut-scene-dsl)"
+          echo "SCENE_DSL_GENERATOR=$generator" >> "$GITHUB_ENV"
+      - name: Build the locked CPU asset compiler
+        working-directory: tools/peanut-assets
+        run: cargo +stable build --locked --release
+      - name: Check generated scenes through the asset compiler
+        working-directory: tools/peanut-scene-dsl
+        run: python3 -B test/integration.py "$SCENE_DSL_GENERATOR" ../peanut-assets/target/release/peanut-assets

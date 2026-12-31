@@ -23,13 +23,23 @@ repos:
         language: system
         entry: stylua --check
         files: '^xmake(\.lua|/.*\.lua)$'
+      - id: ormolu
+        name: Scene DSL Haskell formatting
+        language: system
+        entry: ormolu --mode check
+        files: '^tools/peanut-scene-dsl/.*\.hs$'
+      - id: hlint
+        name: Scene DSL Haskell lint
+        language: system
+        entry: hlint
+        files: '^tools/peanut-scene-dsl/.*\.hs$'
       - id: ruff
         name: Python lint
         language: system
         entry: ruff check
-        files: '^(scripts|test/fixtures|\.github/scripts)/.*\.py$'
+        files: '^(scripts/.*|test/fixtures/.*|\.github/scripts/.*|tools/peanut-scene-dsl/test/integration)\.py$'
       - id: ruff-format
         name: Python formatting
         language: system
         entry: ruff format --check
-        files: '^(scripts|test/fixtures|\.github/scripts)/.*\.py$'
+        files: '^(scripts/.*|test/fixtures/.*|\.github/scripts/.*|tools/peanut-scene-dsl/test/integration)\.py$'

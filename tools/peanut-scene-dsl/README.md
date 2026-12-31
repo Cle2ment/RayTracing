@@ -42,6 +42,8 @@ validate pair
 
 ## 跨工具验证
 
+[Scene DSL 工作流](../../.github/workflows/scene-dsl.yml)在 Ubuntu 上运行 Cabal 构建和测试、Ormolu 格式检查、HLint，以及下方不带 RTX CLI 的 CPU 集成测试。修改 DSL、资产编译器或工作流时触发，也可定期或手动运行。不需要 Xmake、CUDA 或 GPU。
+
 在本目录中，使用上面的 `$gen` 和仓库已有的 Rust、RTX 构建产物。Python 脚本只用标准库。第一条测试不需要 GPU；第二条额外要求可运行的 RTX CLI 和它旁边的 `Probe.ptx`。
 
 ```powershell
@@ -53,4 +55,15 @@ python -B test/integration.py $gen $assets $cli
 
 脚本在临时目录检查场景结构、重复输出、参数边界、已有文件保护、两版渲染快照和依赖清单。指定 CLI 后，用 25 条射线核对实际命中的金属度与粗糙度。需要手动渲染时，先运行 `& $assets compile metals.glb metals.rayscene`，再按[离线渲染说明](../../docs/rtx-diagnostics.md#离线渲染)指定 HDR 环境。
 
-维护时可用 `ormolu --mode check (Get-ChildItem -Recurse src,app,test -Filter *.hs).FullName` 和 `hlint src app test`。编辑器以本目录为 Cabal 项目根，使用与 GHC 匹配的 Haskell Language Server。
+## 本地只读检查
+
+将 Ormolu、HLint 和 Ruff 加入 `PATH`，从仓库根目录运行以下命令。无需安装 Git 钩子；命令只检查，不改写文件。
+
+```text
+prek run ormolu --all-files
+prek run hlint --all-files
+prek run ruff --files tools/peanut-scene-dsl/test/integration.py
+prek run ruff-format --files tools/peanut-scene-dsl/test/integration.py
+```
+
+编辑器以本目录为 Cabal 项目根，使用与 GHC 匹配的 Haskell Language Server。
