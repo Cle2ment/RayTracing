@@ -19,6 +19,31 @@ jobs:
           git ls-files -z '*.cpp' '*.h' '*.cu' '*.cuh' |
             xargs -0 "$RUNNER_TEMP/format/bin/clang-format" --dry-run --Werror
 
+  native-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Analyze portable scene, HDR and history code
+        run: |
+          clang-tidy --verify-config
+          clang-tidy src/rtx/ScenePacket.cpp src/rtx/EnvironmentMap.cpp verification/history.cpp -- -std=c++20
+      - name: Check history properties and HDR decoding under ASan and UBSan
+        run: |
+          flags=(-std=c++20 -O1 -g -fno-omit-frame-pointer "-fsanitize=address,undefined" -fno-sanitize-recover=all)
+          clang++ "${flags[@]}" verification/history.cpp -o "$RUNNER_TEMP/history"
+          "$RUNNER_TEMP/history"
+          python3 -B test/fixtures/instanced-scene/generate.py "$RUNNER_TEMP/hdr"
+          clang++ "${flags[@]}" verification/environment.cpp src/rtx/EnvironmentMap.cpp -o "$RUNNER_TEMP/environment"
+          "$RUNNER_TEMP/environment" "$RUNNER_TEMP/hdr/environment.hdr"
+      - name: Exercise history operation sequences with libFuzzer
+        run: |
+          clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined \
+            -fno-sanitize-recover=all -DPEANUT_FUZZ_HISTORY verification/history.cpp -o "$RUNNER_TEMP/fuzz-history"
+          "$RUNNER_TEMP/fuzz-history" -runs=10000 -max_len=1024 -seed=42
+
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15

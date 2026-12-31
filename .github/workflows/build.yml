@@ -168,6 +168,12 @@ jobs:
       - name: Setup Zig
         uses: ./.github/actions/setup-zig
 
+      - name: Analyze native scene loading and history with MSVC
+        if: matrix.configuration == 'Release'
+        shell: pwsh
+        run: |
+          cl /nologo /analyze:only /external:anglebrackets /external:W0 /analyze:external- /std:c++20 /EHsc /utf-8 /WX /c src/rtx/EnvironmentMap.cpp src/rtx/ScenePacket.cpp verification/history.cpp /Fo"$env:RUNNER_TEMP/"
+
       - name: Check Zig formatting and run checked RGBE tests
         if: matrix.rgbe == 'zig'
         shell: pwsh
