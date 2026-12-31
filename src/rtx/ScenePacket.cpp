@@ -97,6 +97,28 @@ void Unit(double x, double y, double z)
     Require(std::abs(std::sqrt(x * x + y * y + z * z) - 1) <= 5e-4, "Invalid direction");
 }
 
+// Read wire scalars in bounded batches. Keep validation in record order and
+// construct native fields explicitly (triangle records also have a material slot).
+template <class T, size_t N, class Record, class Decode>
+void ReadRecords(Reader& in, std::vector<Record>& out, Decode decode)
+{
+    constexpr size_t kBatch = 1024;
+    std::array<T, kBatch * N> buffer;
+    for (size_t start = 0; start < out.size(); start += kBatch)
+    {
+        const size_t count = std::min(kBatch, out.size() - start);
+        in.Read(buffer.data(), count * N * sizeof(T));
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto* values = buffer.data() + i * N;
+            if constexpr (std::is_floating_point_v<T>)
+                for (size_t j = 0; j < N; ++j)
+                    Require(std::isfinite(values[j]), "Non-finite scene value");
+            decode(out[start + i], values);
+        }
+    }
+}
+
 void ReadMesh(Reader& in, ScenePacket& scene, unsigned& verticesLeft, unsigned& trianglesLeft)
 {
     const auto nv = in.Count(verticesLeft, true);
@@ -107,12 +129,9 @@ void ReadMesh(Reader& in, ScenePacket& scene, unsigned& verticesLeft, unsigned& 
     in.Check(12ull * (nv + nt) + 16ull * np);
     auto& mesh = scene.meshes.emplace_back();
     mesh.positions.resize(nv);
-    for (auto& p : mesh.positions)
-        p = in.Vector();
+    ReadRecords<float, 3>(in, mesh.positions, [](auto& p, const float* v) { p = {v[0], v[1], v[2]}; });
     mesh.triangles.resize(nt);
-    for (auto& t : mesh.triangles)
-        for (auto& i : t.indices)
-            i = in.Number();
+    ReadRecords<unsigned, 3>(in, mesh.triangles, [](auto& t, const unsigned* v) { t = {{v[0], v[1], v[2]}, 0}; });
 
     auto& surfaces = scene.surfaces.emplace_back();
     unsigned first = 0, triangle = 0;
@@ -135,29 +154,30 @@ void ReadMesh(Reader& in, ScenePacket& scene, unsigned& verticesLeft, unsigned& 
         {
             in.Check(12ull * n);
             part.normals.resize(n);
-            for (auto& v : part.normals)
-            {
-                v = in.Vector();
-                Unit(v.x, v.y, v.z);
-            }
+            ReadRecords<float, 3>(in, part.normals,
+                                  [](auto& normal, const float* v)
+                                  {
+                                      Unit(v[0], v[1], v[2]);
+                                      normal = {v[0], v[1], v[2]};
+                                  });
         }
         if (flags & 2)
         {
             in.Check(16ull * n);
             part.tangents.resize(n);
-            for (auto& v : part.tangents)
-            {
-                v = in.Floats<4>();
-                Unit(v[0], v[1], v[2]);
-                Require(std::abs(v[3]) == 1, "Invalid tangent sign");
-            }
+            ReadRecords<float, 4>(in, part.tangents,
+                                  [](auto& t, const float* v)
+                                  {
+                                      Unit(v[0], v[1], v[2]);
+                                      Require(std::abs(v[3]) == 1, "Invalid tangent sign");
+                                      t = {v[0], v[1], v[2], v[3]};
+                                  });
         }
         if (flags & 4)
         {
             in.Check(8ull * n);
             part.uvs.resize(n);
-            for (auto& uv : part.uvs)
-                uv = in.Floats<2>();
+            ReadRecords<float, 2>(in, part.uvs, [](auto& uv, const float* v) { uv = {v[0], v[1]}; });
         }
         first += n;
     }

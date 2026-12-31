@@ -188,6 +188,44 @@ int main(int argc, char** argv)
     )
 
 
+def verify_mesh_blocks(directory, reject):
+    # Cross the mesh reader's block boundary with an incomplete final block.
+    grid = directory / "grid"
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            ROOT / "test/fixtures/load-benchmark/generate.py",
+            grid,
+            "--side",
+            "33",
+            "--width",
+            "8",
+        ],
+        check=True,
+        timeout=30,
+    )
+    payload = (grid / "grid.rayscene").read_bytes()
+    vertices, triangles, parts = struct.unpack_from("<3I", payload, 32)
+    assert parts == 1
+    indices = 44 + 12 * vertices
+    normals = indices + 12 * triangles + 16
+    tangents = normals + 12 * vertices
+    uvs = tangents + 16 * vertices
+    for offset, bits, message in [
+        (44 + 12 * 1024, 0x7FC00000, "Non-finite"),
+        (indices + 12 * 1024, vertices, "outside primitive"),
+        (normals + 12 * 1023, 0x40000000, "Invalid direction"),
+        (tangents + 16 * 1024 + 12, 0, "Invalid tangent sign"),
+        (uvs + 8 * vertices - 4, 0x7F800000, "Non-finite"),
+    ]:
+        bad = bytearray(payload)
+        struct.pack_into("<I", bad, offset, bits)
+        reject(bad, message)
+    reject(payload[: uvs + 8 * vertices - 1], "Truncated")
+    print("Mesh blocks: positions, indices, directions, tangent signs and UVs passed")
+
+
 def verify(compiler, cxx, directory):
     scene = make_fixture(compiler, directory)
     check = directory / "check.exe"
@@ -233,6 +271,7 @@ def verify(compiler, cxx, directory):
         struct.pack_into("<I", bad, offset, value)
         reject(bad, message)
     print("Rust/C++ scene packet: instancing and 14 corruption checks passed")
+    verify_mesh_blocks(directory, reject)
     verify_editor(compiler, cxx, directory, check, reject)
 
 
