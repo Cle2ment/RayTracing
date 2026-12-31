@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Translate README prose via DeepSeek, keeping code blocks and layout local."""
 
 import argparse

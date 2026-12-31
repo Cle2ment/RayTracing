@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate the instanced scene fixtures without dependencies or downloads."""
 
 import argparse

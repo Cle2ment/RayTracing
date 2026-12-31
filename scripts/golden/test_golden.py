@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Golden image regression tests for the Peanut Studio sphere demo
 ===============================================================
