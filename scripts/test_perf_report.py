@@ -87,7 +87,7 @@ def render_capture(artifact="b", root="C:/build"):
         name: {"path": f"{root}/{name}", "sha256": digest * 64}
         for name, digest in (
             ("scene", "a"),
-            ("environment", "a"),
+            ("environment", "e"),
             ("peanut", artifact),
             ("ptx", artifact),
         )
@@ -190,11 +190,31 @@ class PerfReportTests(unittest.TestCase):
             report("rgbe", RGBE, RGBE.replace("cpp", "zig"))
 
     def test_render_preserves_raw_and_matches_by_hash_not_path(self):
-        before = report("render", json.dumps(render_capture()))
-        after = report(
-            "render", json.dumps(render_capture("c", "D:/build")), commit="2"
+        baseline = render_capture()
+        baseline["inputs"]["ptx"]["sha256"] = "d" * 64
+        before = report(
+            "render",
+            json.dumps(baseline),
+            metadata={
+                **META,
+                "inputs": {"scene_sha256": "A" * 64, "hdr_sha256": "E" * 64},
+                "artifacts": {"exe_sha256": "B" * 64, "ptx_sha256": "D" * 64},
+            },
         )
-        output = perf.compare(before, after, None)
+        capture = render_capture("c", "D:/build")
+        capture["inputs"]["ptx"]["sha256"] = "F" * 64
+        after = report(
+            "render",
+            json.dumps(capture),
+            commit="2",
+            metadata={
+                **META,
+                "inputs": {"scene_sha256": "a" * 64, "hdr_sha256": "e" * 64},
+                "artifacts": {"exe_sha256": "c" * 64, "ptx_sha256": "f" * 64},
+            },
+        )
+        output = perf.compare(before, after, 5)
+        self.assertEqual(output["exceeded"], [])
         self.assertEqual(
             output["metrics"]["warm_frame_median.ms"]["before"],
             {
@@ -214,6 +234,45 @@ class PerfReportTests(unittest.TestCase):
         self.assertEqual(
             output["metrics"]["first_frame.pixel_samples_s"]["before"]["median"], 2400
         )
+
+    def test_render_allows_undeclared_digests(self):
+        metadata = {
+            **META,
+            "inputs": {"fixture": "scene and HDR"},
+            "artifacts": {"target": "peanut-cli"},
+        }
+        raw = json.dumps(render_capture())
+        before = report("render", raw, metadata=metadata)
+        after = report("render", raw, commit="2", metadata=metadata)
+        self.assertEqual(perf.compare(before, after, 5)["exceeded"], [])
+
+    def test_render_checks_each_declared_digest_when_collecting_and_replaying(self):
+        raw = json.dumps(render_capture())
+        before = report("render", raw)
+        after = report("render", raw, commit="2")
+        for group, field in (
+            ("artifacts", "exe_sha256"),
+            ("artifacts", "ptx_sha256"),
+            ("inputs", "scene_sha256"),
+            ("inputs", "hdr_sha256"),
+        ):
+            label = rf"metadata\.{group}\.{field}"
+            for declaration, reason in (
+                ("f" * 64, "does not match"),
+                ("f" * 63, "invalid"),
+                (None, "invalid"),
+            ):
+                metadata = {**META, group: {**META[group], field: declaration}}
+                message = (
+                    rf"invalid {label}"
+                    if reason == "invalid"
+                    else rf"{label} does not match"
+                )
+                with self.subTest(field=field, declaration=declaration):
+                    with self.assertRaisesRegex(ValueError, message):
+                        report("render", raw, metadata=metadata)
+                    with self.assertRaisesRegex(ValueError, message):
+                        perf.compare(before, {**after, "metadata": metadata}, 5)
 
     def test_render_rejects_bad_seeds_counts_nonfinite_and_mixed_builds(self):
         for field, value in (("seed", 1), ("spp", 9), ("wall_ms", float("nan"))):
@@ -255,6 +314,48 @@ class PerfReportTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 report(kind, raw)
+
+    def test_window_throughput_is_normalized_by_pointer_duration(self):
+        longer = WINDOW.replace(
+            "pointer_us=200",
+            "window_us=220 width=400 interop=1\nwindow_us=270 width=400 interop=1\npointer_us=300",
+        ).replace("window_us=250", "window_us=350")
+        before = report("editor-window", WINDOW)
+        after = report("editor-window", longer, commit="2")
+        self.assertEqual(after["captures"][0]["raw"], longer)
+        output = perf.compare(before, after, 0)
+        self.assertEqual(output["exceeded"], [])
+        metrics = output["metrics"]
+        self.assertNotIn("drag.delivered", metrics)
+        fps = metrics["drag.frames_per_second"]
+        self.assertEqual((fps["unit"], fps["direction"]), ("frames/s", "higher"))
+        self.assertEqual(fps["before"]["median"], 20_000)
+        self.assertEqual(fps["after"]["median"], 20_000)
+        self.assertEqual(metrics["drag.interval_p95_us"]["after"]["median"], 50)
+
+        slower = longer.replace("window_us=270 width=400 interop=1\n", "")
+        after = report("editor-window", slower, commit="2")
+        output = perf.compare(before, after, 5)
+        self.assertEqual(output["exceeded"], ["drag.frames_per_second"])
+        self.assertEqual(
+            output["metrics"]["drag.frames_per_second"]["regression_percent"], 25
+        )
+
+    def test_legacy_window_report_requests_collect_again(self):
+        saved = report("editor-window", WINDOW)
+        metrics = saved["observed"]["metrics"]
+        metrics.pop("drag.frames_per_second")
+        metrics["drag.delivered"] = {
+            "phase": "window-drag",
+            "unit": "frames",
+            "direction": "higher",
+            "values_by_capture": [[2]],
+            "statistics": perf.stats([2]),
+        }
+        with self.assertRaisesRegex(
+            ValueError, "rerun collect from the original captures"
+        ):
+            perf.compare(saved, report("editor-window", WINDOW, commit="2"), 5)
 
     def test_editor_logs_reject_failure_after_timing_records(self):
         for kind, raw, diagnostic in (

@@ -38,6 +38,10 @@ RGBE_HEADER = (
     "mtexels_s,fingerprint"
 )
 TIMINGS = ("load_ms", "setup_ms", "gas_ms", "ias_ms", "upload_ms", "first_ms")
+RENDER_DIGESTS = {
+    "artifacts": {"exe_sha256": "peanut", "ptx_sha256": "ptx"},
+    "inputs": {"scene_sha256": "scene", "hdr_sha256": "environment"},
+}
 CONTEXT = (
     "workload",
     "protocol",
@@ -237,6 +241,12 @@ def rgbe(raw: str) -> Capture:
     return cap
 
 
+def sha256(value: Any, label: str) -> str:
+    digest = text(value, label)
+    require(bool(re.fullmatch("[0-9a-fA-F]{64}", digest)), f"invalid {label}")
+    return digest.lower()
+
+
 def render(raw: str) -> Capture:
     report = obj(decode(raw), "render report")
     source = obj(report["inputs"], "render inputs")
@@ -244,9 +254,7 @@ def render(raw: str) -> Capture:
     for name in ("peanut", "ptx", "scene", "environment"):
         entry = obj(source[name], name)
         text(entry["path"], f"{name} path")
-        sha = text(entry["sha256"], f"{name} sha256")
-        require(bool(re.fullmatch("[0-9a-f]{64}", sha)), f"invalid {name} SHA256")
-        digests[name] = sha
+        digests[name] = sha256(entry["sha256"], f"{name} SHA256")
     settings = obj(report["settings"], "render settings")
     for key in ("width", "height", "samples", "reference", "runs", "warm", "bounces"):
         count(settings[key], key)
@@ -493,7 +501,13 @@ def editor_window(raw: str) -> Capture:
     require(len(motion) >= 2, "expected two or more width=400 updates during drag")
     cap = Capture(identity={"interop": modes.pop(), "full_width": full_width})
     cap.add("first_window_us", "startup-to-window", "us", times[:1])
-    cap.add("drag.delivered", "window-drag", "frames", [len(motion)], "higher")
+    cap.add(
+        "drag.frames_per_second",
+        "window-drag",
+        "frames/s",
+        [len(motion) * 1_000_000 / (end - start)],
+        "higher",
+    )
     cap.add(
         "drag.interval_p95_us",
         "window-drag",
@@ -583,6 +597,23 @@ def measure(kind: str, sources: list[dict[str, str]]) -> dict[str, Any]:
     }
 
 
+def check_render_digests(metadata: dict[str, Any], observed: dict[str, Any]) -> None:
+    for group, fields in RENDER_DIGESTS.items():
+        measured = (
+            observed["artifacts"]
+            if group == "artifacts"
+            else observed["identity"]["inputs"]
+        )
+        for key, source in fields.items():
+            if key in metadata[group]:
+                label = f"metadata.{group}.{key}"
+                claimed = sha256(metadata[group][key], label)
+                require(
+                    claimed == measured[source],
+                    f"{label} does not match measured {source} SHA256",
+                )
+
+
 def report(
     kind: str, commit: str, metadata: Any, sources: list[dict[str, str]]
 ) -> dict[str, Any]:
@@ -599,13 +630,16 @@ def report(
         text(metadata[key], key)
     for key in CONTEXT[3:]:
         obj(metadata[key], key)
+    observed = measure(kind, sources)
+    if kind == "render":
+        check_render_digests(metadata, observed)
     return {
         "version": VERSION,
         "kind": kind,
         "commit": commit.lower(),
         "metadata": metadata,
         "captures": sources,
-        "observed": measure(kind, sources),
+        "observed": observed,
     }
 
 
@@ -629,15 +663,29 @@ def compare(
         )
         require(
             encoded(saved) == encoded(rebuilt),
-            "report observations do not match raw captures",
+            "report observations do not match raw captures; "
+            "rerun collect from the original captures"
+            if saved["kind"] == "editor-window"
+            else "report observations do not match raw captures",
         )
     require(
         before["commit"] != after["commit"], "comparison requires two different commits"
     )
     require(before["kind"] == after["kind"], "capture formats differ")
     for key in CONTEXT[:-1]:
+        old_context, new_context = before["metadata"][key], after["metadata"][key]
+        if before["kind"] == "render" and key == "inputs":
+            # Replay already checked these claims. Normalize their spelling only.
+            fields = RENDER_DIGESTS["inputs"]
+            old_context, new_context = (
+                {
+                    name: value.lower() if name in fields else value
+                    for name, value in group.items()
+                }
+                for group in (old_context, new_context)
+            )
         require(
-            encoded(before["metadata"][key]) == encoded(after["metadata"][key]),
+            encoded(old_context) == encoded(new_context),
             f"metadata {key} differs",
         )
     left, right = before["observed"], after["observed"]

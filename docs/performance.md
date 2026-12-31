@@ -32,6 +32,10 @@ uv run --no-project python -B scripts/perf_report.py collect render --commit $sh
 | `editor-window` | [真实窗口](editor.md)日志，每份仅一次从视口内开始的右拖，保持相同轨迹和时长 |
 | `samples` | 有单位和方向的 JSON 样本，适用于构建、资产、内存和发行体积 |
 
+`render` 以 `baseline.json` 中的摘要识别文件，不依赖路径。若在 `context.json` 中填写 `inputs.scene_sha256`、`inputs.hdr_sha256`、`artifacts.exe_sha256` 或 `artifacts.ptx_sha256`，请使用 64 位十六进制摘要，大小写均可。采集和比较时，工具分别核对快照、环境、程序与 PTX 的摘要。省略某个键就不会核验这项声明；其他自定义键不会自动映射到文件。工具不重新读取二进制，也不能从摘要推断 Git 提交。
+
+`editor-window` 的 `drag.frames_per_second` 等于右键按下至松开之间的半分辨率更新数除以拖动秒数。`drag.interval_p95_us` 取这些更新的相邻时间差的 P95。两者记录窗口循环收到更新的节奏，不是显示器刷新率。对照时仍要控制轨迹和时长。旧报告若只记录了 `drag.delivered`，请用原始日志重新执行 `collect`。
+
 例如 `samples` 可以记录同一套构建协议下的不同指标。冷构建和增量构建、禁用缓存和热命中要分开。测 ZIP 时固定打包清单和压缩参数，峰值内存需说明测的是进程工作集、设备有效载荷还是整机占用。
 
 ```json
