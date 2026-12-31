@@ -367,6 +367,18 @@ add_cxflags("/utf-8", "/EHsc", "/W4")
 add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
 target_end()
 
+-- CPU loading, validation and environment sampling tables, without a GPU session.
+target("peanut-load-benchmark")
+set_default(false)
+set_kind("binary")
+set_languages("c++23")
+add_environment()
+add_files("src/rtx/ScenePacket.cpp", "test/studio/LoadBenchmark.cpp")
+add_includedirs("src/rtx")
+add_cxflags("/utf-8", "/EHsc", "/W4")
+add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+target_end()
+
 target("peanut-project-check")
 set_default(false)
 set_kind("binary")

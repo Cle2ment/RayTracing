@@ -198,6 +198,29 @@ EXR 保存未降噪的线性 RGB，单部件、无压缩、从上往下逐行写
 光照分项使用与主图相同的抖动路径，三项之和在浮点舍入范围内等于主图。
 边缘像素的中心标识不代表全部样本的覆盖率。
 
+## CPU 载入基线
+
+在同一台机器上用 Release 测量快照读取和 HDR 解码。这个目标不创建 GPU 会话。默认夹具有 262,144 个顶点、522,242 个三角形和一张 2048×1024 的环境贴图。生成器只写新目录；对比两个版本时复用同一份输入和同一个 `rt_rgbe` 设置。
+
+```powershell
+$inputDir = 'build/load-input'
+xmake f -m release --rt_cuda=detect --rt_rgbe=cpp -y
+xmake build peanut-load-benchmark
+python -B test/fixtures/load-benchmark/generate.py $inputDir
+& build/windows/x64/release/peanut-load-benchmark.exe "$inputDir/grid.rayscene" "$inputDir/sky.hdr" 7
+```
+
+CSV 中 `scene` 计入文件读取、分配和快照校验；`environment` 还包含采样表构建。每项第 0 次是本进程首次调用，不保证磁盘缓存为空。其余各次重新打开文件，比较中位数和范围。计时不含返回对象的销毁或指纹计算。`fingerprint` 覆盖网格位置、索引、材质槽、法线、切线、UV 以及环境纹素的 RGB、密度和别名表，便于发现计算差异，不能替代格式校验或完整图像对照。
+
+只测球体 CPU 时，用 `--rt_sphere_simd=zig` 构建 `peanut-spheres-golden`，运行时加 `--require-simd` 排除回退。以下端到端时间包含进程启动和写 PNG，不等同于内核时间：
+
+```powershell
+xmake f -m release --rt_sphere_simd=zig -y
+xmake build peanut-spheres-golden
+hyperfine --warmup 1 --runs 5 'build/windows/x64/release/peanut-spheres-golden.exe --require-simd --width 641 --height 361 --frames 25 --bounces 5 --output build/sphere-bench.png'
+xmake f -m release --rt_sphere_simd=detect -y
+```
+
 ## 网格渲染基线
 
 ```powershell
