@@ -131,8 +131,12 @@ uint32_t FindMemoryType(VkPhysicalDevice physicalDevice, uint32_t typeFilter, Vk
 }
 }
 
-VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height)
-    : m_Width(width), m_Height(height), m_Resources{Peanut::Application::GetDevice()},
+VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height) : VkCUDAInterop(width, height, {})
+{
+}
+
+VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height, NativeCalls calls)
+    : m_Width(width), m_Height(height), m_Calls(calls), m_Resources{Peanut::Application::GetDevice()},
       m_Queue(Peanut::Application::GetQueue()), m_QueueFamily(Peanut::Application::GetQueueFamily())
 {
     const auto size = GetBufferSize(width, height);
@@ -194,7 +198,11 @@ bool VkCUDAInterop::Release() noexcept
     {
         try
         {
-            Peanut::Application::SubmitResourceFree([resources = m_Resources] { resources.Destroy(); });
+            const auto destroy = [resources = m_Resources] { resources.Destroy(); };
+            if (m_Calls.defer)
+                m_Calls.defer(m_Calls.context, destroy);
+            else
+                Peanut::Application::SubmitResourceFree(destroy);
             return true;
         }
         catch (...)
@@ -413,7 +421,8 @@ VkResult VkCUDAInterop::WaitForSubmission() noexcept
     if (m_BufferState != BufferState::Pending)
         return VK_SUCCESS;
 
-    const auto result = vkWaitForFences(m_Resources.device, 1, &m_Resources.fence, VK_TRUE, UINT64_MAX);
+    const auto result = m_Calls.wait ? m_Calls.wait(m_Calls.context, m_Resources.device, m_Resources.fence)
+                                     : vkWaitForFences(m_Resources.device, 1, &m_Resources.fence, VK_TRUE, UINT64_MAX);
     if (result == VK_SUCCESS)
         m_BufferState = Next(m_BufferState, Event::Fence);
     return result;
@@ -475,7 +484,10 @@ void VkCUDAInterop::SubmitCommands(VkSemaphore wait)
     submit.pCommandBufferInfos = &commandInfo;
     submit.signalSemaphoreInfoCount = 1;
     submit.pSignalSemaphoreInfos = &signalInfo;
-    CheckVulkan(vkQueueSubmit2(m_Queue, 1, &submit, m_Resources.fence), "vkQueueSubmit2");
+    const auto result = m_Calls.submit
+                            ? m_Calls.submit(m_Calls.context, m_Queue, submit, m_Resources.fence, m_Resources.mapped)
+                            : vkQueueSubmit2(m_Queue, 1, &submit, m_Resources.fence);
+    CheckVulkan(result, "vkQueueSubmit2");
     m_BufferState = next;
 }
 

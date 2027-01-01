@@ -4,7 +4,13 @@
 #include <vulkan/vulkan.h>
 #include <cuda_runtime.h>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
+
+namespace studio::test
+{
+struct InteropAccess;
+}
 
 class VkCUDAInterop
 {
@@ -32,6 +38,19 @@ public:
     [[nodiscard]] VkResult WaitForSubmission() noexcept;
 
 private:
+    friend struct studio::test::InteropAccess;
+
+    // Per-instance native call overrides; ordinary construction uses the real calls.
+    struct NativeCalls
+    {
+        void* context = nullptr;
+        VkResult (*submit)(void*, VkQueue, const VkSubmitInfo2&, VkFence, void*) = nullptr;
+        VkResult (*wait)(void*, VkDevice, VkFence) noexcept = nullptr;
+        void (*defer)(void*, std::function<void()>&&) = nullptr;
+    };
+
+    VkCUDAInterop(uint32_t width, uint32_t height, NativeCalls calls);
+
     struct SharedSemaphore
     {
         VkSemaphore vulkan = VK_NULL_HANDLE;
@@ -65,6 +84,7 @@ private:
     bool Release() noexcept;
 
     uint32_t m_Width, m_Height;
+    const NativeCalls m_Calls;
     Resources m_Resources;
     VkQueue m_Queue;
     uint32_t m_QueueFamily;

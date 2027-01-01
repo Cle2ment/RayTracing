@@ -172,11 +172,14 @@ uv run --frozen --project scripts/golden python -B scripts/test_project.py "$bin
 
 ```powershell
 xmake build peanut-display-check
+& "$bin/peanut-display-check.exe" --interop-failures
 & "$bin/peanut-display-check.exe" "$data/reference.rayscene" "$data/environment.hdr"
 & "$bin/peanut-editor.exe" --timings "$data/double_instance.glb" "$data/environment.hdr"
 ```
 
-显示检查需要可用的图形桌面、CUDA/Vulkan 互操作和 OptiX 降噪。末尾可追加第二份不同的 `.rayscene`。
+`--interop-failures` 单独验证三个错误分支。测试在真实 CUDA 映射建立后模拟首次提交失败，确认构造失败不会留下映射。等待错误在真实栅栏完成后注入：可恢复的等待失败必须延迟释放，设备丢失则进入终止清理。测试不会让设备真正掉线。预期日志含提交错误 `-2`、等待错误 `-1` 和 `-4`，以退出码 0 和 `interop_failures=passed` 为准。不要把这份日志合入显示性能报告。
+
+正常显示检查需要可用的图形桌面、CUDA/Vulkan 互操作和 OptiX 降噪。末尾可追加第二份不同的 `.rayscene`。
 两份快照分别用离线渲染生成参考图，`offline_references_differ=1` 才能区分两幅图。
 测试还分别在 CUDA 发出就绪信号前后取消写入，确认未经同步的提交被拒绝。测试直接查询缓冲地址，验证析构后 CUDA 映射已解除，再继续呈现。
 测试注入首次显示失败、取消在途替换、交替提交两种传输方式，并在 8 次重载中记录可用显存。

@@ -19,12 +19,24 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
+
+namespace studio::test
+{
+struct InteropAccess
+{
+    using NativeCalls = VkCUDAInterop::NativeCalls;
+
+    static VkCUDAInterop Create(NativeCalls calls) { return VkCUDAInterop(1, 1, calls); }
+};
+}
 
 namespace
 {
@@ -211,6 +223,116 @@ void CheckInteropCancellation()
         }
         Check(!HasDeviceMapping(address), "Cancelled interop left a CUDA mapping alive");
     }
+}
+
+void ExpectInteropFailure(auto&& operation, std::string_view name, VkResult result)
+{
+    try
+    {
+        operation();
+    }
+    catch (const VkCUDAInterop::Unavailable&)
+    {
+        throw; // Display would treat this as a capability failure and read back.
+    }
+    catch (const std::runtime_error& error)
+    {
+        const auto expected = std::string(name) + " failed (VkResult " + std::to_string(result) + ")";
+        if (error.what() != expected)
+            throw;
+        std::cout << "Expected interop failure: " << error.what() << '\n';
+        return;
+    }
+    throw std::runtime_error("Non-capability interop failure did not propagate");
+}
+
+void CheckInteropConstructionFailure()
+{
+    using studio::test::InteropAccess;
+    CUdeviceptr address{};
+    InteropAccess::NativeCalls calls{};
+    calls.context = &address;
+    calls.submit = [](void* context, VkQueue, const VkSubmitInfo2&, VkFence, void* mapped)
+    {
+        auto& mappedAddress = *static_cast<CUdeviceptr*>(context);
+        mappedAddress = reinterpret_cast<CUdeviceptr>(mapped);
+        Check(mappedAddress && HasDeviceMapping(mappedAddress),
+              "Injected submit failure did not reach a live CUDA mapping");
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY; // Do not submit the command buffer.
+    };
+    ExpectInteropFailure([&] { (void)InteropAccess::Create(calls); }, "vkQueueSubmit2", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    Check(address != 0, "Submit failure injection was not reached");
+    Check(!HasDeviceMapping(address), "Failed interop construction left a CUDA mapping alive");
+}
+
+void CheckInteropPendingFailure(VkResult injected)
+{
+    using studio::test::InteropAccess;
+    struct Pending
+    {
+        VkResult injected;
+        unsigned injections{};
+        bool finished{};
+        std::function<void()> deferred{};
+
+        ~Pending() { Reap(); }
+
+        void Reap()
+        {
+            if (deferred)
+                std::exchange(deferred, nullptr)();
+        }
+    } pending{injected};
+
+    InteropAccess::NativeCalls calls{};
+    calls.context = &pending;
+    calls.wait = [](void* context, VkDevice device, VkFence fence) noexcept
+    {
+        auto& state = *static_cast<Pending*>(context);
+        // A failing test must not leave a driver command in flight when we
+        // simulate a wait error (especially device loss, which destroys now).
+        const auto real = vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+        if (real != VK_SUCCESS)
+            return real;
+        state.finished = true;
+        ++state.injections;
+        return state.injected;
+    };
+    calls.defer = [](void* context, std::function<void()>&& destroy)
+    {
+        auto& state = *static_cast<Pending*>(context);
+        if (state.finished)
+            state.deferred = std::move(destroy);
+        else
+            Peanut::Application::SubmitResourceFree(std::move(destroy)); // Unexpected real wait failure.
+    };
+
+    CUdeviceptr address{};
+    {
+        auto shared = InteropAccess::Create(calls);
+        address = reinterpret_cast<CUdeviceptr>(shared.GetCUDADevicePtr());
+        Check(HasDeviceMapping(address), "Missing mapped CUDA buffer before the pending wait failure");
+        ExpectInteropFailure([&] { shared.WaitBeforeCUDAWrite(nullptr); }, "vkWaitForFences", injected);
+    } // The queued deletion must not use the destroyed VkCUDAInterop object.
+    Check(pending.injections == 2, "Expected injected failures in both the CUDA acquire and pending cleanup waits");
+    if (injected == VK_ERROR_DEVICE_LOST)
+    {
+        Check(!pending.deferred && !HasDeviceMapping(address), "Device loss did not take the terminal cleanup path");
+        return;
+    }
+
+    Check(pending.deferred && HasDeviceMapping(address),
+          "Pending interop mapping did not survive until deferred cleanup");
+    pending.Reap();
+    Check(!HasDeviceMapping(address), "Deferred interop cleanup left a CUDA mapping alive");
+}
+
+void CheckInteropFailures()
+{
+    CheckInteropConstructionFailure();
+    CheckInteropPendingFailure(VK_ERROR_OUT_OF_HOST_MEMORY);
+    CheckInteropPendingFailure(VK_ERROR_DEVICE_LOST);
+    std::cout << "interop_failures=passed construction=unmapped pending=deferred device_lost=terminal\n";
 }
 
 void CheckPresentation(studio::Display& display, const studio::Preview& preview, const Linear& original)
@@ -580,11 +702,15 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
 
 int wmain(int argc, wchar_t** argv)
 {
-    const bool drop = argc >= 2 && std::wstring_view(argv[1]) == L"--drop";
-    if (drop ? (argc != 4 && argc != 5) : (argc != 3 && argc != 4))
+    const auto mode = argc >= 2 ? std::wstring_view(argv[1]) : std::wstring_view{};
+    const bool drop = mode == L"--drop";
+    const bool interopFailures = mode == L"--interop-failures";
+    const bool valid = interopFailures ? argc == 2 : drop ? argc == 4 || argc == 5 : argc == 3 || argc == 4;
+    if (!valid)
     {
         std::cerr << "Usage: <display-test> scene.rayscene environment.hdr [other.rayscene]\n"
-                  << "       <display-test> --drop SHA256 (project.peanut | model.glb environment.hdr)\n";
+                  << "       <display-test> --drop SHA256 (project.peanut | model.glb environment.hdr)\n"
+                  << "       <display-test> --interop-failures\n";
         return 2;
     }
     try
@@ -592,7 +718,12 @@ int wmain(int argc, wchar_t** argv)
         const auto initStart = Clock::now();
         Peanut::Application app({"Studio display check", 800, 600});
         ImGui::GetIO().IniFilename = nullptr;
-        if (drop)
+        if (interopFailures)
+        {
+            CheckCuda(cudaSetDevice(0), "cudaSetDevice");
+            CheckInteropFailures();
+        }
+        else if (drop)
         {
             std::string digest;
             for (const wchar_t c : std::wstring_view(argv[2]))
