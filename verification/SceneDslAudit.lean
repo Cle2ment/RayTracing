@@ -32,3 +32,8 @@ run_cmd do
 #print axioms SceneDsl.index_cells
 #print axioms SceneDsl.visits_cell
 #print axioms SceneDsl.no_alias
+#print axioms SceneDsl.light_grid_count
+#print axioms SceneDsl.light_grid_bounds
+#print axioms SceneDsl.light_receiver_id_ne
+#print axioms SceneDsl.light_index_unique
+#print axioms SceneDsl.light_id_bounds

@@ -136,6 +136,60 @@ def check_sphere_grid(doc: Gltf, side: int) -> None:
     )
 
 
+def check_light_grid(doc: Gltf, side: int) -> None:
+    label = f"light-grid {side}"
+    nodes = mesh_nodes(doc)
+    require(
+        [translation(node) for node in nodes]
+        == [(0, 0, 0), *((x, y, 1.5) for x, y, _ in grid_positions(side))],
+        f"{label}: expected a receiver followed by row-major emitters",
+    )
+    receiver, *lights = nodes
+    require(
+        len(doc["meshes"]) == 2
+        and receiver["mesh"] == 1
+        and {node["mesh"] for node in lights} == {0},
+        f"{label}: expected receiver mesh 1 and shared emitter mesh 0",
+    )
+    require(
+        receiver.get("rotation", [0, 0, 0, 1]) == [0, 0, 0, 1]
+        and receiver.get("scale") == [side] * 3,
+        f"{label}: incorrect receiver orientation or size",
+    )
+    require(
+        all(
+            node.get("rotation") in ([0, 1, 0, 0], [0, -1, 0, 0])
+            and node.get("scale") == [0.25] * 3
+            for node in lights
+        ),
+        f"{label}: incorrect emitter orientation or size",
+    )
+    a, b = primitive(doc, receiver), primitive(doc, lights[0])
+    require(
+        a["attributes"] == b["attributes"]
+        and a["indices"] == b["indices"]
+        and position_bounds(doc, a) == ([-0.5, -0.5, 0], [0.5, 0.5, 0]),
+        f"{label}: expected shared unit XY panel geometry",
+    )
+    require(
+        len(doc["materials"]) == 2 and (a["material"], b["material"]) == (1, 0),
+        f"{label}: expected receiver material 1 and emitter material 0",
+    )
+    for index, color, roughness, emission in (
+        (0, [0, 0, 0, 1], 1, [1, 0.85, 0.65]),
+        (1, [0.75, 0.75, 0.75, 1], 0.8, [0, 0, 0]),
+    ):
+        material = doc["materials"][index]
+        pbr = material["pbrMetallicRoughness"]
+        require(
+            pbr["baseColorFactor"] == color
+            and pbr["metallicFactor"] == 0
+            and pbr["roughnessFactor"] == roughness
+            and material["emissiveFactor"] == emission,
+            f"{label}: incorrect color, PBR, or emission for material {index}",
+        )
+
+
 def check_instancing(doc: Gltf) -> None:
     nodes = sorted(mesh_nodes(doc), key=translation)
     require(
@@ -232,6 +286,7 @@ def main() -> None:
         for preset, validate in (
             ("material-grid", check_material_grid),
             ("sphere-grid", lambda doc: check_sphere_grid(doc, 10)),
+            ("light-grid", lambda doc: check_light_grid(doc, 10)),
             ("instancing", check_instancing),
             ("area-light", check_area_light),
         ):
@@ -249,24 +304,38 @@ def main() -> None:
 
         existing = root / "material-grid" / "material-grid.glb"
         original = existing.read_bytes()
-        run(generator, "instancing", existing, cwd=root, reject=True)
-        require(existing.read_bytes() == original, "Existing GLB was modified")
-
-        for side in (1, 128):
-            path = root / f"sphere-grid-{side}" / "grid.glb"
-            data = generate(generator, path, "sphere-grid", str(side))
-            check_sphere_grid(gltf_json(data), side)
+        for preset in ("instancing", "light-grid"):
+            run(generator, preset, existing, cwd=root, reject=True)
+            require(
+                existing.read_bytes() == original,
+                f"{preset}: existing GLB was modified",
+            )
 
         invalid = root / "invalid.glb"
-        for preset, extra in (
-            ("unknown-preset", ()),
-            ("sphere-grid", ("0",)),
-            ("sphere-grid", ("129",)),
-            ("sphere-grid", ("3x",)),
-            ("sphere-grid", ("3", "extra")),
+        run(generator, "unknown-preset", invalid, cwd=root, reject=True)
+        require(not invalid.exists(), "unknown-preset: left an invalid output")
+        for preset, validate_grid in (
+            ("sphere-grid", check_sphere_grid),
+            ("light-grid", check_light_grid),
         ):
-            run(generator, preset, invalid, *extra, cwd=root, reject=True)
-            require(not invalid.exists(), f"{preset} {extra}: left an invalid output")
+            for side in (1, 128):
+                path = root / f"{preset}-{side}" / "grid.glb"
+                data = generate(generator, path, preset, str(side))
+                validate_grid(gltf_json(data), side)
+            for extra in (
+                ("0",),
+                ("129",),
+                ("3x",),
+                ("-1",),
+                ("+3",),
+                (" 3",),
+                ("18446744073709551617",),
+                ("3", "extra"),
+            ):
+                run(generator, preset, invalid, *extra, cwd=root, reject=True)
+                require(
+                    not invalid.exists(), f"{preset} {extra}: left an invalid output"
+                )
 
     print(
         "Scene DSL integration passed" + (" (including RTX sample)" if peanut else "")

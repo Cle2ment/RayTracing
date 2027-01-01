@@ -12,6 +12,7 @@ cabal test --offline
 $gen = cabal list-bin exe:peanut-scene-dsl
 & $gen material-grid metals.glb
 & $gen sphere-grid shared.glb 32
+& $gen light-grid panels.glb 8
 ```
 
 只有 GHC 时，也可以在同一目录运行 `runghc -isrc app/Main.hs area-light light.glb`。每次选择一个新文件名，父目录须已存在。不要并发写同一路径。
@@ -21,6 +22,7 @@ $gen = cabal list-bin exe:peanut-scene-dsl
 | `material-grid` | 5×5 个球。从左下角逐行排列，向右金属度增加，向上粗糙度增加，取值均为 0、0.25、0.5、0.75、1。 |
 | `area-light` | 正面朝 +Z 的漫反射面、朝 −Z 的暖色发光面，以及两者间的遮挡球。用黑色环境可隔离面光源。 |
 | `instancing` | 左、中两个球引用同一网格，右侧铜色球复用几何数据，但引用另一份材质。 |
+| `light-grid` | 一块朝 +Z、边长为 SIDE 的漫反射接收面，另有 SIDE² 块朝 −Z、边长 0.25 的暖色发光面。灯位于 z=1.5，中心间距为 1。默认 SIDE=10，范围 1–128。 |
 | `sphere-grid` | 单个网格和材质的实例阵列。可在文件名后给出每边数量，默认 10，范围 1–128。 |
 
 所有球均为八面体细分三次得到的三角网格，不是旧球体示例的解析球。glTF 按图元绑定材质，因此不同材质需要不同 mesh，但可以共用位置、法线和索引。这里不模拟 Studio 的实例编辑覆盖；导入 `instancing` 后可在编辑器中修改其中一个实例检查隔离性。

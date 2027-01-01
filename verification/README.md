@@ -61,7 +61,7 @@ python -B scripts/test_optix.py build/windows/x64/release/peanut.exe
 改动 `Audit.lean`、工具链、CI、观测顺序或对照数据时须独立复核。信任 Lean 内核和上述公理；
 编译器、驱动、硬件及测试程序不在证明范围内。差分测试不能证明所有 C++ / PTX 实现都满足模型。
 
-## 球体网格跨语言差分
+## 球体和面光源网格跨语言差分
 
 按 [Scene DSL](../tools/peanut-scene-dsl/README.md) 构建生成器和 Rust 资产编译器。回到仓库根目录，在已安装 Lake 和支持 C++20 的 `g++` 的环境中运行：
 
@@ -69,9 +69,9 @@ python -B scripts/test_optix.py build/windows/x64/release/peanut.exe
 uv run --no-project python -B scripts/verify_scene_dsl.py $gen $assets
 ```
 
-`$gen`、`$assets` 须为可执行文件的绝对路径。脚本构建并审计 [SceneDsl](SceneDsl.lean)，让 Haskell 生成 `sphere-grid` GLB，经 Rust 编译后由 C++ 的 `rt::LoadScene` 读取。逐行核对实例 ID、网格和材质引用、二倍平移坐标。负控把第一枚球移到第二枚球的位置；即使两层读取器都接受该文件，差分也必须检出。另测越界和非整数边长。
+`$gen`、`$assets` 须为可执行文件的绝对路径。脚本构建并审计 [SceneDsl](SceneDsl.lean)，让 Haskell 分别生成 `sphere-grid` 和 `light-grid` GLB，经 Rust 编译后由 C++ 的 `rt::LoadScene` 读取。逐行核对实例 ID、网格和材质引用、二倍平移坐标。负控把第一个网格元素移到第二个元素的位置，灯阵列的接收面保持原位；即使两层读取器都接受该文件，差分也必须检出。另测越界和非整数边长。
 
-Lean 证明边长 1–128 对应 1–16384 个实例、坐标界限与奇偶性、镜像对称和行优先索引的一一对应。[公理审计](SceneDslAudit.lean) 仅允许 `propext`。证明不覆盖 GLB 编解码、浮点运算或渲染，实际实现由差分抽查。
+Lean 证明边长 1–128 对应 1–16384 个网格元素、坐标界限与奇偶性、镜像对称和行优先索引的一一对应。光源场景还包括 ID 为 1 的接收面，灯从 ID 2 开始，总实例数为 2–16385。灯的高度在模型中以两倍坐标 3 表示。差分检查布局和引用，不检查法线、辐射强度或成像质量。[公理审计](SceneDslAudit.lean) 仅允许 `propext`。证明不覆盖 GLB 编解码、浮点运算或渲染，实际实现由差分抽查。
 
 ## 资产索引与场景不变量
 

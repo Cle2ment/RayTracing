@@ -1,4 +1,4 @@
-module Peanut.Presets (materialGrid, areaLight, instancing, sphereGrid) where
+module Peanut.Presets (materialGrid, areaLight, instancing, sphereGrid, lightGrid) where
 
 import Peanut.Geometry (Vec3 (..))
 import Peanut.Scene
@@ -9,12 +9,14 @@ black = LinearRGB 0 0 0
 matte :: Material
 matte = Material (LinearRGB 0.75 0.75 0.75) 0 0.8 black
 
--- Row-major, with the lower-left sphere first. The two grids deliberately
--- differ in material count: one sweeps parameters, the other measures reuse.
-grid :: Int -> (Int -> Int -> Material) -> Scene
-grid side material =
+emitter :: Material
+emitter = Material black 0 1 (LinearRGB 1 0.85 0.65)
+
+-- Row-major, with the lower-left object first.
+grid :: Int -> Float -> (Int -> Int -> Scene) -> Scene
+grid side z object =
   mconcat
-    [ translate (Vec3 (coord x) (coord y) 0) (sphere 0.4 (material x y))
+    [ translate (Vec3 (coord x) (coord y) z) (object x y)
     | y <- [0 .. side - 1],
       x <- [0 .. side - 1]
     ]
@@ -22,22 +24,30 @@ grid side material =
     coord i = fromIntegral i - fromIntegral (side - 1) / 2
 
 materialGrid :: Scene
-materialGrid = grid 5 $ \x y ->
-  matte {metallic = fromIntegral x / 4, roughness = fromIntegral y / 4}
+materialGrid = grid 5 0 $ \x y ->
+  sphere 0.4 matte {metallic = fromIntegral x / 4, roughness = fromIntegral y / 4}
 
 sphereGrid :: Int -> Either String Scene
-sphereGrid side
-  | side < 1 || side > 128 = Left "sphere-grid: SIDE must be between 1 and 128"
-  | otherwise = Right (grid side (\_ _ -> matte))
+sphereGrid side = boundedGrid "sphere-grid" side (grid side 0 (\_ _ -> sphere 0.4 matte))
+
+lightGrid :: Int -> Either String Scene
+lightGrid side =
+  boundedGrid "light-grid" side $
+    panel PositiveZ (fromIntegral side) matte
+      <> grid side 1.5 (\_ _ -> panel NegativeZ 0.25 emitter)
+
+boundedGrid :: String -> Int -> Scene -> Either String Scene
+boundedGrid name side scene
+  | side < 1 || side > 128 = Left (name ++ ": SIDE must be between 1 and 128")
+  | otherwise = Right scene
 
 areaLight :: Scene
 areaLight =
-  let emitter = Material black 0 1 (LinearRGB 1 0.85 0.65)
-   in mconcat
-        [ panel PositiveZ 4 matte,
-          translate (Vec3 1.1 0.6 1.6) (panel NegativeZ 1 emitter),
-          translate (Vec3 0 0 0.45) (sphere 0.4 matte)
-        ]
+  mconcat
+    [ panel PositiveZ 4 matte,
+      translate (Vec3 1.1 0.6 1.6) (panel NegativeZ 1 emitter),
+      translate (Vec3 0 0 0.45) (sphere 0.4 matte)
+    ]
 
 instancing :: Scene
 instancing =

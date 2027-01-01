@@ -106,5 +106,5 @@ jobs:
           lake-package-directory: verification
           auto-config: false
           use-github-cache: true
-      - name: Compare sphere-grid objects loaded by C++ with the Lean model
+      - name: Compare sphere and light grids loaded by C++ with the Lean model
         run: python3 -B scripts/verify_scene_dsl.py "$SCENE_DSL_GENERATOR" tools/peanut-assets/target/release/peanut-assets

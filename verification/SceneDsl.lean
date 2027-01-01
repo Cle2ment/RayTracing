@@ -88,4 +88,48 @@ theorem no_alias {side i j : Nat} (same : coordinates side i = coordinates side 
     i = i % side + side * (i / side) := (Nat.mod_add_div i side).symm
     _ = j := by rw [rx, ry, Nat.mod_add_div]
 
+structure LightGridInstance where
+  id : Nat
+  mesh : Nat
+  material : Nat
+  x2 : Int
+  y2 : Int
+  z2 : Int
+
+def lightReceiver : LightGridInstance := ⟨1, 1, 1, 0, 0, 0⟩
+
+def lightInstance (side index : Nat) : LightGridInstance :=
+  let (x, y) := coordinates side index
+  ⟨index + 2, 0, 0, x, y, 3⟩
+
+def lightGridInstances (side count : Nat) : List LightGridInstance :=
+  lightReceiver :: (List.range count).map (lightInstance side)
+
+theorem light_grid_count {side count : Nat} (accepted : countFor side = some count) :
+    (lightGridInstances side count).length = side * side + 1 := by
+  obtain ⟨_, _, rfl⟩ := (count_spec side count).mp accepted
+  simp [lightGridInstances]
+
+theorem light_grid_bounds {side count : Nat} (accepted : countFor side = some count) :
+    2 ≤ (lightGridInstances side count).length ∧
+      (lightGridInstances side count).length ≤ 16385 := by
+  obtain ⟨lo, hi⟩ := count_bounds accepted
+  simpa only [lightGridInstances, List.length_cons, List.length_map, List.length_range] using
+    And.intro (Nat.succ_le_succ lo) (Nat.succ_le_succ hi)
+
+theorem light_receiver_id_ne (side index : Nat) :
+    lightReceiver.id ≠ (lightInstance side index).id :=
+  Nat.ne_of_lt (Nat.succ_lt_succ (Nat.zero_lt_succ index))
+
+theorem light_index_unique {side i j : Nat}
+    (same : (lightInstance side i).id = (lightInstance side j).id) : i = j :=
+  Nat.add_right_cancel same
+
+theorem light_id_bounds {side count index : Nat} (valid : index < count) :
+    2 ≤ (lightInstance side index).id ∧
+      (lightInstance side index).id ≤ (lightGridInstances side count).length := by
+  refine ⟨Nat.succ_le_succ (Nat.succ_le_succ (Nat.zero_le index)), ?_⟩
+  rw [lightGridInstances, List.length_cons, List.length_map, List.length_range]
+  exact Nat.succ_le_succ (Nat.succ_le_of_lt valid)
+
 end SceneDsl

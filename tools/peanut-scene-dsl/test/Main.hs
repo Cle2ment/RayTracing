@@ -5,8 +5,8 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Either (isLeft)
 import GeometryTest (checkGeometry)
 import Peanut.Export.Gltf (encodeGlb)
-import Peanut.Geometry (Vec3 (..))
-import Peanut.Presets (areaLight, instancing, materialGrid, sphereGrid)
+import Peanut.Geometry (Shape (Panel), Vec3 (..))
+import Peanut.Presets (areaLight, instancing, lightGrid, materialGrid, sphereGrid)
 import Peanut.Scene
 import System.Exit (die)
 
@@ -39,6 +39,24 @@ main = do
   check "minimum grid" (fmap (map center) (sphereGrid 1 >>= validate) == Right [origin])
   -- Each built-in scene must encode without any external files or GPU.
   mapM_ checkGlb [materialGrid, areaLight, instancing]
+  checkLightGrid
+
+checkLightGrid :: IO ()
+checkLightGrid = do
+  check "invalid light grid bounds" (all (isLeft . lightGrid) [-1, 0, 129, maxBound])
+  check "maximum light grid" (fmap length (lightGrid 128 >>= validate) == Right 16385)
+  let origin = Vec3 0 0 0
+      matte = Material (LinearRGB 0.75 0.75 0.75) 0 0.8 (LinearRGB 0 0 0)
+      emitter = Material (LinearRGB 0 0 0) 0 1 (LinearRGB 1 0.85 0.65)
+      receiver side = Object Panel matte origin side PositiveZ
+      light x y = Object Panel emitter (Vec3 x y 1.5) 0.25 NegativeZ
+  check "minimum light grid" $
+    (lightGrid 1 >>= validate) == Right [receiver 1, light 0 0]
+  check "light grid receiver and row-major emitters" $
+    (lightGrid 2 >>= validate)
+      == Right [receiver 2, light (-0.5) (-0.5), light 0.5 (-0.5), light (-0.5) 0.5, light 0.5 0.5]
+  scene <- either die pure (lightGrid 10)
+  checkGlb scene
 
 checkGlb :: Scene -> IO ()
 checkGlb scene = do
