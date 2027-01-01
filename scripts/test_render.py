@@ -338,6 +338,7 @@ def verify_tile_storage(exe: Path, scene: Path, black: Path, directory: Path) ->
     # Keep the entire frame in one tile for both runs. Only the second run
     # needs persistent double-precision RGB and three RGB AOV sums.
     peaks = []
+    workspaces = []
     for batch in ("2", "1"):
         result = run(
             exe,
@@ -363,7 +364,32 @@ def verify_tile_storage(exe: Path, scene: Path, black: Path, directory: Path) ->
             if line.startswith("BENCH ")
         ]
         peaks.append(metrics["peak_bytes"])
-    if peaks[1] - peaks[0] != 128 * 128 * (3 + 9) * 8:
+        memory = metrics["device_memory"]
+        parts = (
+            "geometry",
+            "gas",
+            "ias",
+            "material",
+            "texture",
+            "environment",
+            "emitter",
+            "pipeline",
+            "frame",
+            "workspace",
+        )
+        if any(type(v) is not int or v < 0 for v in memory.values()):
+            raise ValueError(f"invalid device memory counter: {memory}")
+        resident = sum(memory[f"{key}_bytes"] for key in parts)
+        if not (
+            resident == memory["resident_bytes"] <= metrics["peak_bytes"]
+            and memory["accel_build_temporary_peak_bytes"] > 0
+            and memory["texture_bytes"] == 0
+            and all(memory[f"{key}_bytes"] for key in parts if key != "texture")
+        ):
+            raise ValueError(f"inconsistent device memory accounting: {metrics}")
+        workspaces.append(memory["workspace_bytes"])
+    extra = 128 * 128 * (3 + 9) * 8
+    if peaks[1] - peaks[0] != extra or workspaces[1] - workspaces[0] != extra:
         raise ValueError(f"unexpected single/multi-batch tile storage: {peaks}")
 
 

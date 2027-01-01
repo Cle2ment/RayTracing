@@ -35,7 +35,7 @@ public:
             throw std::runtime_error("Invalid material AOV");
         return material;
     }
-    [[nodiscard]] size_t AccumulateStorage(double& uploadMs) const;
+    void AccumulateStorage(TraceMetrics& metrics) const;
 
 private:
     struct CudaImage

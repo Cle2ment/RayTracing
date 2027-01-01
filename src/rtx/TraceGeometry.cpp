@@ -29,7 +29,6 @@ OptixTraversableHandle TraceGeometry::Build(const OptixBuildInput& input, Buffer
     OPTIX(optixAccelComputeMemoryUsage(m_Context, &options, &input, 1, &sizes));
     Buffer scratch;
     scratch.Reserve(sizes.tempSizeInBytes);
-    const size_t oldCapacity = storage.capacity;
     storage.Reserve(sizes.outputSizeInBytes);
 
     OptixTraversableHandle handle{};
@@ -46,9 +45,11 @@ OptixTraversableHandle TraceGeometry::Build(const OptixBuildInput& input, Buffer
     {
         metrics.gasMs += elapsed;
         ++metrics.gasBuilds;
+        m_GasBytes += storage.capacity; // Each mesh GAS is built once.
     }
-    m_ResidentBytes += storage.capacity - oldCapacity;
-    m_PeakBytes = std::max(m_PeakBytes, m_ResidentBytes + temporaryBytes + scratch.capacity);
+    const size_t buildBytes = temporaryBytes + scratch.capacity;
+    m_BuildTemporaryPeakBytes = std::max(m_BuildTemporaryPeakBytes, buildBytes);
+    m_PeakBytes = std::max(m_PeakBytes, GeometryBytes() + GasBytes() + IasBytes() + buildBytes);
     return handle;
 }
 
@@ -78,7 +79,7 @@ void TraceGeometry::BuildMesh(const Mesh& mesh, MeshGas& storage, TraceMetrics& 
     array.numIndexTriplets = static_cast<unsigned>(mesh.triangles.size());
     array.flags = &flags;
     array.numSbtRecords = 1;
-    m_ResidentBytes += storage.positions.capacity + storage.triangles.capacity;
+    m_MeshBytes += storage.positions.capacity + storage.triangles.capacity;
     metrics.uploadMs += storage.positions.uploadMs + storage.triangles.uploadMs;
     storage.handle = Build(geometry, storage.gas, 0, metrics);
     storage.geometry = {reinterpret_cast<const Vec3*>(storage.positions.data),
@@ -119,7 +120,6 @@ void TraceGeometry::BuildScene(std::span<const Mesh> meshes, std::span<const Ins
         dst.visibilityMask = 0xff;
         dst.traversableHandle = storage.handle;
     }
-    const size_t oldCapacity = m_Geometries.capacity;
     m_Geometries.Upload(instanceGeometries.data(), instanceGeometries.size() * sizeof(ProbeGeometry));
     Buffer uploaded;
     uploaded.Upload(descriptors.data(), descriptors.size() * sizeof(OptixInstance));
@@ -128,7 +128,6 @@ void TraceGeometry::BuildScene(std::span<const Mesh> meshes, std::span<const Ins
     world.instanceArray.instances = uploaded.data;
     m_InstanceCount = static_cast<unsigned>(instances.size());
     world.instanceArray.numInstances = m_InstanceCount;
-    m_ResidentBytes += m_Geometries.capacity - oldCapacity;
     metrics.uploadMs += m_Geometries.uploadMs + uploaded.uploadMs;
     m_Scene = Build(world, m_Ias, uploaded.capacity, metrics);
 }
