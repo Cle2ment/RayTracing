@@ -241,6 +241,46 @@ def check_convergence(
         raise ValueError(f"higher SPP did not reduce the multi-seed error: {rms}")
 
 
+def verify_light_strata(compiler: Path, exe: Path, directory: Path) -> None:
+    # At 2 SPP one of two equal panels faces the receiver. For longer
+    # prefixes the first two panels together have one panel's average
+    # power. They occupy (1 + 1/1024)/N of the CDF, not 2/N as they would
+    # under uniform index selection. The fixed seed avoids the narrow fringe.
+    black = directory / "black.hdr"
+    half = 1 / 256
+    receiver = Quad(0, 0, 0.5, material(WHITE))
+    for count in (2, 4, 8, 16):
+        powers = [0.5] * count
+        if count >= 4:
+            powers[:4] = [0.25, 0.25, 0.75, 0.75]
+        visible = 1 if count == 2 else 2
+        panels = [
+            Quad(
+                i / 32,
+                1,
+                half,
+                material(BLACK, emissiveFactor=(p, p, p)),
+                down=i < visible,
+            )
+            for i, p in enumerate(powers)
+        ]
+        source = make_scene(directory, f"strata-{count}", receiver, *panels)
+        packet = source.with_suffix(".rayscene")
+        compile_packet(compiler, source, packet)
+        rgb = render(
+            exe, packet, black, directory / f"prefix-{count}", spp=count, batch=3
+        )
+        # Each prefix visits the visible interval once. These tiny panels at unit
+        # distance are nearly normal to the ray: use the normal-incidence GGX
+        # limit from the quadrature below, with ample margin for jitter.
+        expected = (0.96**2 + 0.04 / 4) * (2 * half) ** 2 * 0.5 / math.pi
+        if any(abs(channel / expected - 1) > 0.01 for channel in rgb):
+            raise ValueError(
+                f"{count} SPP: expected one visible light sample, got {rgb}"
+            )
+    print("Stratified light prefixes: 2, 4, 8 and 16 SPP passed")
+
+
 def verify(compiler: Path, exe: Path, directory: Path) -> None:
     packets = {}
     for name, source in make_fixtures(directory).items():
@@ -353,6 +393,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("assets", type=Path)
     parser.add_argument("peanut", type=Path)
+    parser.add_argument("--require-stratified", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         verify(args.assets.resolve(), args.peanut.resolve(), Path(tmp))
+        if args.require_stratified:
+            verify_light_strata(args.assets.resolve(), args.peanut.resolve(), Path(tmp))

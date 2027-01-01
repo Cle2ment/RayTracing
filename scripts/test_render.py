@@ -371,7 +371,7 @@ def verify_tiling(exe: Path, scene: Path, black: Path, directory: Path) -> None:
     # 65² crosses the 4096-pixel launch limit only at the larger batch size.
     images = []
     for batch in ("32", "16"):
-        output = directory / f"batch-{batch}.exr"
+        output = directory / f"{scene.stem}-batch-{batch}.exr"
         success(
             run(
                 exe,
@@ -453,6 +453,7 @@ def verify(compiler: Path, exe: Path, directory: Path) -> None:
         compile_packet(compiler, fixtures[layer], packet)
         verify_scattering(exe, packet, black, layer)
     verify_tiling(exe, scene, black, directory)
+    verify_tiling(exe, fixtures["direct"].with_suffix(".rayscene"), black, directory)
     verify_tile_storage(exe, scene, black, directory)
     verify_rejections(exe, scene, black, directory)
     print(
