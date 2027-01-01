@@ -120,7 +120,7 @@ cargo +stable clippy --manifest-path tools/peanut-assets/Cargo.toml --locked --a
 
 ## 回归检查
 
-下面四项检查不需要 RTX。`peanut-preview-check` 用虚拟时钟交错触发 128 次候选加载，验证过期结果、回滚失败和重试都不能让未呈现的修订进入保存流程。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
+下面四项检查不需要 RTX。`peanut-workspace-check` 直接调用编辑命令，验证对象选择、手势合并、锁定、撤销重做和失败回滚，不加载窗口或 ImGui。`peanut-preview-check` 用虚拟时钟交错触发 128 次候选加载，验证过期结果、回滚失败和重试都不能让未呈现的修订进入保存流程。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
 
 ```powershell
 $bin = 'build/windows/x64/release'

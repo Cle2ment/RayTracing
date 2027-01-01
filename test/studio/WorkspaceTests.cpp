@@ -1,5 +1,7 @@
-#include "../../src/project/History.h"
+#include "../../src/editor/EditorEdits.h"
+#include "../../src/editor/EditorState.h"
 #include "../../src/editor/ViewportInput.h"
+#include "../../src/project/History.h"
 #include "../../src/project/Workspace.h"
 
 #include <cmath>
@@ -489,6 +491,163 @@ void CheckHistoryCapacity()
     Check(!history.CanRedo(), "History exceeded redo capacity");
 }
 
+studio::Actions TraverseHistory(studio::EditorEdits& edits, bool undo, bool motion = false)
+{
+    studio::Actions actions;
+    actions.undo = undo;
+    actions.redo = !undo;
+    actions.motion = motion;
+    edits.ApplyHistory(actions);
+    return actions;
+}
+
+void CheckEditorCommands()
+{
+    studio::EditorState state;
+    studio::History history;
+    studio::EditorEdits edits(state, history);
+    auto workspace = studio::Workspace::From(Scene());
+    edits.Bind(&workspace);
+    Check(state.scene == &workspace && state.scene->Selected()->object.id == kFirst, "Editor did not bind scene");
+    edits.SelectSlot(2);
+    edits.SelectSlot(3);
+    Check(workspace.slot == 2, "Editor selected an invalid material slot");
+    edits.Select(2);
+    Check(workspace.selected == 2 && workspace.slot == 0 && !history.Dirty(), "Selection changed history or slot");
+    edits.Select(0);
+    studio::Actions actions;
+    Check(!edits.Duplicate(actions) && !actions.render && !history.CanUndo(), "Unselected object was edited");
+    edits.Select(kFirst);
+
+    const auto oldName = workspace.Selected()->name;
+    Check(edits.Rename("A", {11, true}, actions), "Editor rejected rename");
+    edits.EndFrame(11, actions);
+    Check(edits.Rename("A tree", {11, false}, actions), "Editor dropped final rename input");
+    edits.EndFrame(0, actions);
+    Check(!actions.render && !actions.motion && !actions.sceneChanged, "Rename invalidated the preview");
+    const auto undoName = TraverseHistory(edits, true);
+    Check(workspace.Selected()->name == oldName && !history.CanUndo() && !undoName.render && !undoName.sceneChanged,
+          "Rename was not one preview-free step");
+    const auto redoName = TraverseHistory(edits, false);
+    Check(workspace.Selected()->name == "A tree" && !redoName.render && !redoName.sceneChanged,
+          "Redo rename changed the preview");
+
+    constexpr studio::EditorEdits::Gesture move{17, true, true};
+    Check(edits.SetPosition({12, 6, 7}, move, actions), "Editor did not begin the position gesture");
+    edits.EndFrame(move.token, actions);
+    actions = {};
+    edits.EndFrame(move.token, actions); // Holding the field without changes must keep the group open.
+    Check(edits.SetPosition({14, 6, 7}, move, actions) && workspace.Selected()->position[0] == 14 && actions.render &&
+              actions.motion && actions.sceneChanged,
+          "Live transform did not update the workspace and request motion");
+    edits.EndFrame(0, actions);
+    const auto undoMove = TraverseHistory(edits, true, true);
+    Check(workspace.Selected()->position[0] == 5 && undoMove.render && undoMove.sceneChanged && !undoMove.motion,
+          "Undo position did not restore the group with a full render");
+    const auto redoMove = TraverseHistory(edits, false);
+    Check(workspace.Selected()->position[0] == 14 && redoMove.render && redoMove.sceneChanged,
+          "Redo position did not restore the group");
+
+    actions = {};
+    Check(edits.SetRotation({0, 90, 0}, {}, actions) && workspace.Selected()->rotation[1] == 90 &&
+              edits.SetScale(2, {}, actions) && workspace.Selected()->scale == 2 && actions.render &&
+              actions.sceneChanged && !actions.motion,
+          "Atomic transforms did not request a full render");
+    edits.SelectSlot(2);
+    actions = {};
+    Check(edits.Duplicate(actions) && workspace.selected != kFirst && workspace.Selected()->sourceId == kFirst &&
+              workspace.slot == 0 && actions.render && actions.sceneChanged && !actions.motion,
+          "Duplicate did not select the copy and mark a scene change");
+    const auto copy = workspace.selected;
+    auto material = workspace.Material();
+    material.roughness = .25f;
+    actions = {};
+    Check(edits.SetMaterial(material, {19, true, true}, actions) && workspace.Material().roughness == .25f &&
+              workspace.Material().textures[0].image == 0 && actions.render && actions.sceneChanged && actions.motion,
+          "Material command lost texture or render flags");
+    Check(TraverseHistory(edits, true).render && workspace.selected == copy && workspace.Material().roughness == .75f,
+          "Undo material did not restore copy factors");
+    Check(TraverseHistory(edits, true).render && workspace.selected == kFirst && workspace.slot == 2,
+          "Undo duplicate did not restore selection and slot");
+}
+
+void CheckEditorGestureBoundaries()
+{
+    auto workspace = studio::Workspace::From(Scene());
+    studio::EditorState state;
+    studio::History history;
+    studio::EditorEdits edits(state, history);
+    edits.Bind(&workspace);
+    constexpr studio::EditorEdits::Gesture drag{5, true, true};
+    studio::Actions actions;
+    Check(edits.SetScale(2, drag, actions), "Scale gesture did not start");
+    edits.EndFrame(drag.token, actions);
+    actions = {};
+    actions.save = true;
+    edits.EndFrame(drag.token, actions);
+    actions = {};
+    Check(edits.SetScale(3, drag, actions), "Scale gesture did not restart after save");
+    edits.EndFrame(0, actions); // Edited item no longer visible or focused.
+    actions = {};
+    Check(edits.SetScale(4, drag, actions), "Scale gesture did not restart after focus loss");
+    state.loading = true;
+    edits.BeginFrame();
+    edits.Select(2);
+    edits.SelectSlot(1);
+    const auto lockedUndo = TraverseHistory(edits, true);
+    const auto lockedRedo = TraverseHistory(edits, false);
+    actions = {};
+    Check(!edits.Rename("Locked", drag, actions) && !edits.Duplicate(actions) && !edits.SetScale(5, drag, actions) &&
+              !actions.render && !lockedUndo.render && !lockedRedo.render && workspace.selected == kFirst &&
+              workspace.slot == 0 && workspace.Selected()->scale == 4,
+          "Locked editor accepted a command");
+    state.loading = false;
+    Check(edits.SetScale(5, drag, actions), "Scale gesture did not restart after unlock");
+    ++state.document;
+    edits.Bind(&workspace); // A replacement can reuse the prior workspace address.
+    Check(edits.SetScale(6, drag, actions), "Scale gesture did not restart after bind");
+    for (int scale = 5; scale >= 1; --scale)
+    {
+        const auto undo = TraverseHistory(edits, true);
+        Check(undo.render && workspace.Selected()->scale == scale, "A gesture crossed a frame or document boundary");
+    }
+    edits.Bind(nullptr);
+    Check(!state.scene && !edits.SetScale(3, drag, actions), "Editor still wrote after unbinding");
+}
+
+void CheckEditorRollback()
+{
+    auto workspace = studio::Workspace::From(Scene());
+    studio::EditorState state;
+    studio::History history;
+    studio::EditorEdits edits(state, history);
+    edits.Bind(&workspace);
+
+    studio::Actions actions;
+    Check(edits.SetScale(2, {}, actions) && TraverseHistory(edits, true).render && history.CanRedo(),
+          "Expected a redo branch before failed edit");
+    constexpr studio::EditorEdits::Gesture drag{5, true, true};
+    Check(edits.SetScale(3, drag, actions), "Scale drag failed before rollback");
+    edits.EndFrame(drag.token, actions);
+    actions = {};
+    actions.motion = true;
+    Check(!edits.SetScale(0, drag, actions) && !state.error.empty() && workspace.Selected()->scale == 1 &&
+              !history.Dirty() && !history.CanUndo() && history.CanRedo() && actions.render && actions.sceneChanged &&
+              !actions.motion,
+          "Failed drag did not roll back the whole group and request a full render");
+    Check(TraverseHistory(edits, false).render && workspace.Selected()->scale == 2, "Failed drag discarded redo");
+
+    Check(edits.SetPosition({std::numeric_limits<float>::max(), 6, 7}, {}, actions), "Could not set far position");
+    const auto framing = workspace.framing;
+    state.error.clear();
+    actions = {};
+    Check(!edits.Duplicate(actions) && !state.error.empty() && !actions.render && !actions.sceneChanged &&
+              workspace.instances.size() == 2 && workspace.framing == framing && workspace.selected == kFirst,
+          "Workspace exception escaped or changed a previously committed value");
+    Check(TraverseHistory(edits, true).render && workspace.Selected()->position[0] == 5,
+          "Failed duplicate left an undo step");
+}
+
 void CheckViewportOrbit()
 {
     using namespace studio::viewport;
@@ -668,6 +827,9 @@ int main()
         CheckHistoryWorkspace();
         CheckHistoryCancel();
         CheckHistoryCapacity();
+        CheckEditorCommands();
+        CheckEditorGestureBoundaries();
+        CheckEditorRollback();
         CheckViewportOrbit();
         CheckViewportPicking();
         std::cout << "Viewport input tests passed\n";

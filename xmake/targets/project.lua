@@ -23,7 +23,7 @@ target("peanut-workspace-check")
 set_default(false)
 set_kind("binary")
 set_languages("c++23")
-add_files("../../src/project/Workspace.cpp", "../../test/studio/WorkspaceTests.cpp")
+add_files("../../src/project/Workspace.cpp", "../../src/editor/EditorEdits.cpp", "../../test/studio/WorkspaceTests.cpp")
 if is_plat("windows") then
     add_cxflags("/utf-8", "/EHsc", "/W4")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")

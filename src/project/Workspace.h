@@ -56,6 +56,7 @@ struct Workspace
     static Workspace From(const rt::ScenePacket& packet);
     // Null if unselected; pointers must be reacquired after Duplicate().
     Instance* Selected();
+    const Instance* Selected() const { return Find(selected); }
     void Select(uint64_t id);
     void Duplicate();
     std::size_t ImportedMaterials() const { return m_ImportedMaterials; }
