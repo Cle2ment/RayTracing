@@ -826,6 +826,30 @@ void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr, co
     Finish(preview, settings);
     Check(preview.Metrics().lightBuilds == 3, "Moving the emitter did not update lights");
 
+    const auto litFrame = preview.Frame();
+    const auto litMetrics = preview.Metrics();
+    local.emissive = {};
+    current.SetMaterial(local);
+    preview.Request();
+    Finish(preview, settings);
+    Check(preview.Frame().beauty.size() == litFrame.beauty.size() &&
+              std::memcmp(preview.Frame().beauty.data(), litFrame.beauty.data(),
+                          litFrame.beauty.size() * sizeof(rt::Vec3)) != 0,
+          "Disabling emission did not change the linear frame");
+    Check(preview.Metrics().lightBuilds == litMetrics.lightBuilds + 1,
+          "Removing the last edited emitter left the previous light table active");
+
+    local.emissive = {2, 1, 0};
+    current.SetMaterial(local);
+    preview.Request();
+    Finish(preview, settings);
+    const auto relit = preview.Metrics();
+    Check(relit.lightBuilds == litMetrics.lightBuilds + 2 && relit.materialUploads == litMetrics.materialUploads + 2 &&
+              relit.textureUploads == litMetrics.textureUploads && relit.iasBuilds == litMetrics.iasBuilds &&
+              relit.gasBuilds == litMetrics.gasBuilds && relit.skyUploads == litMetrics.skyUploads,
+          "Toggling emission must update only materials and lights");
+    CheckFrame(preview.Frame(), litFrame);
+
     settings.zoom = 0;
     preview.Motion();
     Check(!preview.Update(settings), "Expected pending invalid orbit");

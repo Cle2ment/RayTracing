@@ -1,232 +1,17 @@
 #include "TraceSession.h"
 #include "TracePipeline.h"
 #include "TraceGeometry.h"
+#include "TraceShading.h"
 #include "EnvironmentMap.h"
-#include "TriangleLights.h"
 #include "LaunchParams.h"
 #include "PixelIndex.h"
 #include "SceneTrace.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <stdexcept>
-#include <unordered_map>
-
-namespace
-{
-using rt::detail::Buffer;
-using rt::detail::Clock;
-using rt::detail::Milliseconds;
-using rt::detail::Release;
-
-struct CudaImage
-{
-    CUarray array{};
-    CUtexObject handle{};
-    double uploadMs{};
-    size_t bytes{};
-
-    CudaImage() = default;
-    CudaImage(const CudaImage&) = delete;
-    CudaImage& operator=(const CudaImage&) = delete;
-
-    ~CudaImage()
-    {
-        if (handle)
-            Release(cuTexObjectDestroy(handle), "cuTexObjectDestroy");
-        if (array)
-            Release(cuArrayDestroy(array), "cuArrayDestroy");
-    }
-
-    void Upload(const rt::Texture& image)
-    {
-        CUDA_ARRAY_DESCRIPTOR desc{};
-        desc.Width = image.width;
-        desc.Height = image.height;
-        desc.Format = image.bits == 8 ? CU_AD_FORMAT_UNSIGNED_INT8 : CU_AD_FORMAT_UNSIGNED_INT16;
-        desc.NumChannels = 4;
-        CUDA(cuArrayCreate(&array, &desc));
-        CUDA_MEMCPY2D copy{};
-        copy.srcMemoryType = CU_MEMORYTYPE_HOST;
-        copy.srcHost = image.pixels.data();
-        copy.srcPitch = image.width * 4 * (image.bits / 8);
-        copy.dstMemoryType = CU_MEMORYTYPE_ARRAY;
-        copy.dstArray = array;
-        copy.WidthInBytes = copy.srcPitch;
-        copy.Height = image.height;
-        bytes = copy.srcPitch * copy.Height;
-        const auto start = Clock::now();
-        CUDA(cuMemcpy2D(&copy));
-        uploadMs = Milliseconds(start);
-
-        // One point-sampled array per image. Wrap and color space belong to the binding.
-        CUDA_RESOURCE_DESC resource{};
-        resource.resType = CU_RESOURCE_TYPE_ARRAY;
-        resource.res.array.hArray = array;
-        CUDA_TEXTURE_DESC sampler{};
-        sampler.addressMode[0] = sampler.addressMode[1] = CU_TR_ADDRESS_MODE_CLAMP;
-        sampler.filterMode = CU_TR_FILTER_MODE_POINT;
-        CUDA(cuTexObjectCreate(&handle, &resource, &sampler, nullptr));
-    }
-};
-
-template <typename T> const T* UploadTable(Buffer& buffer, const std::vector<T>& values)
-{
-    if (values.empty())
-        return nullptr;
-    buffer.Upload(values.data(), values.size() * sizeof(T));
-    return reinterpret_cast<const T*>(buffer.data);
-}
-
-float Handedness(const rt::Transform& m)
-{
-    const double a = m[0], b = m[1], c = m[2];
-    const double d = m[4], e = m[5], f = m[6];
-    const double g = m[8], h = m[9], i = m[10];
-    return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0 ? -1.0f : 1.0f;
-}
-
-struct MaterialResources
-{
-    std::unordered_map<unsigned, CudaImage> images;
-    Buffer instances, vertices, slots, overrides, materials, samples;
-    rt::MaterialTable table{};
-    std::unordered_map<unsigned, rt::MaterialInstance> bases;
-    std::vector<unsigned> defaults;
-    std::vector<rt::MaterialOverride> uploadedOverrides;
-    unsigned fallback = rt::kNone;
-
-    rt::DeviceMaterial Pack(const rt::ScenePacket& scene, const rt::Material& src, rt::TraceMetrics& metrics)
-    {
-        const auto& c = src.baseColor;
-        rt::DeviceMaterial dst{{c[0], c[1], c[2]},
-                               c[3],
-                               src.metallic,
-                               src.roughness,
-                               src.emissive,
-                               src.normalScale,
-                               src.occlusionStrength,
-                               src.alphaCutoff,
-                               src.alphaMode,
-                               src.doubleSided,
-                               {}};
-        for (size_t i = 0; i < src.textures.size(); ++i)
-        {
-            const auto& binding = src.textures[i];
-            if (binding.image == rt::kNone)
-                continue;
-            const auto& image = scene.images.at(binding.image);
-            auto [it, inserted] = images.try_emplace(binding.image);
-            if (inserted)
-            {
-                it->second.Upload(image);
-                ++metrics.textureUploads;
-            }
-            dst.textures[i] = {it->second.handle, image.width, image.height, binding.wrapS, binding.wrapT, binding.mag};
-        }
-        return dst;
-    }
-
-    void UploadMaterials(const rt::ScenePacket& scene, rt::TraceMetrics& metrics)
-    {
-        if (scene.materials.size() >= rt::kNone)
-            throw std::invalid_argument("Invalid material count");
-        const unsigned count = static_cast<unsigned>(scene.materials.size());
-        for (unsigned index : defaults)
-            if (index != rt::kNone && index >= count)
-                throw std::invalid_argument("Invalid default material index");
-        std::vector<rt::DeviceMaterial> packed;
-        packed.reserve(scene.materials.size() + 1);
-        for (const auto& material : scene.materials)
-        {
-            if (material.alphaMode == 2)
-                throw std::invalid_argument("BLEND is not supported by the GPU material pass");
-            packed.push_back(Pack(scene, material, metrics));
-        }
-        rt::Material defaultMaterial;
-        defaultMaterial.metallic = defaultMaterial.roughness = 1;
-        packed.push_back(Pack(scene, defaultMaterial, metrics));
-        table.materials = UploadTable(materials, packed);
-        ++metrics.materialUploads;
-        if (fallback == rt::kNone ||
-            (fallback != count && std::find(defaults.begin(), defaults.end(), rt::kNone) != defaults.end()))
-        {
-            auto resolved = defaults;
-            std::replace(resolved.begin(), resolved.end(), rt::kNone, count);
-            table.slots = UploadTable(slots, resolved);
-        }
-        fallback = count;
-    }
-
-    void UploadVertices(const rt::ScenePacket& scene)
-    {
-        std::vector<rt::VertexAttributes> attributes;
-        for (const auto& obj : scene.objects)
-        {
-            auto [it, inserted] = bases.try_emplace(obj.mesh);
-            if (!inserted)
-                continue;
-            auto& base = it->second;
-            base.vertices = static_cast<unsigned>(attributes.size());
-            base.slots = static_cast<unsigned>(defaults.size());
-            attributes.resize(attributes.size() + scene.meshes.at(obj.mesh).positions.size());
-            for (const auto& part : scene.surfaces.at(obj.mesh))
-            {
-                defaults.push_back(part.material);
-                auto* dst = attributes.data() + base.vertices + part.firstVertex;
-                // glTF: a primitive without normals uses flat shading and ignores supplied tangents.
-                for (size_t i = 0; i < part.normals.size(); ++i)
-                {
-                    dst[i].normal = part.normals[i];
-                    if (part.tangents.empty())
-                        continue;
-                    const auto& t = part.tangents[i];
-                    dst[i].tangent = {t[0], t[1], t[2]};
-                    dst[i].sign = t[3];
-                }
-                for (size_t i = 0; i < part.uvs.size(); ++i)
-                {
-                    dst[i].u = part.uvs[i][0];
-                    dst[i].v = part.uvs[i][1];
-                }
-            }
-        }
-        table.vertices = UploadTable(vertices, attributes);
-    }
-
-    void UploadInstances(const rt::ScenePacket& scene)
-    {
-        std::vector<rt::MaterialInstance> objects;
-        std::vector<rt::MaterialOverride> edits;
-        objects.reserve(scene.objects.size());
-        for (const auto& obj : scene.objects)
-        {
-            auto instance = bases.at(obj.mesh);
-            instance.handedness = Handedness(obj.world);
-            instance.overrides = static_cast<unsigned>(edits.size());
-            instance.overrideCount = static_cast<unsigned>(obj.overrides.size());
-            for (const auto& [slot, material] : obj.overrides)
-            {
-                if (material >= fallback)
-                    throw std::invalid_argument("Invalid material override");
-                edits.push_back({slot, material});
-            }
-            objects.push_back(instance);
-        }
-        table.instances = UploadTable(instances, objects);
-        if (!std::equal(edits.begin(), edits.end(), uploadedOverrides.begin(), uploadedOverrides.end(),
-                        [](auto a, auto b) { return a.slot == b.slot && a.material == b.material; }))
-        {
-            table.overrides = UploadTable(overrides, edits);
-            uploadedOverrides.swap(edits);
-        }
-    }
-};
-
-}
 
 namespace rt
 {
@@ -235,18 +20,18 @@ struct TraceSession::State
     // Destroy after every CUDA-backed scene and render resource.
     detail::TracePipeline pipeline;
     detail::TraceGeometry geometry;
-    MaterialResources shading;
-    Buffer sky, radiance, emitters, accumulation, aovs, sums;
+    detail::TraceMaterials shading;
+    detail::TraceEnvironment environment;
+    detail::TraceEmitters emitters;
+    detail::Buffer radiance, accumulation, aovs, sums;
     std::vector<uint64_t> objectIds;
-    unsigned materialCount{};
     unsigned batchSamples{};
     TraceMetrics metrics;
     bool countRays{};
-    Buffer rayCounts;
+    detail::Buffer rayCounts;
     std::vector<unsigned> hostCounts;
     PathLaunch path{};
-    EnvironmentLaunch environment{};
-    Buffer rays, hits;
+    detail::Buffer rays, hits, materialSamples;
 
     explicit State(const std::filesystem::path& file) : pipeline(file), geometry(pipeline.Context())
     {
@@ -279,16 +64,18 @@ struct TraceSession::State
 
     void Launch(unsigned width, unsigned height, bool indicesOnly, bool sample, EnvironmentLaunch lighting = {})
     {
-        const LaunchParams launch{geometry.Scene(),
-                                  geometry.Geometries(),
-                                  reinterpret_cast<const ProbeRay*>(rays.data),
-                                  reinterpret_cast<ProbeHit*>(hits.data),
-                                  geometry.InstanceCount(),
-                                  indicesOnly,
-                                  shading.table,
-                                  sample ? reinterpret_cast<MaterialSample*>(shading.samples.data) : nullptr,
-                                  lighting,
-                                  lighting.output ? path : PathLaunch{}};
+        LaunchParams launch{geometry.Scene(),
+                            geometry.Geometries(),
+                            reinterpret_cast<const ProbeRay*>(rays.data),
+                            reinterpret_cast<ProbeHit*>(hits.data),
+                            geometry.InstanceCount(),
+                            indicesOnly,
+                            shading.Table(),
+                            sample ? reinterpret_cast<MaterialSample*>(materialSamples.data) : nullptr,
+                            lighting,
+                            lighting.output ? path : PathLaunch{}};
+        if (lighting.output)
+            emitters.Bind(launch.path);
         pipeline.Launch(launch, width, height);
     }
 
@@ -298,20 +85,6 @@ struct TraceSession::State
         objectIds.reserve(packet.objects.size());
         for (const auto& object : packet.objects)
             objectIds.push_back(object.id);
-    }
-
-    void UploadMaterials(const ScenePacket& packet)
-    {
-        shading.UploadMaterials(packet, metrics);
-        materialCount = shading.fallback;
-    }
-
-    void BuildLights(const ScenePacket& packet)
-    {
-        const auto lights = BuildTriangleLights(packet);
-        ++metrics.lightBuilds;
-        path.lights = UploadTable(emitters, lights);
-        path.lightCount = static_cast<unsigned>(lights.size());
     }
 };
 
@@ -333,11 +106,7 @@ TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path
     auto& state = *m_State;
     state.UpdateObjectIds(scene);
     if (materials)
-    {
-        state.shading.UploadVertices(scene);
-        state.UploadMaterials(scene);
-        state.shading.UploadInstances(scene);
-    }
+        state.shading.Initialize(scene, state.metrics);
 }
 
 TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path& ptxFile, const EnvironmentMap& map,
@@ -349,19 +118,13 @@ TraceSession::TraceSession(const ScenePacket& scene, const std::filesystem::path
     {
         m_State->countRays = settings.countRays;
         SetPath(settings);
-        m_State->BuildLights(scene);
+        m_State->emitters.Rebuild(scene, m_State->metrics);
     }
 }
 
 void TraceSession::SetEnvironment(const EnvironmentMap& map)
 {
-    if (!ValidLaunch(map.width, map.height, map.texels.size()))
-        throw std::invalid_argument("Invalid environment dimensions");
-    auto& state = *m_State;
-    state.environment.texels = UploadTable(state.sky, map.texels);
-    state.environment.width = map.width;
-    state.environment.height = map.height;
-    ++state.metrics.skyUploads;
+    m_State->environment.Upload(map, m_State->metrics);
 }
 
 void TraceSession::SetPath(PathSettings settings)
@@ -375,7 +138,7 @@ void TraceSession::SetPath(PathSettings settings)
         throw std::invalid_argument("Invalid path orientation or clipping distance");
     if (settings.countRays != state.countRays)
         throw std::invalid_argument("Path ray counting is fixed at construction");
-    if (!state.shading.table.instances)
+    if (!state.shading.HasInstances())
         throw std::invalid_argument("Path settings require an uploaded material scene");
 
     state.batchSamples = settings.batchSamples;
@@ -393,7 +156,7 @@ void TraceSession::SetPath(PathSettings settings)
 void TraceSession::UpdateScene(const ScenePacket& scene, bool instances, bool materials, bool lights)
 {
     auto& state = *m_State;
-    if (materials && !state.shading.table.instances)
+    if (materials && !state.shading.HasInstances())
         throw std::invalid_argument("Material updates require an uploaded material scene");
     if (instances)
     {
@@ -403,30 +166,23 @@ void TraceSession::UpdateScene(const ScenePacket& scene, bool instances, bool ma
     else if ((materials || lights) && scene.objects.size() != state.geometry.InstanceCount())
         throw std::invalid_argument("Scene instance count changed without an instance update");
     if (materials)
-        state.UploadMaterials(scene);
-    if ((instances || materials) && state.shading.table.instances)
+        state.shading.UploadMaterials(scene, state.metrics);
+    if ((instances || materials) && state.shading.HasInstances())
         state.shading.UploadInstances(scene);
     if (lights)
-        state.BuildLights(scene);
+        state.emitters.Rebuild(scene, state.metrics);
 }
 
 TraceMetrics TraceSession::Metrics() const
 {
     const auto& s = *m_State;
     auto result = s.metrics;
-    const auto& m = s.shading;
     size_t bytes = s.geometry.ResidentBytes() + s.pipeline.ParameterBytes();
-    for (const auto& [id, texture] : m.images)
-    {
-        bytes += texture.bytes;
-        result.uploadMs += texture.uploadMs;
-    }
-    for (const auto* b : {&m.vertices, &m.instances, &m.overrides, &m.slots, &m.materials, &s.sky, &s.emitters})
-    {
-        bytes += b->capacity;
-        result.uploadMs += b->uploadMs;
-    }
-    for (const auto* b : {&s.radiance, &s.rays, &s.hits, &m.samples, &s.accumulation, &s.sums, &s.aovs, &s.rayCounts})
+    bytes += s.shading.AccumulateStorage(result.uploadMs);
+    bytes += s.environment.AccumulateStorage(result.uploadMs);
+    bytes += s.emitters.AccumulateStorage(result.uploadMs);
+    for (const auto* b :
+         {&s.radiance, &s.rays, &s.hits, &s.materialSamples, &s.accumulation, &s.sums, &s.aovs, &s.rayCounts})
         bytes += b->capacity;
     result.peakBytes = s.pipeline.RecordBytes() + std::max(s.geometry.PeakBytes(), bytes);
     return result;
@@ -437,7 +193,7 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
                               std::uint64_t deviceOutput)
 {
     auto& state = *m_State;
-    auto lighting = state.environment;
+    auto lighting = state.environment.LaunchData();
     if (!layers.empty() && (!state.path.bounces || layers.size() != rays.size()))
         throw std::invalid_argument("Expected one path AOV record per ray");
     if (deviceOutput && (!state.path.bounces || state.countRays))
@@ -450,7 +206,7 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
 
     state.rays.Upload(rays.data(), rays.size_bytes());
     state.hits.Reserve(rays.size() * sizeof(ProbeHit));
-    state.shading.samples.Reserve(rays.size() * sizeof(MaterialSample));
+    state.materialSamples.Reserve(rays.size() * sizeof(MaterialSample));
     const auto radianceBytes = rays.size() * sizeof(Vec3);
     // Launch synchronizes before return. A device-only preview can write directly
     // into the caller's unpublished tile; keep staging for host color validation.
@@ -509,10 +265,7 @@ void TraceSession::Illuminate(std::span<const ProbeRay> rays, std::span<Vec3> ou
         const uint64_t id = pixel.objectLow == kNone ? 0 : state.objectIds.at(pixel.objectLow);
         pixel.objectLow = static_cast<unsigned>(id);
         pixel.objectHigh = static_cast<unsigned>(id >> 32);
-        if (pixel.material == state.materialCount)
-            pixel.material = kNone;
-        if (pixel.material != kNone && pixel.material >= state.materialCount)
-            throw std::runtime_error("Invalid material AOV");
+        pixel.material = state.shading.AovMaterial(pixel.material);
     }
 }
 
@@ -525,12 +278,11 @@ std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays, unsign
         throw std::invalid_argument("Launch dimensions must match the ray count");
 
     auto& state = *m_State;
-    auto& shading = state.shading;
     if (!samples.empty())
     {
-        if (indicesOnly || samples.size() != rays.size() || !shading.table.instances)
+        if (indicesOnly || samples.size() != rays.size() || !state.shading.HasInstances())
             throw std::invalid_argument("Expected one material sample per ray and an uploaded scene");
-        shading.samples.Reserve(samples.size_bytes());
+        state.materialSamples.Reserve(samples.size_bytes());
     }
     std::vector<ProbeHit> result(rays.size());
     if (indicesOnly)
@@ -550,7 +302,7 @@ std::vector<ProbeHit> TraceSession::Trace(std::span<const ProbeRay> rays, unsign
     {
         const auto finite = [](Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
         if (!samples.empty())
-            CUDA(cuMemcpyDtoH(samples.data(), shading.samples.data, samples.size_bytes()));
+            CUDA(cuMemcpyDtoH(samples.data(), state.materialSamples.data, samples.size_bytes()));
         for (size_t i = 0; i < result.size(); ++i)
         {
             const auto& hit = result[i];
