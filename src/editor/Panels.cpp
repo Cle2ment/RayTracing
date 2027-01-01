@@ -1,7 +1,6 @@
 #include "Panels.h"
 #include "PanelsInspector.h"
 #include "PanelsInternal.h"
-#include "../project/History.h"
 
 #include <algorithm>
 #include <array>
@@ -161,20 +160,6 @@ private:
     int count{};
 };
 
-struct CommandState
-{
-    bool open{}, save{}, saveAs{}, undo{}, redo{};
-};
-
-CommandState Commands(const PanelState& state)
-{
-    const bool editable = state.scene && !state.loading;
-    const bool save = editable && state.canSave;
-    return {!state.loading, save && (state.dirty || state.projectName.empty()), save,
-            editable && state.history && state.history->CanUndo(),
-            editable && state.history && state.history->CanRedo()};
-}
-
 bool CommandButton(const char* label, bool enabled, const char* hint)
 {
     ImGui::BeginDisabled(!enabled);
@@ -185,7 +170,7 @@ bool CommandButton(const char* label, bool enabled, const char* hint)
     return pressed;
 }
 
-void ProjectLabel(const Metrics& ui, const PanelState& state)
+void ProjectLabel(const Metrics& ui, const EditorState& state)
 {
     const float available = ImGui::GetContentRegionAvail().x;
     const float mark = state.dirty ? ui.Px(12) : 0;
@@ -239,11 +224,11 @@ void CompactCommands(const CommandState& enabled, Actions& actions, float gap)
     }
 }
 
-void TopBar(const Metrics& ui, const PanelState& state, float height, Actions& actions)
+void TopBar(const Metrics& ui, const EditorState& state, float height, Actions& actions)
 {
     if (Panel("Toolbar", {0, height}, kPanel, ui.Px(12, 8), kFixed))
     {
-        const auto enabled = Commands(state);
+        const auto enabled = state.Commands();
         const float width = ImGui::GetContentRegionAvail().x;
         const float gap = ui.Px(6);
         const float groupGap = ui.Px(14);
@@ -289,13 +274,13 @@ void TopBar(const Metrics& ui, const PanelState& state, float height, Actions& a
     ImGui::EndChild();
 }
 
-void ProjectShortcuts(const PanelState& state, Actions& actions)
+void ProjectShortcuts(const EditorState& state, Actions& actions)
 {
     if (state.loading || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
         ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || actions.openScene ||
         actions.openEnvironment || actions.save || actions.saveAs || actions.undo || actions.redo)
         return;
-    const auto enabled = Commands(state);
+    const auto enabled = state.Commands();
     if (enabled.save)
         actions.save = ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S);
     if (enabled.saveAs)
@@ -332,7 +317,7 @@ void ErrorBar(const Metrics& ui, const std::string& error, float height, Actions
     ImGui::EndChild();
 }
 
-void StatusBar(const Metrics& ui, const PanelState& state, float height)
+void StatusBar(const Metrics& ui, const EditorState& state, float height)
 {
     if (Panel("Status", {0, height}, kShell, ui.Px(12, 5), kFixed))
     {
@@ -340,7 +325,7 @@ void StatusBar(const Metrics& ui, const PanelState& state, float height)
         const auto pos = ImGui::GetCursorScreenPos();
         const float width = ImGui::GetContentRegionAvail().x;
         const auto indicator =
-            !state.error.empty() ? kError : (state.busy ? kBusy : (state.texture ? kAccent : kMuted));
+            !state.error.empty() ? kError : (state.busy ? kBusy : (state.HasImage() ? kAccent : kMuted));
         ImGui::GetWindowDrawList()->AddCircleFilled(Offset(pos, ui.Px(4), ImGui::GetFontSize() * .5f), ui.Px(3),
                                                     indicator, 12);
         const std::string_view status =
@@ -350,9 +335,9 @@ void StatusBar(const Metrics& ui, const PanelState& state, float height)
                        ? std::string_view(state.status)
                        : (state.busy
                               ? "Working..."
-                              : (state.texture ? "Preview ready" : (state.scene ? "Scene open" : "No scene open"))));
+                              : (state.HasImage() ? "Preview ready" : (state.scene ? "Scene open" : "No scene open"))));
         char dimensions[48]{};
-        if (state.texture && state.width && state.height && width > ui.Px(220))
+        if (state.HasImage() && width > ui.Px(220))
             std::snprintf(dimensions, sizeof(dimensions), "%u x %u px", state.width, state.height);
         const float labelWidth = ImGui::CalcTextSize(dimensions).x;
         const float inset = ui.Px(14);
@@ -416,11 +401,11 @@ Actions Draw(PanelState& state)
         const auto size = ImGui::GetContentRegionAvail();
         const float header = ImGui::GetFrameHeight() + ui.Px(18);
         const float footer = ImGui::GetTextLineHeight() + ui.Px(10);
-        TopBar(ui, state, header, actions);
-        if (!state.error.empty())
+        TopBar(ui, state.model, header, actions);
+        if (!state.model.error.empty())
         {
             const float errorHeight = std::clamp(size.y * .20f, ui.Px(62), ui.Px(110));
-            ErrorBar(ui, state.error, errorHeight, actions);
+            ErrorBar(ui, state.model.error, errorHeight, actions);
         }
 
         const float gap = ui.Px(1);
@@ -497,11 +482,12 @@ Actions Draw(PanelState& state)
             ImGui::EndChild();
             ImGui::PopStyleVar();
         }
-        StatusBar(ui, state, footer);
-        ProjectShortcuts(state, actions);
+        StatusBar(ui, state.model, footer);
+        ProjectShortcuts(state.model, actions);
         ImGui::PopFont();
     }
     ImGui::End();
+    actions.released = ImGui::IsMouseReleased(ImGuiMouseButton_Right) || ImGui::IsMouseReleased(ImGuiMouseButton_Left);
     return actions;
 }
 }

@@ -1,6 +1,7 @@
 #include "DropTests.h"
 #include "ProjectSandbox.h"
 #include "../../src/editor/Display.h"
+#include "../../src/editor/EditorController.h"
 #include "../../src/editor/Preview.h"
 #include "../../src/project/Import.h"
 #include "../../src/editor/ViewportInput.h"
@@ -865,6 +866,80 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     std::cout << "project_publication_rollback=1 edit_save_guard=1 project_exposure=1.5 linear=exact\n";
 }
 
+// A second host exercises the real editor workflow without drawing ImGui controls.
+void CheckController(const fs::path& scene, const fs::path& hdr)
+{
+    struct Host final : studio::EditorHost
+    {
+        unsigned presented{}, prompts{};
+        std::uint64_t output{};
+        float exposure{};
+        bool denoise{}, interop{};
+
+        fs::path Choose(studio::FileDialog) override { throw std::runtime_error("Unexpected file chooser"); }
+        ResourceChoice AskResource(const fs::path&, bool) override { throw std::runtime_error("Unexpected relink"); }
+        studio::DocumentSession::ReplacementChoice AskReplacement() override
+        {
+            ++prompts;
+            return studio::DocumentSession::ReplacementChoice::Cancel;
+        }
+        Presented Present(const rt::Frame& frame, unsigned width, unsigned height, float ev, bool filter,
+                          bool share) override
+        {
+            Check(width == kWidth && height == kHeight && frame.deviceOutput, "Controller submitted an invalid frame");
+            ++presented;
+            output = frame.deviceOutput;
+            exposure = ev;
+            denoise = filter;
+            interop = share;
+            return {share, {}};
+        }
+    } host;
+
+    studio::Display storage(kWidth, kHeight);
+    studio::EditorController editor(host, storage.Targets());
+    auto& state = editor.State();
+    const auto settle = [&]
+    {
+        const auto deadline = Clock::now() + 60s;
+        do
+        {
+            Check(Clock::now() < deadline, "Controller did not settle");
+            editor.Update();
+            editor.BeginFrame();
+            Check(state.error.empty(), state.error.c_str());
+            std::this_thread::yield();
+        } while (state.busy);
+    };
+
+    editor.Open({scene, hdr});
+    editor.BeginFrame();
+    Check(state.loading && !state.Commands().open && !state.Commands().saveAs, "File operation left commands enabled");
+    settle();
+    Check(host.presented == 1 && state.pickable && !state.dirty && state.Commands().saveAs, "Document was not adopted");
+    const auto document = state.document;
+    const auto output = host.output;
+    state.display = {1.5f, true, false};
+    editor.Apply({});
+    editor.BeginFrame();
+    Check(host.presented == 2 && host.output == output && host.exposure == 1.5f && host.denoise && !host.interop &&
+              !state.busy && state.pickable && state.dirty,
+          "Display changes must reuse the published film");
+    editor.Open({scene, hdr});
+    editor.BeginFrame();
+    Check(host.prompts == 1 && !state.busy && state.document == document && state.dirty,
+          "Cancelling replacement discarded the current document");
+
+    state.sampling.samples = 2;
+    editor.Apply({});
+    editor.BeginFrame();
+    Check(state.busy && !state.pickable && !state.Commands().save, "Sampling edit left stale picks or save enabled");
+    settle();
+    Check(host.presented == 3 && host.output != output && state.pickable && state.Commands().save,
+          "Sampling edit did not publish the other slot");
+    std::cout << "editor_controller=passed display_reuse=1 replacement_cancelled=1 sampling_refresh=1\n";
+}
+
 void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Clock::time_point initStart)
 {
     // Unlike glTF import, loading compiled scenes needs no external process or temporary output.
@@ -946,7 +1021,10 @@ int wmain(int argc, wchar_t** argv)
             studio::test::CheckDrop(app, files, digest);
         }
         else
+        {
             Run(argv[1], argv[2], argc == 4 ? fs::path(argv[3]) : fs::path{}, initStart);
+            CheckController(argv[1], argv[2]);
+        }
     }
     catch (const std::exception& error)
     {

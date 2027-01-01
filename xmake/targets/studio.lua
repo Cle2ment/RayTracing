@@ -62,6 +62,8 @@ for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-displ
             add_deps("Peanut")
             add_files(
                 "../../src/editor/Editor.cpp",
+                "../../src/editor/EditorController.cpp",
+                "../../src/editor/EditorEdits.cpp",
                 "../../src/editor/DocumentSession.cpp",
                 "../../src/editor/Panels.cpp",
                 "../../src/editor/PanelsInspector.cpp",

@@ -232,7 +232,7 @@ struct TreeIndex
     }
 };
 
-void SceneTree(const Metrics& ui, Workspace& scene, std::uint64_t document, bool locked)
+void SceneTree(const Metrics& ui, const Workspace& scene, std::uint64_t document, bool locked, EditorEdits& edits)
 {
     static TreeIndex index;
     const bool newDocument = index.Update(scene, document);
@@ -300,7 +300,7 @@ void SceneTree(const Metrics& ui, Workspace& scene, std::uint64_t document, bool
                 if (instance)
                 {
                     if (!selected)
-                        scene.Select(row.id);
+                        edits.Select(row.id);
                     index.selection = scene.selected;
                 }
                 else
@@ -355,8 +355,9 @@ void SceneTree(const Metrics& ui, Workspace& scene, std::uint64_t document, bool
 }
 }
 
-void Outliner(const Metrics& ui, PanelState& state)
+void Outliner(const Metrics& ui, PanelState& panels)
 {
+    const auto& state = panels.model;
     Title(ui, "Scene", state.sceneName.empty() ? (state.scene ? "Untitled scene" : "No scene open") : state.sceneName);
     ImGui::Separator();
     if (!state.scene)
@@ -377,7 +378,7 @@ void Outliner(const Metrics& ui, PanelState& state)
     ImGui::PopFont();
 
     if (Panel("Hierarchy", {0, 0}, kPanel, ui.Px(0, 1)))
-        SceneTree(ui, *state.scene, state.document, state.loading);
+        SceneTree(ui, *state.scene, state.document, state.loading, panels.edits);
     ImGui::EndChild();
 }
 }

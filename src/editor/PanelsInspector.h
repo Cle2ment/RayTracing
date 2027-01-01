@@ -17,14 +17,10 @@ public:
     HistoryFrame& operator=(const HistoryFrame&) = delete;
 
     void Watch(ValueEdit& edit, ImGuiID id);
-    template <class Edit> bool Apply(ValueEdit input, bool affectsScene, Edit&& write);
 
 private:
-    void End() noexcept;
-
     PanelState& m_State;
     Actions& m_Actions;
-    PanelState::HistoryGesture& m_Group;
-    bool m_Active{};
+    ImGuiID m_ActiveItem{};
 };
 }

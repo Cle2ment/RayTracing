@@ -36,8 +36,9 @@ void EmptyCanvas(const Metrics& ui, const PanelState& state, Actions& actions, I
             }
     }
 
-    const bool waiting = state.loading || state.busy;
-    const bool empty = !state.scene && !waiting;
+    const auto& model = state.model;
+    const bool waiting = model.loading || model.busy;
+    const bool empty = !model.scene && !waiting;
     const bool icon = size.y >= ui.Px(145);
     const bool help = size.y >= ui.Px(103);
     const bool button = size.y >= ui.Px(76) && size.x >= ui.Px(125) && empty;
@@ -55,8 +56,8 @@ void EmptyCanvas(const Metrics& ui, const PanelState& state, Actions& actions, I
                                  ? "Open a project or scene"
                                  : "Open a file";
     Centered(ui,
-             state.loading ? "Opening file"
-                           : (state.busy ? "Preparing preview" : (state.scene ? "No preview yet" : emptyTitle)),
+             model.loading ? "Opening file"
+                           : (model.busy ? "Preparing preview" : (model.scene ? "No preview yet" : emptyTitle)),
              pos, size, y, kText);
     ImGui::PopFont();
     y += ui.Px(25);
@@ -67,8 +68,8 @@ void EmptyCanvas(const Metrics& ui, const PanelState& state, Actions& actions, I
                                : "Drop .peanut/.glb/.gltf";
         Centered(ui,
                  waiting ? "The preview will appear here."
-                         : (state.scene
-                                ? (state.error.empty() ? "The rendered scene appears here." : "Check the error above.")
+                         : (model.scene
+                                ? (model.error.empty() ? "The rendered scene appears here." : "Check the error above.")
                                 : drop),
                  pos, size, y, kMuted);
         y += ui.Px(22);
@@ -90,26 +91,27 @@ void Preview(const Metrics& ui, PanelState& state, Actions& actions)
     if (size.x < 1 || size.y < 1)
         return;
 
-    const bool image = state.texture && state.width && state.height;
-    const auto frame = viewport::FitImage({pos.x, pos.y, size.x, size.y}, state.width, state.height);
+    auto& model = state.model;
+    const bool image = state.texture && model.HasImage();
+    const auto frame = viewport::FitImage({pos.x, pos.y, size.x, size.y}, model.width, model.height);
 
-    if (!state.loading && (state.scene || image))
+    if (!model.loading && (model.scene || image))
     {
         ImGui::InvisibleButton("##Preview input", size,
                                ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
         const auto& io = ImGui::GetIO();
         const bool hover = ImGui::IsItemHovered();
-        if (image && state.pickable && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        if (image && model.pickable && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         {
-            if (const auto pixel = viewport::PickPixel(frame, io.MousePos.x, io.MousePos.y, state.width, state.height))
+            if (const auto pixel = viewport::PickPixel(frame, io.MousePos.x, io.MousePos.y, model.width, model.height))
             {
                 actions.pickX = pixel->x;
                 actions.pickY = pixel->y;
             }
         }
-        if (viewport::CanNavigate(state.scene != nullptr, state.camera))
+        if (viewport::CanNavigate(model.scene != nullptr, model.sampling.camera))
         {
-            const viewport::ViewInput before{state.yaw, state.pitch, state.zoom};
+            const viewport::ViewInput before{model.sampling.yaw, model.sampling.pitch, model.sampling.zoom};
             constexpr auto button = ImGuiMouseButton_Right;
             auto after = viewport::OrbitDrag(before, io.MouseDelta.x, io.MouseDelta.y,
                                              ImGui::IsItemActive() && ImGui::IsMouseDragging(button, 0.0f),
@@ -118,10 +120,10 @@ void Preview(const Metrics& ui, PanelState& state, Actions& actions)
                 after = viewport::ZoomWheel(after, io.MouseWheel);
             if (after != before)
             {
-                state.yaw = after.yaw;
-                state.pitch = after.pitch;
-                state.zoom = after.zoom;
-                actions.render = actions.motion = true;
+                model.sampling.yaw = after.yaw;
+                model.sampling.pitch = after.pitch;
+                model.sampling.zoom = after.zoom;
+                actions.motion = true;
             }
         }
     }
@@ -138,35 +140,37 @@ void Preview(const Metrics& ui, PanelState& state, Actions& actions)
 
 std::string CameraName(const PanelState& state)
 {
-    if (state.camera != 0 && state.scene)
-        for (std::size_t i = 0; i < state.scene->cameras.size(); ++i)
-            if (state.scene->cameras[i].id == state.camera)
+    const auto& model = state.model;
+    if (model.sampling.camera != 0 && model.scene)
+        for (std::size_t i = 0; i < model.scene->cameras.size(); ++i)
+            if (model.scene->cameras[i].id == model.sampling.camera)
                 return "Camera " + std::to_string(i + 1);
     return "Auto frame";
 }
 
 void Viewport(const Metrics& ui, PanelState& state, Actions& actions)
 {
-    Title(ui, "RTX Viewport", state.scene ? CameraName(state) : "Preview");
+    const auto& model = state.model;
+    Title(ui, "RTX Viewport", model.scene ? CameraName(state) : "Preview");
     const float available = ImGui::GetContentRegionAvail().y;
     if (available < 1)
         return;
-    const bool showNavigation = state.scene && available >= ui.Px(78);
+    const bool showNavigation = model.scene && available >= ui.Px(78);
     ui.PushFont(12);
     const float nav = showNavigation ? ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y : 0.0f;
     ImGui::PopFont();
     if (Panel("Canvas", {0, -nav}, kCanvas, {0, 0}, kFixed))
         Preview(ui, state, actions);
     ImGui::EndChild();
-    if (showNavigation && !state.loading)
+    if (showNavigation && !model.loading)
     {
         ui.PushFont(12);
         const bool wide = ImGui::GetContentRegionAvail().x >= ui.Px(370);
-        if (state.camera == 0)
-            Line(state.pickable && wide ? "Click to select   /   Right-drag to orbit   /   Scroll to zoom"
+        if (model.sampling.camera == 0)
+            Line(model.pickable && wide ? "Click to select   /   Right-drag to orbit   /   Scroll to zoom"
                                         : "Right-drag to orbit   /   Scroll to zoom");
         else
-            Line(state.pickable && wide ? "Click to select   /   Switch to Auto frame to navigate"
+            Line(model.pickable && wide ? "Click to select   /   Switch to Auto frame to navigate"
                                         : "Switch to Auto frame to navigate");
         ImGui::PopFont();
     }

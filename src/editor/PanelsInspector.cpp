@@ -1,14 +1,14 @@
 #include "PanelsInspector.h"
+#include "EditorEdits.h"
 #include "PanelsInternal.h"
 #include "ViewportInput.h"
-#include "../project/History.h"
 #include "../project/Workspace.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <exception>
 #include <limits>
+#include <utility>
 
 namespace studio::panels
 {
@@ -28,6 +28,8 @@ struct ValueEdit
     bool changed{}, dragging{};
     ImGuiID item{};
     bool active{};
+
+    EditorEdits::Gesture Input() const { return {item, active, dragging}; }
 
     void Add(bool edited)
     {
@@ -53,27 +55,20 @@ struct ValueEdit
     }
 };
 
-HistoryFrame::HistoryFrame(PanelState& state, Actions& actions)
-    : m_State(state), m_Actions(actions), m_Group(state.historyGesture)
+HistoryFrame::HistoryFrame(PanelState& state, Actions& actions) : m_State(state), m_Actions(actions)
 {
-    const auto context = ImGui::GetCurrentContext();
-    if (m_Group.context != context || m_Group.history != state.history || m_Group.workspace != state.scene ||
-        m_Group.document != state.document)
+    const auto* context = ImGui::GetCurrentContext();
+    if (state.context != context)
     {
-        // Close the old gesture only through the current, live History.
-        if (m_Group.history == state.history)
-            End();
-        m_Group = {context, state.history, state.scene, state.document};
+        state.edits.EndGesture();
+        state.context = context;
     }
-    if (state.loading)
-        End();
+    state.edits.BeginFrame();
 }
 
 HistoryFrame::~HistoryFrame()
 {
-    if (!m_Active || m_Actions.openScene || m_Actions.openEnvironment || m_Actions.save || m_Actions.saveAs ||
-        m_Actions.undo || m_Actions.redo)
-        End();
+    m_State.edits.EndFrame(m_ActiveItem, m_Actions);
 }
 
 void HistoryFrame::Watch(ValueEdit& edit, ImGuiID id)
@@ -82,61 +77,8 @@ void HistoryFrame::Watch(ValueEdit& edit, ImGuiID id)
     // A text field can be immediately reactivated after Enter; finish the old
     // step after any final change reported in the same frame.
     edit.active = ImGui::IsItemActive() && !ImGui::IsItemDeactivated();
-    if (m_Group.item == id)
-        m_Active = edit.active;
-}
-
-template <class Edit> bool HistoryFrame::Apply(ValueEdit input, bool affectsScene, Edit&& write)
-{
-    if (!input.changed || m_State.loading || !m_State.scene)
-        return false;
-    const ImGuiID id = input.active || m_Group.item == input.item ? input.item : 0;
-    if (m_Group.item != id)
-        End();
-    bool armed = false;
-    try
-    {
-        if (m_State.history)
-        {
-            m_State.history->Before(*m_State.scene, id, affectsScene);
-            armed = true;
-        }
-        write();
-        if (armed && id)
-        {
-            m_Group.item = id;
-            m_Group.affectsScene |= affectsScene;
-            m_Active = input.active;
-        }
-        else if (armed)
-            m_State.history->EndGroup();
-        return true;
-    }
-    catch (const std::exception& error)
-    {
-        if (armed)
-        {
-            m_State.history->Cancel(*m_State.scene);
-            if (m_Group.affectsScene)
-            {
-                // Cancel rolls back every prior write in the active group.
-                m_Actions.render = m_Actions.sceneChanged = true;
-                m_Actions.motion = false;
-            }
-            m_Group.item = 0;
-            m_Group.affectsScene = false;
-        }
-        m_State.error = error.what();
-        return false;
-    }
-}
-
-void HistoryFrame::End() noexcept
-{
-    if (m_Group.item && m_State.history)
-        m_State.history->EndGroup();
-    m_Group.item = 0;
-    m_Group.affectsScene = false;
+    if (edit.active)
+        m_ActiveItem = id;
 }
 
 namespace
@@ -167,15 +109,6 @@ int ResizeName(ImGuiInputTextCallbackData* data)
     value.resize(static_cast<std::size_t>(data->BufTextLen));
     data->Buf = value.data();
     return 0;
-}
-
-void RecordRender(Actions& actions, ValueEdit edit, bool sceneChanged = false)
-{
-    if (!edit.changed)
-        return;
-    actions.render = true;
-    actions.motion |= edit.dragging;
-    actions.sceneChanged |= sceneChanged;
 }
 
 ValueEdit AxisFields(const Metrics& ui, const char* label, std::array<float, 3>& values, float speed,
@@ -231,24 +164,24 @@ ValueEdit FloatField(const char* label, float& value, float speed, float min, fl
     return edit;
 }
 
-bool IntField(const char* label, int& value, int min, int max)
+void IntField(const char* label, int& value, int min, int max)
 {
     Line(label);
     ImGui::PushID(label);
     ImGui::SetNextItemWidth(-1);
-    const bool changed = ImGui::DragInt("##value", &value, .25f, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragInt("##value", &value, .25f, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::PopID();
-    return changed;
 }
 
 void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, HistoryFrame& history)
 {
-    auto* instance = state.scene ? state.scene->Selected() : nullptr;
+    const auto* scene = state.model.scene;
+    const auto* instance = scene ? scene->Selected() : nullptr;
     if (!instance)
     {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color(kMuted), state.scene ? "Select an object in the scene or viewport to edit it."
-                                                      : "Open a project or scene to edit objects.");
+        ImGui::TextColored(Color(kMuted), scene ? "Select an object in the scene or viewport to edit it."
+                                                : "Open a project or scene to edit objects.");
         ImGui::PopTextWrapPos();
         return;
     }
@@ -264,14 +197,14 @@ void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, Hi
                                               ImGuiInputTextFlags_CallbackResize, ResizeName, &name) &&
                      name != instance->name;
     history.Watch(rename, nameId);
-    if (rename.changed && !history.Apply(rename, false, [&] { instance->name.swap(name); }))
+    if (rename.changed && !state.edits.Rename(std::move(name), rename.Input(), actions))
     {
         ImGui::PopID();
         return;
     }
     if (ImGui::Button("Duplicate", {-1, 0}))
     {
-        RecordRender(actions, {history.Apply({true}, true, [&] { state.scene->Duplicate(); })}, true);
+        state.edits.Duplicate(actions);
         ImGui::PopID();
         return;
     }
@@ -285,17 +218,9 @@ void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, Hi
     auto scale = instance->scale;
     const auto resize =
         FloatField("Uniform scale", scale, .01f, .001f, std::numeric_limits<float>::max(), "%.3f", &history);
-    const auto writeTransform = [&](ValueEdit edit, auto& target, const auto& candidate)
-    {
-        if (!edit.changed)
-            return true;
-        if (!history.Apply(edit, true, [&] { target = candidate; }))
-            return false;
-        RecordRender(actions, edit, true);
-        return true;
-    };
-    if (!writeTransform(move, instance->position, position) || !writeTransform(rotate, instance->rotation, rotation) ||
-        !writeTransform(resize, instance->scale, scale))
+    if ((move.changed && !state.edits.SetPosition(position, move.Input(), actions)) ||
+        (rotate.changed && !state.edits.SetRotation(rotation, rotate.Input(), actions)) ||
+        (resize.changed && !state.edits.SetScale(scale, resize.Input(), actions)))
     {
         ImGui::PopID();
         return;
@@ -303,30 +228,30 @@ void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, Hi
 
     Section(ui, "Material");
     const auto mesh = instance->object.mesh;
-    if (mesh >= state.scene->slots.size() || state.scene->slots[mesh].empty())
+    if (mesh >= scene->slots.size() || scene->slots[mesh].empty())
         Line("No material slots.");
     else
     {
-        const auto& slots = state.scene->slots[mesh];
+        const auto& slots = scene->slots[mesh];
         Line("Material slot");
         ImGui::SetNextItemWidth(-1);
-        const auto current = "Slot " + std::to_string(state.scene->slot + 1u);
+        const auto current = "Slot " + std::to_string(scene->slot + 1u);
         if (ImGui::BeginCombo("##slot", current.c_str()))
         {
             for (std::size_t i = 0; i < slots.size(); ++i)
             {
                 const auto label = "Slot " + std::to_string(i + 1);
-                const bool selected = i == state.scene->slot;
-                if (ImGui::Selectable(label.c_str(), selected) && !state.loading)
-                    state.scene->slot = static_cast<unsigned>(i);
+                const bool selected = i == scene->slot;
+                if (ImGui::Selectable(label.c_str(), selected))
+                    state.edits.SelectSlot(static_cast<unsigned>(i));
                 if (selected)
                     ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
 
-        ImGui::PushID(static_cast<int>(state.scene->slot));
-        const auto original = state.scene->Material();
+        ImGui::PushID(static_cast<int>(scene->slot));
+        const auto original = scene->Material();
         auto material = original;
         const auto colorFormat = ImGuiColorEditFlags_Float |
                                  (ImGui::GetContentRegionAvail().x < ui.Px(200) ? ImGuiColorEditFlags_NoInputs : 0);
@@ -364,8 +289,8 @@ void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, Hi
         edit.Merge(metallic);
         edit.Merge(roughness);
         edit.Merge(emissive);
-        if (history.Apply(edit, true, [&] { state.scene->SetMaterial(material); }))
-            RecordRender(actions, edit, true);
+        if (edit.changed)
+            state.edits.SetMaterial(material, edit.Input(), actions);
         ImGui::PopID();
     }
     ImGui::PopID();
@@ -373,69 +298,64 @@ void ObjectProperties(const Metrics& ui, PanelState& state, Actions& actions, Hi
 
 void SceneProperties(const Metrics& ui, PanelState& state, Actions& actions)
 {
+    auto& model = state.model;
+    auto& sampling = model.sampling;
+    auto& display = model.display;
     Section(ui, "Camera");
     Line("View");
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##Camera", CameraName(state).c_str()))
     {
-        if (ImGui::Selectable("Auto frame", state.camera == 0) && state.camera != 0)
-        {
-            state.camera = 0;
-            actions.render = true;
-        }
-        if (state.camera == 0)
+        if (ImGui::Selectable("Auto frame", sampling.camera == 0) && sampling.camera != 0)
+            sampling.camera = 0;
+        if (sampling.camera == 0)
             ImGui::SetItemDefaultFocus();
-        if (state.scene)
-            for (std::size_t i = 0; i < state.scene->cameras.size(); ++i)
+        if (model.scene)
+            for (std::size_t i = 0; i < model.scene->cameras.size(); ++i)
             {
-                const auto& camera = state.scene->cameras[i];
+                const auto& camera = model.scene->cameras[i];
                 const auto label = "Camera " + std::to_string(i + 1) + (camera.orthographic ? " (orthographic)" : "");
-                const bool selected = state.camera == camera.id;
+                const bool selected = sampling.camera == camera.id;
                 if (ImGui::Selectable(label.c_str(), selected) && !selected)
-                {
-                    state.camera = camera.id;
-                    actions.render = true;
-                }
+                    sampling.camera = camera.id;
                 if (selected)
                     ImGui::SetItemDefaultFocus();
             }
         ImGui::EndCombo();
     }
-    if (state.camera == 0)
+    if (sampling.camera == 0)
     {
         const viewport::ViewInput home{};
-        ImGui::BeginDisabled(!viewport::CanNavigate(state.scene != nullptr, state.camera) ||
-                             viewport::ViewInput{state.yaw, state.pitch, state.zoom} == home);
+        ImGui::BeginDisabled(!viewport::CanNavigate(model.scene != nullptr, sampling.camera) ||
+                             viewport::ViewInput{sampling.yaw, sampling.pitch, sampling.zoom} == home);
         if (ImGui::Button("Reset view", {-1, 0}))
         {
-            state.yaw = home.yaw;
-            state.pitch = home.pitch;
-            state.zoom = home.zoom;
-            actions.render = true;
+            sampling.yaw = home.yaw;
+            sampling.pitch = home.pitch;
+            sampling.zoom = home.zoom;
         }
         ImGui::EndDisabled();
     }
 
     Section(ui, "Environment");
-    Line(state.environmentName.empty() || state.environmentName == "Neutral" ? "Neutral environment"
-                                                                             : state.environmentName);
-    RecordRender(actions, FloatField("Intensity", state.intensity, .025f, 0, 16));
-    RecordRender(actions, FloatField("Rotation (degrees)", state.rotation, .25f, -180, 180, "%.1f"));
+    Line(model.environmentName.empty() || model.environmentName == "Neutral" ? "Neutral environment"
+                                                                             : model.environmentName);
+    actions.motion |= FloatField("Intensity", sampling.intensity, .025f, 0, 16).dragging;
+    actions.motion |= FloatField("Rotation (degrees)", sampling.rotation, .25f, -180, 180, "%.1f").dragging;
 
     Section(ui, "Render");
-    actions.display |= FloatField("Exposure (EV)", state.exposure, .025f, -8, 8, "%+.2f").changed;
-    actions.render |= IntField("Samples per pixel", state.samples, 1, 64);
-    actions.render |= IntField("Max bounces", state.bounces, 1, 12);
+    FloatField("Exposure (EV)", display.exposure, .025f, -8, 8, "%+.2f");
+    IntField("Samples per pixel", sampling.samples, 1, 64);
+    IntField("Max bounces", sampling.bounces, 1, 12);
 
     Section(ui, "Display");
-    actions.display |= ImGui::Checkbox("Denoise", &state.denoise);
+    ImGui::Checkbox("Denoise", &display.denoise);
     OptionHint(ui, "Denoises the full-resolution image when the view is still. Fast previews use the raw image.");
 
     const float labelWidth =
         ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("CUDA/Vulkan interop").x;
     const bool fits = ImGui::GetContentRegionAvail().x >= labelWidth;
-    actions.display |=
-        ImGui::Checkbox(fits ? "CUDA/Vulkan interop###Interop" : "GPU interop###Interop", &state.interop);
+    ImGui::Checkbox(fits ? "CUDA/Vulkan interop###Interop" : "GPU interop###Interop", &display.interop);
     OptionHint(ui, "Shares the preview image directly between CUDA and Vulkan when supported.");
 }
 }
@@ -455,11 +375,11 @@ void Inspector(const Metrics& ui, PanelState& state, Actions& actions, HistoryFr
     if (Segment("Scene", mode == 1, width))
         mode = 1;
     storage->SetInt(key, mode);
-    const auto id = std::to_string(state.document);
+    const auto id = std::to_string(state.model.document);
     ImGui::PushID(id.c_str());
     if (Panel(mode == 0 ? "Object properties" : "Scene properties", {0, 0}, kPanel, ui.Px(0, 4)))
     {
-        ImGui::BeginDisabled(state.loading);
+        ImGui::BeginDisabled(state.model.loading);
         if (mode == 0)
             ObjectProperties(ui, state, actions, history);
         else
