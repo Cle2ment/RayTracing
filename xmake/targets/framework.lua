@@ -8,7 +8,7 @@ set_kind("static")
 set_default(false)
 set_languages("c++17")
 before_build(function()
-    assert(peanut_ready, "Initialize Peanut and ImGui with git submodule update --init --recursive")
+    assert(peanut_ready, "Initialize Peanut with git submodule update --init -- Peanut")
     local sdk = os.getenv("VULKAN_SDK")
     assert(
         sdk
@@ -19,28 +19,14 @@ before_build(function()
 end)
 add_packages("glm", "stb", "glfw")
 
--- Headless CI checks out only the main repository, without GUI submodules.
+-- Headless CI checks out only the main repository.
 if peanut_ready then
+    add_rules("peanut.compositor")
     add_files("../../Peanut/Peanut/src/**.cpp")
-    add_files(
-        "../../Peanut/vendor/imgui/imgui.cpp",
-        "../../Peanut/vendor/imgui/imgui_draw.cpp",
-        "../../Peanut/vendor/imgui/imgui_tables.cpp",
-        "../../Peanut/vendor/imgui/imgui_widgets.cpp",
-        "../../Peanut/vendor/imgui/imgui_demo.cpp",
-        "../../Peanut/vendor/imgui/backends/imgui_impl_vulkan.cpp",
-        "../../Peanut/vendor/imgui/backends/imgui_impl_glfw.cpp",
-        { public = false }
-    )
 end
 
 -- Include paths
-add_includedirs(
-    "../../Peanut/Peanut/src",
-    "../../Peanut/vendor/imgui",
-    "../../Peanut/vendor/imgui/backends",
-    path.join(vulkan_sdk, "Include")
-)
+add_includedirs("../../Peanut/Peanut/src", path.join(vulkan_sdk, "Include"))
 
 -- Vulkan link
 add_links("vulkan-1")
@@ -48,8 +34,8 @@ add_linkdirs(path.join(vulkan_sdk, "Lib"))
 
 -- Windows
 if is_plat("windows") then
-    add_defines("PN_PLATFORM_WINDOWS", "_CRT_SECURE_NO_WARNINGS")
-    add_links("Dwmapi", "opengl32", "gdi32", "user32", "kernel32", "shell32")
+    add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE", "_CRT_SECURE_NO_WARNINGS")
+    add_links("gdi32", "user32", "kernel32", "shell32")
 end
 
 -- Config defines

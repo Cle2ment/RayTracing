@@ -40,30 +40,25 @@ end
 
 -- Source files
 add_files("../../examples/spheres/src/*.cpp|CUDABackend.cpp|CUDASession.cpp", { languages = "c++23" })
+add_files("../../src/ui/WindowUI.cpp", { languages = "c++23" })
 if peanut_ready then
     add_files("../../Peanut/Peanut/EntryPoint.cpp", { languages = "c++23" })
 end
 
 -- Depend on Peanut
-add_deps("Peanut")
+add_deps("Peanut", "peanut-ui")
 add_packages("glfw")
 
 -- Inherit Peanut's include paths
 add_packages("glm")
 add_packages("stb")
-add_includedirs(
-    "../../Peanut/vendor/imgui",
-    "../../Peanut/vendor/imgui/backends",
-    "../../Peanut/Peanut/src",
-    path.join(vulkan_sdk, "Include")
-)
+add_includedirs("../../Peanut/Peanut/src", "../../src/ui", path.join(vulkan_sdk, "Include"))
 
 -- Warnings for MSVC: /W4 = equivalent to -Wall -Wextra
 -- Suppress: C4100 (unused param, common in vendor callbacks), C4062 (unhandled enum, noise)
 if is_plat("windows") then
     add_cxflags("/utf-8", "/EHsc", "/W4", "/wd4100", "/wd4062")
-    add_defines("PN_PLATFORM_WINDOWS", "NOMINMAX")
-    add_links("opengl32", "gdi32")
+    add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE", "NOMINMAX")
 end
 
 -- Config defines

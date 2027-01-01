@@ -3,10 +3,10 @@ setlocal
 pushd "%~dp0.." || exit /b 1
 echo [Setup] Working: "%CD%"
 
-if exist "Peanut\Peanut\src\Peanut\Application.cpp" if exist "Peanut\vendor\imgui\imgui.cpp" goto :build
+if exist "Peanut\Peanut\src\Peanut\Application.cpp" if exist "Peanut\xmake\compositor.lua" goto :build
 
-echo [Setup] Initializing missing submodules...
-call git submodule update --init --recursive
+echo [Setup] Initializing the Peanut submodule...
+call git submodule update --init -- Peanut
 if not "%errorlevel%"=="0" goto :failed
 
 :build

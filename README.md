@@ -28,7 +28,7 @@ Download `PeanutStudio-camera-example.zip` from [Releases](https://github.com/Cl
 If the release includes a `PeanutStudio-*-win64.zip` application archive, extract it in full and launch `peanut-editor.exe`. Otherwise, follow the build instructions below. Keep the asset compiler, `Probe.ptx`, DLLs and licenses together. You need Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5 and OptiX 9.1, and the Vulkan runtime. Running the package does not require the build tools.
 
 1. Drop a static `.glb` or `.gltf` into the window, optionally with one `.hdr`. Keep external buffers and textures beside the model in their original folders. Without an HDR file, a new session starts with neutral lighting.
-2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate**. Select a material slot on the copy and change its base color. The original keeps its material.
+2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate instance**. Select a material slot on the copy and change its base color. The original keeps its material.
 3. Wait for the full preview and press `Ctrl+S`. Save as `camera.peanut` in a new folder. To move the project, copy that folder, including **all** its `assets-*` directories. Reopen the `.peanut` file on its own.
 
 ![Two instances with different base colors, rendered at 256 samples per pixel](/screenshots/studio-pair.png)
@@ -46,13 +46,13 @@ EXR stores linear RGB before exposure and denoising. PNG applies exposure, Reinh
 
 ## Build from source
 
-Install [Xmake](https://xmake.io/) 3.1.3 or later, MSVC Build Tools with C++23 support, the Windows SDK and Rust stable via rustup. The asset compiler is a separate CPU tool built with Cargo and its lockfile.
+Install [Xmake](https://xmake.io/) 3.1.3 or later, MSVC Build Tools with C++23 support, the Windows SDK and Rust stable via rustup. The asset compiler is a separate CPU tool built with Cargo and its lockfile. The editor and sphere demo share a [CPUI frontend](/src/ui/Cargo.toml) built with Rust stable. The compositor uses `glslc` from the Vulkan SDK.
 
 The CI build uses CUDA Toolkit 13.5.0 (`CUDA_PATH`), [OptiX 9.1 headers](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` points to the directory containing `include`) and [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). The GUI needs a Vulkan 1.3 driver with dynamic rendering and synchronization2.
 
 The source release does not bundle drivers or developer SDKs. Obtain them from their vendors under their respective licenses.
 
-Clone recursively as shown below. GitHub’s source archives omit the Peanut and Dear ImGui submodules.
+Clone recursively as shown below. GitHub’s source archives omit the Peanut submodule.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
@@ -63,7 +63,7 @@ xmake run
 
 `Setup.bat` initializes missing submodules, requires CUDA and builds Studio and the CLI in Release mode. `xmake build` and `xmake run` default to `peanut-editor`. To rebuild just the CLI, use `xmake build peanut-cli`. Close running programs before rebuilding.
 
-[Xmake](/xmake/options.lua) gets GLM, GLFW, stb and the Catch2 test framework from xrepo. No root `vendor/` directory is needed. Keep [Peanut](https://github.com/Cle2ment/Peanut) at the commit recorded by Studio and `Peanut/vendor/imgui` at the commit recorded by Peanut.
+[Xmake](/xmake/options.lua) gets GLM, GLFW, stb and the Catch2 test framework from xrepo. No root `vendor/` directory is needed. Keep [Peanut](https://github.com/Cle2ment/Peanut) at the commit recorded by Studio.
 
 After changing SDKs, run `xmake f -c -m release --rt_cuda=on -y` and rebuild. Xmake refreshes `compile_commands.json` for clangd.
 

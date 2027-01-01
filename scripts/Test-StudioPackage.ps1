@@ -22,9 +22,19 @@ if ($ExpectedCommit -and ($info.commit_sha -cne $ExpectedCommit -or $info.source
 
 foreach ($name in 'peanut-editor.exe', 'peanut.exe', 'peanut-assets.exe', 'Probe.ptx', 'peanut-spheres.exe',
          'vcruntime140.dll', 'LICENSE', 'licenses/third-party-notices.txt',
-         'licenses/Peanut.txt', 'licenses/ImGui.txt', 'licenses/Roboto.txt') {
+         'licenses/Peanut.txt') {
     $file = Get-Item -LiteralPath "$root\$name"
     if ($file.PSIsContainer -or !$file.Length) { throw "Empty or invalid release file: $name" }
+}
+foreach ($crate in 'cpui', 'cpui-render', 'cpui-icons') {
+    $dirs = @(Get-ChildItem -LiteralPath "$root\licenses" -Directory | Where-Object Name -Match "^$crate-[0-9]")
+    if (!$dirs) { throw "Missing $crate notices" }
+    foreach ($dir in $dirs) {
+        foreach ($name in 'LICENSE', 'NOTICE') {
+            $file = Get-Item -LiteralPath (Join-Path $dir.FullName $name)
+            if ($file.PSIsContainer -or !$file.Length) { throw "Invalid $crate $name" }
+        }
+    }
 }
 $manifest = Join-Path $root 'SHA256SUMS'
 $expected = @(Get-Content -LiteralPath $manifest)

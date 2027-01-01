@@ -50,7 +50,7 @@ target_end()
 for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-display-check" }) do
     target(program)
     set_default(program == "peanut-editor")
-    if cuda and optix and peanut_ready then
+    if cuda and optix and (program == "peanut-editor-check" or peanut_ready) then
         set_kind("binary")
         local host = { languages = "c++23" }
         add_deps("peanut-rtx", "peanut-project", "peanut-assets")
@@ -59,17 +59,17 @@ for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-displ
         add_cxflags("/utf-8", "/EHsc", "/W4")
         add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
         if program ~= "peanut-editor-check" then
-            add_deps("Peanut")
+            add_deps("Peanut", "peanut-ui")
+            add_includedirs("../../src/ui")
             add_files(
                 "../../src/editor/Editor.cpp",
                 "../../src/editor/EditorController.cpp",
                 "../../src/editor/EditorEdits.cpp",
                 "../../src/editor/DocumentSession.cpp",
                 "../../src/editor/Panels.cpp",
-                "../../src/editor/PanelsInspector.cpp",
                 "../../src/editor/PanelsOutliner.cpp",
-                "../../src/editor/PanelsViewport.cpp",
                 "../../src/editor/FileDialog.cpp",
+                "../../src/ui/WindowUI.cpp",
                 host
             )
             add_links("ole32", "uuid", "user32")
@@ -90,9 +90,9 @@ for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-displ
             add_includedirs(optix, path.join(cuda, "include"))
             add_links("cudart")
             add_packages("glfw")
-            add_includedirs("../../Peanut/Peanut/src", "../../Peanut/vendor/imgui", path.join(vulkan_sdk, "Include"))
+            add_includedirs("../../Peanut/Peanut/src", path.join(vulkan_sdk, "Include"))
             add_linkdirs(path.join(vulkan_sdk, "Lib"))
-            add_links("vulkan-1", "Dwmapi", "opengl32", "gdi32", "shell32")
+            add_links("vulkan-1", "gdi32", "shell32")
             add_defines("PN_PLATFORM_WINDOWS", "GLFW_INCLUDE_NONE")
         else
             add_includedirs(path.join(cuda, "include"))
@@ -101,7 +101,7 @@ for _, program in ipairs({ "peanut-editor", "peanut-editor-check", "peanut-displ
     else
         set_kind("phony")
         on_build(function()
-            raise("Editor targets require Peanut with ImGui, CUDA and OptiX SDK 9.1")
+            raise("Editor targets require CUDA and OptiX SDK 9.1; windowed targets also require Peanut")
         end)
     end
     target_end()

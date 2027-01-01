@@ -29,6 +29,7 @@ function target_end() end
 function rule(name) end
 function rule_end() end
 function set_kind(kind) end
+function set_policy(name, value) end
 function set_basename(name) end
 function set_languages(...) end
 function add_requires(...) end
@@ -37,6 +38,7 @@ function add_packages(...) end
 function add_files(...) end
 function add_includedirs(...) end
 function add_links(...) end
+function add_syslinks(...) end
 function add_linkdirs(...) end
 function add_defines(...) end
 function add_deps(...) end

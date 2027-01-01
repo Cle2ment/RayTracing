@@ -4,13 +4,19 @@ Peanut Studio: third-party notices
 The MIT license at the root of this package covers the project's own
 code and preserves the original Walnut App Template notice (Copyright
 (c) 2022 Studio Cherno). The components below have their own terms.
-The licenses directory also contains Peanut.txt, ImGui.txt, Roboto.txt
-and the license files for the Rust dependencies of peanut-assets.
+The licenses directory contains Peanut.txt and the license and notice
+files for the Rust dependencies of peanut-assets and peanut-ui.
 
-Roboto Regular 2.137, embedded by Peanut
----------------------------------------
-Copyright 2011 Google Inc. All Rights Reserved.
-Licensed under the Apache License, Version 2.0. See Roboto.txt.
+CPUI and AccessKit
+------------------
+CPUI, cpui-render and cpui-icons are distributed under Apache-2.0.
+See LICENSE and NOTICE in each versioned directory for attribution.
+
+The AccessKit crates (accesskit, accesskit_consumer, accesskit_windows,
+accesskit_winit) are distributed here under Apache-2.0. The license in
+each directory is from https://github.com/AccessKit/accesskit at
+f3026222559c7f5f46d8f25cb7404de68eb149f0 and
+6d0a5fef47a2b4a4395b8689eb6db9d35874f7f8 (LICENSE-APACHE).
 
 Microsoft and NVIDIA components
 -------------------------------

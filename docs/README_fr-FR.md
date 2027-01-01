@@ -28,7 +28,7 @@ Téléchargez `PeanutStudio-camera-example.zip` depuis [Releases](https://github
 Si la version publiée inclut une archive d'application `PeanutStudio-*-win64.zip`, extrayez-la entièrement et lancez `peanut-editor.exe`. Sinon, suivez les instructions de compilation ci-dessous. Gardez le compilateur d'assets, `Probe.ptx`, les DLL et les licences ensemble. Vous avez besoin de Windows x64, d'une carte NVIDIA RTX, d'un pilote compatible avec CUDA 13.5 et OptiX 9.1, ainsi que du runtime Vulkan. L'exécution du paquet ne nécessite pas les outils de compilation.
 
 1. Déposez un fichier `.glb` ou `.gltf` statique dans la fenêtre, éventuellement avec un fichier `.hdr`. Conservez les tampons et textures externes à côté du modèle dans leurs dossiers d'origine. Sans fichier HDR, une nouvelle session démarre avec un éclairage neutre.
-2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
+2. Faites un clic droit-glisser pour orbiter en mode **Auto frame** et utilisez la molette pour zoomer. Cliquez sur le modèle, puis choisissez **Inspector → Object → Duplicate instance**. Sélectionnez un emplacement de matériau sur la copie et modifiez sa couleur de base. L'original conserve son matériau.
 3. Attendez l'aperçu complet et appuyez sur `Ctrl+S`. Enregistrez sous le nom `camera.peanut` dans un nouveau dossier. Pour déplacer le projet, copiez ce dossier, y compris **tous** ses répertoires `assets-*`. Rouvrez ensuite le fichier `.peanut` seul.
 
 ![Deux instances avec des couleurs de base différentes, rendues à 256 échantillons par pixel](/screenshots/studio-pair.png)
@@ -46,13 +46,13 @@ EXR stocke le RGB linéaire avant l'exposition et le débruitage. PNG applique l
 
 ## Compiler depuis les sources
 
-Installez [Xmake](https://xmake.io/) 3.1.3 ou une version ultérieure, les MSVC Build Tools avec prise en charge de C++23, le Windows SDK et Rust stable via rustup. Le compilateur d'assets est un outil CPU distinct compilé avec Cargo et son fichier de verrouillage.
+Installez [Xmake](https://xmake.io/) 3.1.3 ou une version ultérieure, les MSVC Build Tools avec prise en charge de C++23, le Windows SDK et Rust stable via rustup. Le compilateur d'assets est un outil CPU distinct compilé avec Cargo et son fichier de verrouillage. L’éditeur et la démo de sphères partagent une [interface CPUI](/src/ui/Cargo.toml) compilée avec Rust stable. Le compositeur utilise `glslc` du SDK Vulkan.
 
 La compilation CI utilise CUDA Toolkit 13.5.0 (`CUDA_PATH`), les [en-têtes OptiX 9.1](https://github.com/NVIDIA/optix-dev/tree/v9.1.0) (`OptiX_ROOT` pointe vers le répertoire contenant `include`) et le [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0 (`VULKAN_SDK`). L'interface graphique nécessite un pilote Vulkan 1.3 avec le rendu dynamique et synchronization2.
 
 La version source n'inclut ni pilotes ni SDK de développement. Obtenez-les auprès de leurs fournisseurs selon leurs licences respectives.
 
-Clonez récursivement comme indiqué ci-dessous. Les archives sources de GitHub omettent les sous-modules Peanut et Dear ImGui.
+Clonez récursivement comme indiqué ci-dessous. Les archives sources de GitHub omettent le sous-module Peanut.
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
@@ -63,7 +63,7 @@ xmake run
 
 `Setup.bat` initialise les sous-modules manquants, exige CUDA et compile Studio et la CLI en mode Release. `xmake build` et `xmake run` ciblent `peanut-editor` par défaut. Pour recompiler uniquement la CLI, utilisez `xmake build peanut-cli`. Fermez les programmes en cours d'exécution avant de recompiler.
 
-[Xmake](/xmake/options.lua) récupère GLM, GLFW, stb et le framework de test Catch2 depuis xrepo. Aucun répertoire `vendor/` à la racine n'est nécessaire. Gardez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré par Studio et `Peanut/vendor/imgui` au commit enregistré par Peanut.
+[Xmake](/xmake/options.lua) récupère GLM, GLFW, stb et le framework de test Catch2 depuis xrepo. Aucun répertoire `vendor/` à la racine n'est nécessaire. Gardez [Peanut](https://github.com/Cle2ment/Peanut) au commit enregistré par Studio.
 
 Après avoir changé de SDK, exécutez `xmake f -c -m release --rt_cuda=on -y` et recompilez. Xmake actualise `compile_commands.json` pour clangd.
 

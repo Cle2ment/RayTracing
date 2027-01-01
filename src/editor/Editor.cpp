@@ -8,10 +8,10 @@
 #include <Peanut/Application.h>
 #include <Windows.h>
 #include <GLFW/glfw3.h>
-#include <imgui.h>
 
 #include <chrono>
 #include <iostream>
+#include <memory>
 #include <string_view>
 #include <stdexcept>
 #include <utility>
@@ -32,21 +32,6 @@ public:
 
     void OnAttach() override
     {
-        auto& io = ImGui::GetIO();
-        io.IniFilename = nullptr; // Do not load or overwrite the legacy demo's layout.
-        wchar_t windows[MAX_PATH]{};
-        const auto length = GetWindowsDirectoryW(windows, MAX_PATH);
-        if (length && length < MAX_PATH)
-        {
-            const auto font = fs::path(windows) / "Fonts" / "msyh.ttc";
-            if (fs::is_regular_file(font))
-            {
-                ImFontConfig config;
-                config.MergeMode = true;
-                io.Fonts->AddFontFromFileTTF(project::Utf8(font).c_str(), 20.f, &config);
-            }
-        }
-        Style();
         auto* window = m_App.GetWindowHandle();
         glfwSetWindowSizeLimits(window, 720, 500, GLFW_DONT_CARE, GLFW_DONT_CARE);
         glfwSetWindowUserPointer(window, this);
@@ -80,7 +65,7 @@ public:
         glfwSetDropCallback(window, nullptr);
         glfwSetWindowCloseCallback(window, nullptr);
         glfwSetWindowUserPointer(window, nullptr);
-        m_Panels.texture = nullptr;
+        m_Texture = nullptr;
     }
 
     void Open(const std::vector<fs::path>& files) { m_Controller.Open(files); }
@@ -95,7 +80,7 @@ public:
             {
                 const auto elapsed = Clock::now() - m_TimingStart;
                 std::cout << "window_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
-                          << " width=" << m_Panels.model.width << " interop=" << m_UsedInterop << '\n';
+                          << " width=" << m_Controller.State().width << " interop=" << m_UsedInterop << '\n';
                 m_LogFrame = false;
             }
             if (std::exchange(m_CloseRequested, false) && m_Controller.ConfirmReplacement())
@@ -113,24 +98,26 @@ public:
 
     void OnUIRender() override
     {
+        // A failed UI or compositor cannot display its own error. Let the application
+        // report it rather than retrying a poisoned frontend every frame.
+        m_Controller.BeginFrame();
+        const auto& input = m_Panels.Begin();
+        auto& state = m_Controller.State();
+        const auto actions = m_Panels.Draw(state, m_Controller.Edits(), m_Texture, input);
+        if (m_TimingStart != Clock::time_point{} && (input.right_pressed || input.right_released))
+        {
+            const auto elapsed = Clock::now() - m_TimingStart;
+            std::cout << "pointer_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
+                      << " down=" << input.right << " x=" << input.x << " y=" << input.y
+                      << " yaw=" << state.sampling.yaw << " pitch=" << state.sampling.pitch << '\n';
+        }
         try
         {
-            m_Controller.BeginFrame();
-            const auto actions = Draw(m_Panels);
-            if (m_TimingStart != Clock::time_point{} &&
-                (ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsMouseReleased(ImGuiMouseButton_Right)))
-            {
-                const auto& io = ImGui::GetIO();
-                const auto elapsed = Clock::now() - m_TimingStart;
-                std::cout << "pointer_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
-                          << " down=" << io.MouseDown[ImGuiMouseButton_Right] << " x=" << io.MousePos.x
-                          << " y=" << io.MousePos.y << " yaw=" << m_Panels.model.sampling.yaw
-                          << " pitch=" << m_Panels.model.sampling.pitch << '\n';
-            }
             m_Controller.Apply(actions);
         }
         catch (const std::exception& error)
         {
+            m_Controller.Edits().EndGesture();
             m_Controller.Fail(error);
         }
     }
@@ -186,7 +173,7 @@ private:
         auto result = m_Display.Present(frame, width, height, exposure, denoise, interop);
         if (!result.texture)
             throw std::runtime_error("Display did not return a preview texture");
-        m_Panels.texture = result.texture;
+        m_Texture = result.texture;
         m_UsedInterop = result.interop;
         m_LogFrame = m_TimingStart != Clock::time_point{};
         return {result.interop, std::move(result.warning)};
@@ -198,16 +185,17 @@ private:
     Display m_Display{EditorController::kWidth, EditorController::kHeight};
     // Destroy the controller (and join its preview worker) before releasing Display's linear slots.
     EditorController m_Controller{*this, m_Display.Targets()};
-    PanelState m_Panels{m_Controller.State(), m_Controller.Edits()};
+    Panels m_Panels{m_App};
+    void* m_Texture{};
 };
 
-std::shared_ptr<Peanut::Layer> AttachEditor(Peanut::Application& app, const std::vector<fs::path>& files,
-                                            Editor::Clock::time_point start, bool digest)
+Peanut::Layer& AttachEditor(Peanut::Application& app, const std::vector<fs::path>& files,
+                            Editor::Clock::time_point start, bool digest)
 {
     auto editor = std::make_shared<Editor>(app, start, digest);
     app.PushLayer(editor);
     if (!files.empty())
         editor->Open(files);
-    return editor;
+    return *editor;
 }
 }

@@ -36,7 +36,7 @@ Expand-Archive -LiteralPath $result.Archive -DestinationPath $unpacked
 
 `New-StudioArchive.ps1` 只接受与 `-ExpectedCommit` 匹配的干净构建。它在目标文件旁建立临时目录，压缩后解压复验，并核对解压前后的 `SHA256SUMS`。通过后才移到目标文件名，返回 `Archive`（绝对路径）和 `SHA256`。目标必须是包目录外的新 `.zip` 文件。最后两行将成品解压到独立位置供运行检查。Release 构建会用实际包运行 `test/studio/ReleaseArchiveTests.ps1`，覆盖重复目标、包内写入、错误提交、额外文件和内容损坏。
 
-- 打包脚本会重新配置 Release，显式选择 `--rt_rgbe=cpp` 和 `--rt_light_sampling=independent`，避免沿用本地的实验解码器或分层光源采样，然后强制重建编辑器、CLI 和旧示例。资产编译器使用 `Cargo.lock`。脚本核对编译数据库中的 `PN_CUDA`、`PN_OPTIX` 和 Release 标志，并以 `--rt_sphere_simd=detect` 构建球体示例。包内 `pn_sphere_zig` 记录是否编入 Zig 内核（`PN_SPHERE_ZIG`），不代表运行时已启用。只有 CPU 同时支持 AVX2 和 FMA 时才调用该内核。
+- 打包脚本会重新配置 Release，显式选择 `--rt_rgbe=cpp` 和 `--rt_light_sampling=independent`，避免沿用本地的实验解码器或分层光源采样，然后强制重建编辑器、CLI 和旧示例。资产编译器和 CPUI 前端分别使用各自的 `Cargo.lock`。脚本核对编译数据库中的 `PN_CUDA`、`PN_OPTIX` 和 Release 标志，并以 `--rt_sphere_simd=detect` 构建球体示例。包内 `pn_sphere_zig` 记录是否编入 Zig 内核（`PN_SPHERE_ZIG`），不代表运行时已启用。只有 CPU 同时支持 AVX2 和 FMA 时才调用该内核。
 - 构建前后任一次主仓或子模块工作树有变更，包就标为 `source_dirty=True`。若只检查本地暂存目录，`Test-StudioPackage.ps1` 可省略 `-ExpectedCommit`；生成发行 ZIP 时必须同时匹配完整提交 SHA 和干净状态。构建期间 HEAD 改变会中止打包。
 - 脚本从四个 EXE 出发，递归读取 `dumpbin /DEPENDENTS` 的普通和延迟加载依赖。只复制需要的可再发行 x64 运行库，未分类的导入会中止。系统 DLL、Vulkan 加载器、NVIDIA 驱动和 SDK 头文件不随包发布。PE 导入表不保证覆盖运行时动态加载的所有模块，仍要在没有开发工具路径的目录实测。
 - 在仓库外用解压包打开 GLB 和 HDR，再打开搬迁后的 `.peanut`。从另一个空目录运行包内 CLI，检查 PNG、EXR 和 `--linear-digest`。两端对照以相同设备和参数的未降噪线性 RGB 为准，不用窗口截图替代。启动、重开、失败保护和旧示例都应单独检查。
@@ -62,6 +62,6 @@ Expand-Archive -LiteralPath $result.Archive -DestinationPath $unpacked
 - **CUDA**：按 [CUDA 13.5 许可 §1.1.2 和补充条款附件 A](https://docs.nvidia.com/cuda/archive/13.5.0/eula/index.html) 核对实际链接和复制的组件，包括静态运行库。应用须提供实质性附加功能，分发的 SDK 组件只供该应用使用。分发条款须保护 NVIDIA 的知识产权，维护者须保护用户的隐私、安全和合法权益。若分发修改过的 NVIDIA 示例源码或其衍生作品，按 §1.1.2 保留指定声明。
 - **OptiX**：区分采用 BSD-3-Clause 的桩代码和受 [OptiX 9.1 协议](https://github.com/NVIDIA/optix-dev/blob/f1f6dd803f3159992d248178f6e09421c6eb8b6d/LICENSE.txt) 约束的部分。对后者，按 §1.1(ii) 只以二进制形式随应用分发，限在受支持的硬件上使用。与接收方订立可执行的协议，涵盖授权范围、使用限制、保密和 NVIDIA 知识产权。按 §1.5，在商业应用中使用相关 DesignWorks 软件前须[通知 NVIDIA](https://developer.nvidia.com/sw-notification)。
 - **违规处置**：执行相关分发协议。发现或怀疑 CUDA 或 OptiX 的使用或分发违反适用条款时，按相应协议书面通知 NVIDIA。
-- **随包文件**：核对 Peanut、Dear ImGui、内嵌的 Roboto Regular 字体、GLFW、GLM、stb、OptiX 桩代码和 Rust 依赖的许可。保留 `licenses/Roboto.txt` 中的字体版权和 Apache 2.0 全文。
+- **随包文件**：核对 Peanut、GLFW、GLM、stb、OptiX 桩代码和两个 Rust 包的依赖许可。`licenses/` 中保留各版 CPUI、渲染器和图标包的 `LICENSE` 和 `NOTICE`。四个 AccessKit 包的 Apache 2.0 许可取自[上游工作区](licenses/AccessKit-APACHE.txt)，升级时核对其版本与许可。
 
 未确认二进制分发条件时，保持 `PEANUT_DISTRIBUTION_APPROVED` 未设置或关闭。可独立发布源码和已获授权的示例，发行说明应明确列出实际附件。若仅批准单次二进制发行，完成后恢复原设置；长期保留 `true` 会让后续符合条件的 `master` 推送自动发布。
