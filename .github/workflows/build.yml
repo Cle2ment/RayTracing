@@ -79,10 +79,33 @@ jobs:
           key: cargo-v1-${{ runner.os }}-${{ hashFiles('tools/peanut-assets/Cargo.lock') }}
 
       # ── Build ──
-      - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
+      - &setup-msvc
+        name: Setup MSVC (x64 host and target)
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$installation) {
+            throw 'No Visual Studio installation with x64 C++ tools was found'
+          }
+
+          $before = @{}
+          Get-ChildItem Env: | ForEach-Object { $before[$_.Name] = $_.Value }
+          & (Join-Path $installation 'Common7/Tools/Launch-VsDevShell.ps1') -SkipAutomaticLocation -Arch amd64 -HostArch amd64
+          if ($env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+            throw 'Visual Studio Developer PowerShell did not initialize x64 host and target tools'
+          }
+          Get-Command cl.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1 -ExpandProperty Source
+
+          Get-ChildItem Env: | Where-Object {
+            $_.Name -ne 'Path' -and $_.Value -cne $before[$_.Name]
+          } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+
+          # The runner prepends entries in reverse order; preserve the developer shell's tool priority.
+          $oldPath = $before['Path'] -split ';'
+          $addedPaths = @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $oldPath } | Select-Object -Unique)
+          [array]::Reverse($addedPaths)
+          if ($addedPaths.Count) { $addedPaths >> $env:GITHUB_PATH }
 
       - name: Build Studio, CLI, device code and the sphere demo
         shell: pwsh
@@ -186,10 +209,7 @@ jobs:
         with:
           xmake-version: latest
 
-      - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
+      - *setup-msvc
 
       - name: Setup Zig
         uses: ./.github/actions/setup-zig
@@ -230,7 +250,14 @@ jobs:
       - &setup-golden-uv
         name: Setup uv
         if: env.CONFIGURATION == 'Release'
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          download-from-astral-mirror: false
+          add-problem-matchers: false
+          prune-cache: true
+          cache-dependency-glob: |
+            **/uv.lock
+            **/requirements*.txt
 
       - &run-golden-ci
         name: Check sphere demo render self-consistency
@@ -309,10 +336,7 @@ jobs:
         with:
           xmake-version: latest
 
-      - name: Setup MSVC
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: amd64
+      - *setup-msvc
 
       - name: Build peanut-spheres-golden
         shell: pwsh
