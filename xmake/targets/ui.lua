@@ -49,10 +49,12 @@ on_build(function(target)
         CARGO_TARGET_DIR = cargo_dir,
         CARGO_ENCODED_RUSTFLAGS = rustflags .. "-C" .. separator .. "target-feature=" .. crt,
     }
-    -- cc-rs infers /MT vs /MD from crt-static, but not the debug variant.
+    -- cc-rs defaults to /MD or /MT even for the debug CRT. Supply its MSVC
+    -- release-profile flags once, with the same runtime as the Xmake host.
     if runtime:sub(-1) == "d" then
+        envs.CRATE_CC_NO_DEFAULTS = "1"
         for _, key in ipairs({ "CFLAGS_x86_64-pc-windows-msvc", "CXXFLAGS_x86_64-pc-windows-msvc" }) do
-            envs[key] = (os.getenv(key) or "") .. " /" .. runtime
+            envs[key] = "/nologo /O2 /Brepro /" .. runtime .. " " .. (os.getenv(key) or "")
         end
     end
     os.vrunv("cargo", {
