@@ -12,6 +12,13 @@ set_showmenu(true)
 set_description("Studio HDR planar scanline decoder")
 option_end()
 
+option("rt_light_sampling")
+set_default("independent")
+set_values("independent", "stratified")
+set_showmenu(true)
+set_description("Studio first-bounce triangle light selection")
+option_end()
+
 option("rt_sphere_simd")
 set_default("detect")
 set_values("detect", "cpp", "zig")

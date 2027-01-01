@@ -22,13 +22,18 @@ after_build(function()
         local source = target:values("rt.ptx_source")
         if source then
             local cuda, optix = target:values("rt.cuda"), target:values("rt.optix")
+            local flags = { "clang++", "-std=c++17", "--cuda-path=" .. cuda, "-I" .. optix, "-xcuda" }
+            local define = target:values("rt.ptx_define")
+            if define then
+                table.insert(flags, define)
+            end
             local programs = table.join({ source }, os.files(path.join(path.directory(source), "*.cuh")))
             table.join2(sources, programs, { cuda, optix, launch_params })
             for _, file in ipairs(programs) do
                 table.insert(device_entries, {
                     directory = os.projectdir(),
                     file = file,
-                    arguments = { "clang++", "-std=c++17", "--cuda-path=" .. cuda, "-I" .. optix, "-xcuda", "-c", file },
+                    arguments = table.join(flags, { "-c", file }),
                 })
             end
         end

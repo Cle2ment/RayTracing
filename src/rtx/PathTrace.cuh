@@ -58,7 +58,7 @@ __device__ inline void Accumulate(Spectrum& beauty, FilmSum* film, Spectrum valu
 // if present, one triangle. A BSDF escape competes only with the sky;
 // an emissive surface hit competes only with its own triangle's density.
 __device__ inline Spectrum Integrate(const LaunchParams& launch, ProbeRay ray, unsigned index, env::Random& rng,
-                                     FilmSum* film, unsigned& rays)
+                                     FilmSum* film, unsigned& rays, unsigned lightStratum)
 {
     const auto& sky = launch.environment;
     const auto& path = launch.path;
@@ -114,8 +114,11 @@ __device__ inline Spectrum Integrate(const LaunchParams& launch, ProbeRay ray, u
                 Accumulate(result, film, Direct(m, wo, ng, beta, {wi, texel->radiance, texel->pdf}), depth + 1);
         }
         if (path.lightCount)
-            Accumulate(result, film, Direct(m, wo, ng, beta, SampleTriangle(launch, hit, p, origin, rng, rays)),
-                       depth + 1);
+        {
+            const auto light =
+                SampleTriangle(launch, hit, p, origin, rng, rays, depth ? kIndependentLight : lightStratum);
+            Accumulate(result, film, Direct(m, wo, ng, beta, light), depth + 1);
+        }
 
         const float choice = Uniform(rng);
         const float u = Uniform(rng);
@@ -204,7 +207,12 @@ __device__ inline void RenderPixel(const LaunchParams& launch, ProbeRay center, 
         const float x = Uniform(rng) - 0.5f;
         const float y = Uniform(rng) - 0.5f;
         const auto ray = Jitter(center, path, x, y);
-        sum.Accumulate(Integrate(launch, ray, index, rng, path.aovs ? &film : nullptr, rays));
+        unsigned stratum = kIndependentLight;
+#ifdef PN_STRATIFIED_LIGHTS
+        if (path.lightCount)
+            stratum = LightStratum(sky.seed, pixel, s);
+#endif
+        sum.Accumulate(Integrate(launch, ray, index, rng, path.aovs ? &film : nullptr, rays, stratum));
     }
     if (path.rayCounts)
         path.rayCounts[index] = rays;

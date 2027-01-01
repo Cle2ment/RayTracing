@@ -35,6 +35,9 @@ if cuda and optix then
     set_languages("c++23")
     add_rules("rt.optix_ptx")
     set_values("rt.ptx_source", "src/rtx/Probe.cu")
+    if is_config("rt_light_sampling", "stratified") then
+        set_values("rt.ptx_define", "-DPN_STRATIFIED_LIGHTS")
+    end
     set_values("rt.cuda", cuda)
     set_values("rt.optix", optix)
     add_files(

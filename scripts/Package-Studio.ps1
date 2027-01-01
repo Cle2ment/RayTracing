@@ -29,7 +29,7 @@ $changes = git -C $root status --porcelain=v1 --untracked-files=normal --ignore-
 if ($LASTEXITCODE) { throw 'Cannot check the source tree' }
 Push-Location -LiteralPath $root
 try {
-    xmake f -m release --rt_cuda=on --rt_rgbe=cpp --rt_sphere_simd=detect -y
+    xmake f -m release --rt_cuda=on --rt_rgbe=cpp --rt_light_sampling=independent --rt_sphere_simd=detect -y
     if ($LASTEXITCODE) { throw 'Release configuration failed' }
     foreach ($program in 'peanut-editor', 'peanut-cli', 'peanut-spheres') {
         xmake build -r $program

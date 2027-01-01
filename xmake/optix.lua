@@ -23,6 +23,10 @@ before_build(function(target)
         "-o",
         output,
     }
+    local define = target:values("rt.ptx_define")
+    if define then
+        table.insert(args, define)
+    end
     local msvc = target:toolchain("msvc")
     local envs = msvc and msvc:runenvs()
     local host_compiler = msvc and msvc:tool("cc")

@@ -74,12 +74,27 @@ __device__ inline Vec3 Emission(const LaunchParams& launch, const TriangleEmitte
     return {m.emissive.x * tex.x, m.emissive.y * tex.y, m.emissive.z * tex.z};
 }
 
+inline constexpr unsigned kIndependentLight = 16;
+
+#ifdef PN_STRATIFIED_LIGHTS
+// Reverse the low four bits so even 2/4/8-sample prefixes span the CDF.
+// A separate scramble per pixel and block keeps the path RNG stream intact.
+__device__ inline unsigned LightStratum(unsigned seed, unsigned pixel, unsigned sample)
+{
+    env::Random block{(static_cast<unsigned long long>(seed) << 32) | pixel};
+    block.state ^= 0x93f824c34278b6a1ull * (sample / 16 + 1);
+    return (block.Next() >> 28) ^ (__brev(sample) >> 28);
+}
+#endif
+
 // Uniform area sampling. Evaluate the actual texture and mask at the proposed point.
 __device__ inline LightSample SampleTriangle(const LaunchParams& launch, const ProbeHit& source, Vec3 p, Vec3 origin,
-                                             env::Random& rng, unsigned& rays)
+                                             env::Random& rng, unsigned& rays, unsigned stratum)
 {
     // Draw 52 bits: even the smallest supported CDF interval has >= 2^22 bins.
-    const unsigned hi = rng.Next();
+    unsigned hi = rng.Next();
+    if (stratum != kIndependentLight)
+        hi = (stratum << 28) | (hi & 0x0fffffffu);
     const double bin = double(hi) * 0x1p20 + (rng.Next() >> 12);
     const auto selected = SelectLight(launch.path, bin / kLightBins);
     const auto& light = launch.path.lights[selected];

@@ -154,6 +154,23 @@ GPU 使用原尺寸 RGBA8 或 RGBA16 纹理，按每个绑定的环绕方式和�
 
 `environment` 保留为直接漫反射参考，不含 GGX，采样也不抖动。不要把两种命令的亮度差直接当作渲染误差。
 
+### 可选的三角形光源分层采样
+
+默认 `--rt_light_sampling=independent`。若要比较低采样数下的直接光噪声，可在仓库根目录运行：
+
+```powershell
+xmake f -m release --rt_cuda=on --rt_light_sampling=stratified -y
+xmake build peanut-cli
+```
+
+Studio 和 CLI 共用 `Probe.ptx`，选项不写入工程文件。切换后重新构建，并重启使用该 PTX 的程序。
+恢复时把 `stratified` 改回 `independent` 再构建。不要把两种构建的结果用于逐位等价测试。
+
+`stratified` 只改变首次散射时发光三角形的选择。每 16 个绝对样本把累计概率区间分成 16 等份，
+用样本序号低四位的逆序遍历，并按种子、全图像素号和组号随机异或置换。前 2、4、8 个样本也能分散覆盖区间。
+区间内保留原随机数的低 48 位；三角形内取点、后续反弹和 MIS 概率计算不变。组号不随提交批次重置。
+[等时间画质对照](performance.md#三角形光源采样与自适应采样)只覆盖给定场景，不能保证任意灯光分布都受益。
+
 ## 离线渲染
 
 ```powershell

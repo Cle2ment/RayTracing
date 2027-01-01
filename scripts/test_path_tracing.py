@@ -322,9 +322,13 @@ def verify(compiler: Path, exe: Path, directory: Path) -> None:
     )
     for output, seed in ((first, 0), (repeat, 0), (changed, 2**32 - 1)):
         render(exe, packets["direct"], black, output, spp=17, seed=seed)
+    split = directory / "split-seed"
+    render(exe, packets["direct"], black, split, spp=17, seed=0, batch=3)
     for name in ("linear.pfm", "preview.png"):
         if (first / name).read_bytes() != (repeat / name).read_bytes():
             raise ValueError(f"{name} changed with identical seed and inputs")
+        if (first / name).read_bytes() != (split / name).read_bytes():
+            raise ValueError(f"{name} changed across triangle light sample batches")
     if (first / "linear.pfm").read_bytes() == (changed / "linear.pfm").read_bytes():
         raise ValueError("different seeds produced identical linear radiance")
     output = directory / "rejected"
