@@ -838,6 +838,10 @@ void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr, co
           "Disabling emission did not change the linear frame");
     Check(preview.Metrics().lightBuilds == litMetrics.lightBuilds + 1,
           "Removing the last edited emitter left the previous light table active");
+    studio::ProjectScene unlit(rt::LoadScene(packet), current.anchor);
+    const auto unlitView = unlit.Prepare(settings, current.ExportEdits(), current.framing).view;
+    CheckFrame(preview.Frame(), rt::RenderFrame(unlit.Packet(), unlitView, rt::LoadEnvironment(hdr),
+                                                studio::BinaryDirectory() / "Probe.ptx", settings.render));
 
     local.emissive = {2, 1, 0};
     current.SetMaterial(local);
