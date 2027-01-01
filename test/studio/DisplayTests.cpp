@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -470,16 +471,25 @@ void CheckInteropPendingFailure(VkResult injected)
     {
         if (pending->deferred)
         {
-            auto destroy = std::exchange(pending->deferred, nullptr);
             if (const auto result = pending->Finish(); result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
-                destroy();
+                std::exchange(pending->deferred, nullptr)();
             else
-                Peanut::Application::SubmitResourceFree(
-                    [pending, destroy = std::move(destroy)]
-                    {
-                        pending->completion = VK_SUCCESS;
-                        destroy();
-                    });
+            {
+                try
+                {
+                    Peanut::Application::SubmitResourceFree(
+                        [pending]
+                        {
+                            pending->completion = VK_SUCCESS;
+                            std::exchange(pending->deferred, nullptr)();
+                        });
+                }
+                catch (...)
+                {
+                    // Preserve the test failure. No fence evidence means we cannot destroy here.
+                    std::fputs("Cannot enqueue interop test cleanup; retaining pending handles\n", stderr);
+                }
+            }
         }
         throw;
     }
