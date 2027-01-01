@@ -112,6 +112,7 @@ jobs:
         run: |
           $mode = $env:CONFIGURATION
           if ($mode -eq 'release') {
+            ./test/studio/ReleaseVersionTests.ps1
             ./scripts/Package-Studio.ps1 -Destination build/studio
             ./test/studio/ReleaseArchiveTests.ps1 -Directory build/studio -ExpectedCommit $env:GITHUB_SHA
             $info = Get-Content -LiteralPath build/studio/build-info.txt -Raw | ConvertFrom-StringData

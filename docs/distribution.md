@@ -50,6 +50,8 @@ Expand-Archive -LiteralPath $result.Archive -DestinationPath $unpacked
 3. [发布](../.github/workflows/release.yml)自动接收成功的 `master` 推送构建。手动重试前检查当前 `master` 的提交、已有标签、发行记录和未过期的 `PeanutStudio-Release` 制品。若自动翻译已推进 `master`，或原构建未获上传批准，须先在获批后为当前提交手动运行构建。再选择 `master`，在 `build-run-id` 填入与该提交一致的成功构建 ID。下载前会检查构建是否恰好有一份非空、未过期的同名制品。部署失败不改变来源构建的结论。检出前从 GitHub 核对工作流路径、来源仓库、分支、事件、提交和成功状态。
 4. 发布任务共用 `peanut-studio-release` 并发组。若该提交已有 `vYY.MM.DD.N` 标签则中止，避免重复发版。校验包来自干净提交后，压缩并解压复验，再预留 `vYY.MM.DD.N` 标签并上传 ZIP。标签冲突或上传失败会中止，不移动已有标签。若失败发生在标签创建后，先检查远端标签和可能残留的草稿，重试不会覆盖它们。
 
+在已获取完整标签的仓库里，可用 `./scripts/Get-StudioVersion.ps1 -Commit (git rev-parse HEAD)` 预览版本。脚本只读本地标签，以 UTC 日期和当天最大十进制序号加一生成版本，首个序号为 1。它不预留标签；若本地标签不全，预览可能不同于发布结果。`test/studio/ReleaseVersionTests.ps1` 覆盖跨日、数字排序、重复提交、区域设置、Git 错误和溢出。
+
 ## 分发前的许可核对
 
 源码、示例和 Windows 程序包分别核对。源码发布保留根目录 [MIT 许可](../LICENSE) 中的项目与 Walnut App Template 署名，不包含预编译的可执行文件、运行库、驱动或 SDK。构建者应从官方渠道取得开发工具和 SDK，并遵守各自的许可。相机示例 ZIP 只含 `camera-wide.peanut`、`camera-pair.peanut`、两组模型和 HDR，以及示例自己的 `LICENSE`。模型和编织纹理由 Blender 脚本生成，环境贴图来自[测试场景生成器](../test/fixtures/instanced-scene/generate.py)。发布示例时保留目录结构和许可，单独公布 ZIP 的 SHA-256。

@@ -86,27 +86,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          # A retry must not issue a second version or conceal a partial upload.
-          $reserved = git tag --list --points-at $env:SOURCE_SHA 'v??.??.??.*'
-          if ($LASTEXITCODE) { throw 'Cannot check release tags for the verified revision' }
-          if ($reserved -cmatch '^v\d{2}\.\d{2}\.\d{2}\.\d+$') {
-            throw "This revision already has a release tag: $reserved. Inspect the release or draft before retrying."
-          }
-
-          $date = Get-Date -Format "yy.MM.dd"
-
-          # Find highest existing sequence number for today
-          $existingTags = git tag -l "v$date.*"
-          if ($LASTEXITCODE) { throw 'Cannot list existing release tags' }
-          $maxSeq = 0
-          foreach ($tag in $existingTags) {
-            if ($tag -match "^v\d{2}\.\d{2}\.\d{2}\.(\d+)$") {
-              $seq = [int]$Matches[1]
-              if ($seq -gt $maxSeq) { $maxSeq = $seq }
-            }
-          }
-
-          $version = "v$date.$($maxSeq + 1)"
+          $version = ./scripts/Get-StudioVersion.ps1 -Commit $env:SOURCE_SHA
           "version=$version" >> $env:GITHUB_OUTPUT
           Write-Information -MessageData "Generated version: $version" -InformationAction Continue
 
