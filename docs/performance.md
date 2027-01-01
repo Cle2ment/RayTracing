@@ -61,6 +61,42 @@ uv run --no-project python -B scripts/perf_report.py compare before.json after.j
 
 普通 CI 验证解析和比较逻辑，不对共享机器的耗时设门槛。严格比较只用于固定设备；通过 5% 退化检查不代表有 5% 收益。判断是否采用优化时，核对原始分布、首帧与热帧、完整业务路径和图像一致性。对照不同后端时单独报告，不要改写身份字段让工具接受不兼容数据。
 
+## Studio 构建基准
+
+在包含 Peanut 和 ImGui 的独立源码副本中运行，避免修改工作区时间戳。每轮从空构建目录和空 `tools/peanut-assets/target` 开始，保留已下载的 SDK、xrepo 和 Cargo 依赖。记录 Xmake 版本、配置、并行度、缓存和机器负载；不把下载、配置时间算入构建，也不假定系统文件缓存为空。
+
+```powershell
+xmake f -m release --rt_cuda=on -y
+if ($LASTEXITCODE) { throw 'configure failed' }
+function Measure-EditorBuild($log) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    xmake build -j 8 peanut-editor *> $log
+    $timer.Stop()
+    if ($LASTEXITCODE) { throw "build failed: $log" }
+    $timer.Elapsed.TotalMilliseconds
+}
+Measure-EditorBuild 'initial.log'
+1..3 | ForEach-Object { Measure-EditorBuild "unchanged-$_.log" }
+foreach ($path in 'src/editor/Panels.cpp', 'src/rtx/ScenePacket.h') {
+    $source = Get-Item $path
+    1..3 | ForEach-Object {
+        $source.LastWriteTimeUtc = [DateTime]::UtcNow
+        Measure-EditorBuild "$($source.Name)-$_.log"
+    }
+}
+```
+
+核对每份日志实际重编译的单元，区分时间戳失效和真正的源码修改。若构建缓存跳过了编译，不要把命中时间当作编译耗时。将四组毫秒数分别填入上文的 `samples` 格式，用 `collect samples` 归档。比较全量构建需要多个独立副本，单次结果只用于定位量级。
+
+`0694ff3` 在 Windows x64、Ryzen AI 9 HX 370、Xmake 3.1.3 上的 Release 实测。单元数仅统计 `compiling.release`，不包括 Cargo 内部任务。
+
+| 输入 | 次数 | 耗时中位数（秒） | 范围（秒） | 每次编译单元 |
+|---|---:|---:|---:|---:|
+| 首次构建 | 1 | 83.22 | — | 41 |
+| 无改动 | 3 | 2.63 | 2.41–2.99 | 0 |
+| `Panels.cpp` 时间戳 | 3 | 8.10 | 8.01–8.23 | 1 |
+| `ScenePacket.h` 时间戳 | 3 | 25.67 | 25.59–26.22 | 19 |
+
 ## 默认实现的实测依据
 
 基线 `40732cb`，Windows x64 Release，Ryzen AI 9 HX 370、RTX 5070 Ti Laptop、驱动 621.47。以下是同机交错运行的中位数，变化率按两组中位数计算。局部内核对照优化版实现，切换默认值则要求完整业务路径稳定改善至少 5%。候选只在隔离副本中构建。
