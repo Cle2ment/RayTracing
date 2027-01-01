@@ -140,6 +140,8 @@ foreach ($manifest in 'src/ui/Cargo.toml', 'tools/peanut-assets/Cargo.toml') {
 }
 ```
 
+[Nightly Polonius 检查](../.github/workflows/verification.yml) 在 Windows 上分别运行两个包的 Clippy 和测试。只有该任务设置 `RUSTFLAGS=-Zpolonius=next`，失败不会阻塞 stable 检查。不要把这个选项写入全局环境变量。
+
 ## 回归检查
 
 先用 `cargo +stable test --locked --manifest-path src/ui/Cargo.toml` 检查离屏界面、输入和透明像素。此检查和下面四项都不需要 RTX。`peanut-workspace-check` 直接调用编辑命令，验证对象选择、手势合并、锁定、撤销重做和失败回滚，不加载窗口或 CPUI。`peanut-preview-check` 用虚拟时钟交错触发 128 次候选加载，验证过期结果、回滚失败和重试都不能让未呈现的修订进入保存流程。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：

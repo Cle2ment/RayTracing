@@ -22,6 +22,31 @@ permissions:
   contents: read
 
 jobs:
+  rust-nightly:
+    name: Nightly Polonius (${{ matrix.crate }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [src/ui, tools/peanut-assets]
+    defaults:
+      run:
+        working-directory: ${{ matrix.crate }}
+    env:
+      RUSTFLAGS: -Zpolonius=next
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install nightly with Clippy
+        run: rustup toolchain install nightly --profile minimal --component clippy --no-self-update
+      - name: Check all targets with Polonius
+        run: cargo +nightly clippy --locked --all-targets --all-features -- -D warnings
+      - name: Run Rust tests
+        run: cargo +nightly test --locked --all-targets --all-features
+
   native-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
