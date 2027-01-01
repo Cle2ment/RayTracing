@@ -53,7 +53,15 @@ public:
 
         MarkDirty(sceneChanged);
         const bool alreadyInteractive = Interactive();
-        m_RefineAt = now + std::chrono::milliseconds(110);
+        // A regular burst can settle after about four missed 60 Hz inputs.
+        // Sparse wheel events keep the longer grace period to avoid wasted full frames.
+        using namespace std::chrono_literals;
+        if (!alreadyInteractive || now <= m_LastMotion || now - m_LastMotion > 34ms)
+            m_FastIntervals = 0;
+        else if (m_FastIntervals < 3)
+            ++m_FastIntervals;
+        m_LastMotion = now;
+        m_RefineAt = now + (m_FastIntervals == 3 ? 70ms : 110ms);
         // New input replaces the queued snapshot, not the active fast revision.
         // Invalidating every active sample would starve continuous motion.
         if (!alreadyInteractive)
@@ -139,6 +147,8 @@ private:
     Version m_Requested, m_Presented;
     std::optional<Job> m_Running;
     std::optional<TimePoint> m_RefineAt;
+    TimePoint m_LastMotion{};
+    unsigned m_FastIntervals{};
     bool m_Queued{}, m_Dirty{}, m_SceneDirty{}, m_Loading{};
 };
 }

@@ -702,13 +702,17 @@ void CheckPausedMotion(studio::Display& display, studio::Preview& preview, studi
     const auto original = ReadLinear(preview);
     const auto layers = preview.Frame().layers;
     const auto yaw = settings.yaw;
+    double maxGap = 0;
     auto lastInput = Clock::now();
     for (int step = 7; step >= 0; --step)
     {
         if (step != 7)
             std::this_thread::sleep_until(lastInput + 16ms);
         settings.yaw = yaw + step;
-        lastInput = Clock::now();
+        const auto now = Clock::now();
+        if (step != 7)
+            maxGap = std::max(maxGap, Milliseconds(now - lastInput));
+        lastInput = now;
         preview.Motion();
         if (preview.Update(settings))
             Present(display, preview, 0.f, false, true);
@@ -729,7 +733,7 @@ void CheckPausedMotion(studio::Display& display, studio::Preview& preview, studi
               preview.Frame().layers.size() == layers.size() &&
               std::memcmp(layers.data(), preview.Frame().layers.data(), layers.size() * sizeof(rt::FilmAov)) == 0,
           "Paused orbit did not restore the original document, linear frame and picks");
-    std::cout << "pause_to_full_ms=" << elapsed << '\n';
+    std::cout << "pause_to_full_ms=" << elapsed << " max_input_gap_ms=" << maxGap << '\n';
 }
 
 void CheckReloads(studio::Display& display, studio::Preview& preview, const studio::PreviewSettings& settings,

@@ -87,6 +87,39 @@ void MotionCoalescesAndRefines()
     Publish(schedule);
 }
 
+void RefinementTracksInputCadence()
+{
+    PreviewSchedule schedule;
+    Open(schedule);
+    const auto motion = [&](auto time)
+    {
+        schedule.Motion(kNow + time, false);
+        Check(Start(schedule).fast, "Motion should always start with a fast frame");
+        Publish(schedule);
+        Check(!schedule.CanSave(), "Fast frames must never release the save guard");
+    };
+    const auto expectFullAt = [&](auto time)
+    {
+        schedule.QueueRefinement(kNow + time - 1ms);
+        Check(!schedule.Start(), "Refined before the expected idle deadline");
+        schedule.QueueRefinement(kNow + time);
+        Check(!Start(schedule).fast, "Expected a full frame at the idle deadline");
+        Publish(schedule);
+        Check(schedule.CanSave(), "Full refinement did not restore saving");
+    };
+
+    for (int i = 0; i < 4; ++i)
+        motion(i * 34ms);
+    expectFullAt(102ms + 70ms);
+
+    motion(190ms);
+    expectFullAt(190ms + 110ms);
+    for (int i = 0; i < 4; ++i)
+        motion(300ms + i * 16ms);
+    motion(383ms); // 35 ms gap breaks the burst.
+    expectFullAt(383ms + 110ms);
+}
+
 void FullRequestSupersedesMotion()
 {
     PreviewSchedule schedule;
@@ -302,6 +335,7 @@ int main()
     try
     {
         MotionCoalescesAndRefines();
+        RefinementTracksInputCadence();
         FullRequestSupersedesMotion();
         CurrentFailures();
         LoadsSupersedeAndRollBack();
