@@ -242,6 +242,8 @@ uv run --frozen --project scripts/golden python -B scripts/benchmark_render.py `
 脚本需要新目录。基准默认自动取景，可传 `--camera ID`。参考图用种子 42，低采样各用一个不同种子，
 跳过 42。目录中保留每幅 EXR 和 `baseline.json`，包含命令、设备、SDK、输入与程序（含 PTX）的 SHA256、
 各次原始数据、中位数、范围和最近秩 P95。`render_metrics` 汇总载入、初始化、加速结构构建、上传和首帧耗时，以及峰值字节数和射线数。比较时固定输入、设备、供电、驱动、编译选项和渲染参数。
+所有计时进程退出后，脚本读取完整 EXR，把文件摘要写入 `reference.exr_sha256` 和 `runs[].exr_sha256`。
+如果改动应保留精确输出，用[跨提交比较](performance.md#比较)的 `--require-render-parity` 核对摘要和射线数。
 
 - 画质按线性 RGB 全图计算。报告每个种子相对参考的 RMSE、平均图的 RMSE 和各通道有符号均差，
   以及逐像素跨种子总体标准差的均方根。有限采样参考也含噪声，均差不能证明积分器无偏。

@@ -650,9 +650,50 @@ def comparison_median(metric: dict[str, Any]) -> Fraction:
     )
 
 
+def check_render_parity(
+    before: list[dict[str, str]], after: list[dict[str, str]]
+) -> None:
+    require(len(before) == len(after), "render parity: capture counts differ")
+
+    def check_exr(old: dict[str, Any], new: dict[str, Any], label: str) -> None:
+        def digest(record: dict[str, Any], side: str) -> str:
+            where = f"render parity: {label} {side}"
+            require(
+                "exr_sha256" in record,
+                f"{where}: missing exr_sha256; rerun benchmark_render.py",
+            )
+            return sha256(record["exr_sha256"], f"{where} exr_sha256")
+
+        require(
+            digest(old, "before") == digest(new, "after"),
+            f"render parity: {label}: exr_sha256 differs",
+        )
+
+    # The report replay and workload identity check already validate both seed lists.
+    for index, (old, new) in enumerate(zip(before, after), start=1):
+        left, right = decode(old["raw"]), decode(new["raw"])
+        check_exr(left["reference"], right["reference"], f"capture {index} reference")
+        for prev_run, next_run in zip(left["runs"], right["runs"]):
+            label = f"capture {index} seed {prev_run['seed']}"
+            check_exr(prev_run, next_run, label)
+            require(
+                prev_run["bench"]["rays"] == next_run["bench"]["rays"],
+                f"render parity: {label}: rays differ",
+            )
+
+
 def compare(
-    before: dict[str, Any], after: dict[str, Any], threshold: float | Decimal | None
+    before: dict[str, Any],
+    after: dict[str, Any],
+    threshold: float | Decimal | None,
+    *,
+    require_render_parity: bool = False,
 ) -> dict[str, Any]:
+    if require_render_parity:
+        require(
+            before["kind"] == after["kind"] == "render",
+            "--require-render-parity requires two render reports",
+        )
     for saved in (before, after):
         require(
             type(saved["version"]) is int and saved["version"] == VERSION,
@@ -693,6 +734,8 @@ def compare(
         encoded(left["identity"]) == encoded(right["identity"]),
         "observed workload identity differs",
     )
+    if require_render_parity:
+        check_render_parity(before["captures"], after["captures"])
     require(left["metrics"].keys() == right["metrics"].keys(), "metric sets differ")
     results = {}
     exceeded = []
@@ -763,6 +806,11 @@ def main(argv: list[str] | None = None) -> int:
         "--strict-percent",
         help="exit 1 if a median regresses by more than this percentage",
     )
+    diff.add_argument(
+        "--require-render-parity",
+        action="store_true",
+        help="require identical recorded EXR SHA256 and per-seed rays for two render reports",
+    )
     args = cli.parse_args(argv)
     try:
         if args.command == "collect":
@@ -786,7 +834,12 @@ def main(argv: list[str] | None = None) -> int:
                 and math.isfinite(float(threshold)),
                 "invalid strict percent",
             )
-        data = compare(decode(read(args.before)), decode(read(args.after)), threshold)
+        data = compare(
+            decode(read(args.before)),
+            decode(read(args.after)),
+            threshold,
+            require_render_parity=args.require_render_parity,
+        )
         print(json.dumps(data, indent=2, allow_nan=False))
         return 1 if data["exceeded"] else 0
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:

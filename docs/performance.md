@@ -52,8 +52,11 @@ uv run --no-project python -B scripts/perf_report.py collect render --commit $sh
 ```powershell
 uv run --no-project python -B scripts/perf_report.py compare before.json after.json
 uv run --no-project python -B scripts/perf_report.py compare before.json after.json --strict-percent 5
+uv run --no-project python -B scripts/perf_report.py compare before.json after.json --require-render-parity
 ```
 
 工具从原始数据复算统计值，要求除 `artifacts` 外的上下文一致，且采集次数、各项样本数、单位、方向和负载身份匹配。`regression_percent` 为正表示退化。基线为零且有变化时百分比为 `null`，按变化方向判断。输入错误退出 2；默认只报告，指定阈值后任一指标的中位数退化超过阈值退出 1。
+
+`--require-render-parity` 仅用于预期逐字节一致的 `render` 对照。按采集顺序配对，逐份核对参考图和每个种子的 `exr_sha256`，并比较每个低采样种子的射线数。允许两个提交的程序和 PTX 不同。它比对报告中记录的摘要，不重新打开 EXR，也不做浮点容差比较。证据不全或结果不符时退出 2；旧报告仍可普通比较，严格核对需重新运行 `benchmark_render.py` 和 `collect`。
 
 普通 CI 验证解析和比较逻辑，不对共享机器的耗时设门槛。严格比较只用于固定设备；通过 5% 退化检查不代表有 5% 收益。判断是否采用优化时，核对原始分布、首帧与热帧、完整业务路径和图像一致性。对照不同后端时单独报告，不要改写身份字段让工具接受不兼容数据。

@@ -119,6 +119,15 @@ def render_capture(artifact="b", root="C:/build"):
     }
 
 
+def render_capture_with_parity(artifact="b", root="C:/build"):
+    capture = render_capture(artifact, root)
+    capture["reference"]["exr_sha256"] = "a" * 64
+    for run in capture["runs"]:
+        run["exr_sha256"] = str(run["seed"]) * 64
+        run["bench"]["rays"] += run["seed"]
+    return capture
+
+
 def samples(time, speed: perf.Number = 100, *, unit="ms", phase="cold"):
     return json.dumps(
         {
@@ -151,6 +160,18 @@ def report(kind, *raw, commit="1", metadata=None):
 
 
 class PerfReportTests(unittest.TestCase):
+    def compare_on_cli(self, before, after, *options):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [Path(folder) / name for name in ("before.json", "after.json")]
+            for path, saved in zip(paths, (before, after)):
+                path.write_text(json.dumps(saved), encoding="utf-8")
+            with (
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                code = perf.main(["compare", *map(str, paths), *options])
+            return code, out.getvalue(), err.getvalue()
+
     def test_loading_separates_first_and_repeat(self):
         result = report("loading", LOAD, LOAD.replace(",10,", ",12,"))
         metrics = result["observed"]["metrics"]
@@ -234,6 +255,125 @@ class PerfReportTests(unittest.TestCase):
         self.assertEqual(
             output["metrics"]["first_frame.pixel_samples_s"]["before"]["median"], 2400
         )
+
+    def test_render_parity_accepts_matching_outputs_across_builds(self):
+        before_raw = json.dumps(render_capture_with_parity())
+        after_capture = render_capture_with_parity("c", "D:/build")
+        after_capture["reference"]["exr_sha256"] = "A" * 64
+        after_raw = json.dumps(after_capture)
+        before = report("render", before_raw, before_raw)
+        legacy = json.loads(before_raw)
+        for record in (legacy["reference"], *legacy["runs"]):
+            del record["exr_sha256"]
+        legacy_raw = json.dumps(legacy)
+        self.assertEqual(
+            before["observed"], report("render", legacy_raw, legacy_raw)["observed"]
+        )
+        after = report(
+            "render",
+            after_raw,
+            after_raw,
+            commit="2",
+            metadata={**META, "artifacts": {"exe_sha256": "c" * 64}},
+        )
+        code, stdout, stderr = self.compare_on_cli(
+            before, after, "--require-render-parity", "--strict-percent", "5"
+        )
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertEqual(json.loads(stdout), perf.compare(before, after, 5))
+
+    def test_render_parity_rejects_missing_and_invalid_exr_digests(self):
+        raw = json.dumps(render_capture_with_parity())
+        before = report("render", raw)
+        for target, digest, message in (
+            ("reference", None, "reference after: missing exr_sha256"),
+            ("seed", None, "seed 2 after: missing exr_sha256"),
+            ("seed", "0" * 63, "seed 2 after exr_sha256"),
+            ("reference", "z" * 64, "reference after exr_sha256"),
+        ):
+            with self.subTest(target=target, digest=digest):
+                after = report("render", raw, commit="2")
+                tampered = json.loads(after["captures"][0]["raw"])
+                record = (
+                    tampered["reference"]
+                    if target == "reference"
+                    else tampered["runs"][1]
+                )
+                if digest is None:
+                    del record["exr_sha256"]
+                else:
+                    record["exr_sha256"] = digest
+                after["captures"][0]["raw"] = json.dumps(tampered)
+                code, stdout, stderr = self.compare_on_cli(
+                    before, after, "--require-render-parity"
+                )
+                self.assertEqual((code, stdout), (2, ""))
+                self.assertIn(message, stderr)
+
+    def test_render_parity_rejects_tampered_evidence_in_second_capture(self):
+        raw = json.dumps(render_capture_with_parity())
+        before = report("render", raw, raw)
+        for field, message in (
+            ("reference", "capture 2 reference: exr_sha256 differs"),
+            ("seed", "capture 2 seed 2: exr_sha256 differs"),
+            ("rays", "capture 2 seed 2: rays differ"),
+        ):
+            with self.subTest(field=field):
+                after = report("render", raw, raw, commit="2")
+                tampered = json.loads(after["captures"][1]["raw"])
+                if field == "reference":
+                    tampered["reference"]["exr_sha256"] = "0" * 64
+                elif field == "seed":
+                    tampered["runs"][1]["exr_sha256"] = "0" * 64
+                else:
+                    tampered["runs"][1]["bench"]["rays"] += 1
+                after["captures"][1]["raw"] = json.dumps(tampered)
+                code, stdout, stderr = self.compare_on_cli(
+                    before, after, "--require-render-parity"
+                )
+                self.assertEqual((code, stdout), (2, ""))
+                self.assertIn(message, stderr)
+
+    def test_render_parity_rejects_incomplete_captures(self):
+        capture = render_capture_with_parity()
+        raw = json.dumps(capture)
+        before = report("render", raw, raw)
+        after = report("render", raw, commit="2")
+        code, _, stderr = self.compare_on_cli(before, after, "--require-render-parity")
+        self.assertEqual(code, 2)
+        self.assertIn("capture counts differ", stderr)
+        for missing, diagnostic in (("seed", "missing render runs"), ("rays", "rays")):
+            with self.subTest(missing=missing):
+                capture = render_capture_with_parity()
+                if missing == "seed":
+                    capture["runs"].pop()
+                else:
+                    del capture["runs"][1]["bench"]["rays"]
+                after = report("render", raw, raw, commit="2")
+                after["captures"][1]["raw"] = json.dumps(capture)
+                code, _, stderr = self.compare_on_cli(
+                    before, after, "--require-render-parity"
+                )
+                self.assertEqual(code, 2)
+                self.assertIn(diagnostic, stderr)
+
+    def test_render_parity_is_opt_in_and_only_accepts_render(self):
+        legacy = json.dumps(render_capture())
+        before = report("render", legacy)
+        after = report("render", legacy, commit="2")
+        code, _, stderr = self.compare_on_cli(before, after, "--strict-percent", "5")
+        self.assertEqual((code, stderr), (0, ""))
+        code, _, stderr = self.compare_on_cli(before, after, "--require-render-parity")
+        self.assertEqual(code, 2)
+        self.assertIn("rerun benchmark_render.py", stderr)
+
+        generic_before = report("samples", samples([1]))
+        generic_after = report("samples", samples([1]), commit="2")
+        code, _, stderr = self.compare_on_cli(
+            generic_before, generic_after, "--require-render-parity"
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("--require-render-parity requires two render reports", stderr)
 
     def test_render_allows_undeclared_digests(self):
         metadata = {

@@ -189,6 +189,10 @@ def benchmark(args: argparse.Namespace) -> None:
         },
         "quality": quality,
     }
+    # Read complete EXR files only after all timed render processes have finished.
+    reference["exr_sha256"] = identity(directory / "reference.exr")["sha256"]
+    for run in runs:
+        run["exr_sha256"] = identity(directory / f"seed-{run['seed']}.exr")["sha256"]
     report = {
         **summary,
         "inputs": inputs,
