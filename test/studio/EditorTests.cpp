@@ -744,6 +744,8 @@ void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr, co
     Finish(preview, settings);
     Check(sameImage(), "Reset view failed to restore the original frame");
     const auto loaded = preview.Metrics();
+    // The two-instance fixture has two 2x2 RGBA8 images shared by all instances.
+    Check(loaded.deviceMemory.textureBytes == 2 * 2 * 2 * 4, "Shared texture payload counted per instance");
     Check(loaded.gasBuilds == 1 && loaded.iasBuilds == 1 && loaded.skyUploads == 1 && loaded.materialUploads == 1 &&
               loaded.lightBuilds == 1,
           "Unexpected initial upload counts");
@@ -768,6 +770,8 @@ void Test(const std::filesystem::path& glb, const std::filesystem::path& hdr, co
     preview.Request();
     Finish(preview, settings);
     const auto shaded = preview.Metrics();
+    Check(shaded.deviceMemory.textureBytes == loaded.deviceMemory.textureBytes,
+          "An instance material override counted the same textures again");
     Check(shaded.iasBuilds == 3 && shaded.materialUploads == 2 && shaded.lightBuilds == 1,
           "Roughness rebuilt geometry or emitters");
     local.emissive = {2, 1, 0};

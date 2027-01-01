@@ -42,8 +42,6 @@ struct EditorHost
 class EditorController
 {
 public:
-    static constexpr unsigned kWidth = 800, kHeight = 600;
-
     // Host and the storage behind targets must outlive this controller.
     EditorController(EditorHost& host, DisplayTargets targets);
     void Open(const std::vector<std::filesystem::path>& files);
@@ -54,6 +52,7 @@ public:
     // Between BeginFrame and Apply the host can edit settings and issue object
     // commands. Do not advance the preview while controls borrow the workspace.
     EditorState& State() { return m_State; }
+    const rt::TraceMetrics& Metrics() const { return m_Preview.Metrics(); }
     EditorEdits& Edits() { return m_Edits; }
     void BeginFrame();
     void Apply(Actions actions);

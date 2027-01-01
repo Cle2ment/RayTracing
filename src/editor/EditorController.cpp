@@ -55,10 +55,12 @@ void EditorController::Update()
         static_cast<ProjectSettings&>(settings) = Settings();
         settings.targets = m_Targets;
         if (!m_Preview.Update(settings,
-                              [this](const rt::Frame& frame, const ProjectSettings& candidate)
+                              [this](const rt::Frame& frame, const ProjectSettings& candidate, PreviewSize size)
                               {
-                                  Present(frame, candidate.render.width, candidate.render.height,
+                                  Present(frame, size.width, size.height,
                                           m_PendingProject.empty() ? m_State.display.exposure : candidate.exposure);
+                                  m_State.frameWidth = candidate.render.width;
+                                  m_State.frameHeight = candidate.render.height;
                               }))
             return;
         if (m_State.document != m_Preview.Identity())
@@ -162,8 +164,8 @@ void EditorController::Apply(Actions actions)
 ProjectSettings EditorController::Settings() const
 {
     ProjectSettings settings;
-    settings.render = {kWidth,
-                       kHeight,
+    settings.render = {m_State.sampling.outputWidth,
+                       m_State.sampling.outputHeight,
                        static_cast<unsigned>(m_State.sampling.samples),
                        m_Seed,
                        static_cast<unsigned>(m_State.sampling.bounces),
@@ -188,6 +190,8 @@ void EditorController::AdoptDocument()
     m_State.document = m_Preview.Identity();
     m_Edits.Bind(m_Preview.Document());
     m_State.sampling.camera = settings.render.camera;
+    m_State.sampling.outputWidth = settings.render.width;
+    m_State.sampling.outputHeight = settings.render.height;
     m_State.sampling.samples = static_cast<int>(settings.render.samples);
     m_State.sampling.bounces = static_cast<int>(settings.render.bounces);
     m_State.sampling.intensity = settings.render.intensity;

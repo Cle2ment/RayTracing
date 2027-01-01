@@ -177,14 +177,20 @@ TraceMetrics TraceSession::Metrics() const
 {
     const auto& s = *m_State;
     auto result = s.metrics;
-    size_t bytes = s.geometry.ResidentBytes() + s.pipeline.ParameterBytes();
-    bytes += s.shading.AccumulateStorage(result.uploadMs);
-    bytes += s.environment.AccumulateStorage(result.uploadMs);
-    bytes += s.emitters.AccumulateStorage(result.uploadMs);
-    for (const auto* b :
-         {&s.radiance, &s.rays, &s.hits, &s.materialSamples, &s.accumulation, &s.sums, &s.aovs, &s.rayCounts})
-        bytes += b->capacity;
-    result.peakBytes = s.pipeline.RecordBytes() + std::max(s.geometry.PeakBytes(), bytes);
+    auto& memory = result.deviceMemory;
+    memory.geometryBytes = s.geometry.GeometryBytes();
+    memory.gasBytes = s.geometry.GasBytes();
+    memory.iasBytes = s.geometry.IasBytes();
+    memory.accelBuildTemporaryPeakBytes = s.geometry.BuildTemporaryPeakBytes();
+    s.shading.AccumulateStorage(result);
+    memory.environmentBytes = s.environment.AccumulateStorage(result.uploadMs);
+    memory.emitterBytes = s.emitters.AccumulateStorage(result.uploadMs);
+    memory.pipelineBytes = s.pipeline.RecordBytes() + s.pipeline.ParameterBytes();
+    memory.frameBytes = s.radiance.capacity + s.aovs.capacity;
+    memory.workspaceBytes = s.rays.capacity + s.hits.capacity + s.materialSamples.capacity + s.accumulation.capacity +
+                            s.sums.capacity + s.rayCounts.capacity;
+    // Preserve the existing peak estimate: compare the geometry build phase with the resident snapshot.
+    result.peakBytes = std::max(s.pipeline.RecordBytes() + s.geometry.PeakBytes(), memory.ResidentBytes());
     return result;
 }
 

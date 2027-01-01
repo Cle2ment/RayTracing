@@ -31,8 +31,11 @@ public:
     }
     [[nodiscard]] unsigned InstanceCount() const { return m_InstanceCount; }
     [[nodiscard]] size_t MeshCount() const { return m_MeshGas.size(); }
-    [[nodiscard]] size_t ResidentBytes() const { return m_ResidentBytes; }
+    [[nodiscard]] size_t GeometryBytes() const { return m_MeshBytes + m_Geometries.capacity; }
+    [[nodiscard]] size_t GasBytes() const { return m_GasBytes; }
+    [[nodiscard]] size_t IasBytes() const { return m_Ias.capacity; }
     [[nodiscard]] size_t PeakBytes() const { return m_PeakBytes; }
+    [[nodiscard]] size_t BuildTemporaryPeakBytes() const { return m_BuildTemporaryPeakBytes; }
 
 private:
     enum class GasPolicy
@@ -59,8 +62,8 @@ private:
     Buffer m_Geometries, m_Ias;
     OptixTraversableHandle m_Scene{};
     unsigned m_InstanceCount{};
-    size_t m_ResidentBytes{};
-    size_t m_PeakBytes{};
+    size_t m_MeshBytes{}, m_GasBytes{};
+    size_t m_PeakBytes{}, m_BuildTemporaryPeakBytes{};
 };
 }
 }

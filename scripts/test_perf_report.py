@@ -465,6 +465,18 @@ class PerfReportTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 report(kind, raw)
 
+    def test_window_tracks_actual_portrait_and_single_pixel_rasters(self):
+        for width, height in ((321, 517), (1, 1), (1280, 720)):
+            full = f"width={width} height={height} fast=0"
+            fast = f"width={max(1, width // 2)} height={max(1, height // 2)} fast=1"
+            raw = WINDOW.replace("width=400", fast).replace("width=800", full)
+            capture = perf.editor_window(raw)
+            self.assertEqual(capture.identity["full_height"], height)
+            with self.assertRaises(ValueError):
+                perf.editor_window(raw.replace(fast, "width=1 height=700 fast=1", 1))
+            with self.assertRaises(ValueError):
+                perf.editor_window(raw.replace("fast=1", "fast=0"))
+
     def test_window_throughput_is_normalized_by_pointer_duration(self):
         longer = WINDOW.replace(
             "pointer_us=200",

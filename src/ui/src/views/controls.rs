@@ -67,6 +67,14 @@ impl EditFrame {
         self.record(id, false, response.changed(), false);
     }
 
+    pub fn track_draft(&mut self, id: u64, focused: bool) {
+        self.record(id, focused, false, false);
+    }
+
+    pub fn commit(&mut self, id: u64) {
+        self.record(id, false, true, false);
+    }
+
     fn record(&mut self, id: u64, active: bool, changed: bool, dragging: bool) {
         if active {
             self.active = id;

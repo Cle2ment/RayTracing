@@ -202,20 +202,18 @@ void TraceMaterials::UploadInstances(const ScenePacket& scene)
     }
 }
 
-size_t TraceMaterials::AccumulateStorage(double& uploadMs) const
+void TraceMaterials::AccumulateStorage(TraceMetrics& metrics) const
 {
-    size_t bytes{};
     for (const auto& [id, texture] : m_Images)
     {
-        bytes += texture.bytes;
-        uploadMs += texture.uploadMs;
+        metrics.deviceMemory.textureBytes += texture.bytes;
+        metrics.uploadMs += texture.uploadMs;
     }
     for (const auto* b : {&m_Vertices, &m_Instances, &m_Overrides, &m_Slots, &m_Materials})
     {
-        bytes += b->capacity;
-        uploadMs += b->uploadMs;
+        metrics.deviceMemory.materialBytes += b->capacity;
+        metrics.uploadMs += b->uploadMs;
     }
-    return bytes;
 }
 
 void TraceEnvironment::Upload(const EnvironmentMap& map, TraceMetrics& metrics)

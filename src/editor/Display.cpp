@@ -36,7 +36,7 @@ struct Surface
 
 struct Display::State
 {
-    unsigned width{}, height{};
+    size_t capacity{};
     cudaStream_t stream{};
     float3* films[2]{};
     float4* input{};
@@ -70,12 +70,12 @@ struct Display::State
             Cleanup(cudaStreamDestroy(stream), "destroy display stream");
     }
 
-    void Filter(const float3* linear, unsigned count)
+    void Filter(const float3* linear, unsigned width, unsigned height)
     {
         if (!input)
-            Check(cudaMalloc(&input, count * sizeof(float4)), "allocate denoiser input");
+            Check(cudaMalloc(&input, capacity * sizeof(float4)), "allocate denoiser input");
         if (!filtered)
-            Check(cudaMalloc(&filtered, count * sizeof(float4)), "allocate denoiser output");
+            Check(cudaMalloc(&filtered, capacity * sizeof(float4)), "allocate denoiser output");
         if (!denoiser)
         {
             auto next = std::make_unique<OptiXDenoiser>();
@@ -83,21 +83,24 @@ struct Display::State
                 throw std::runtime_error("OptiX display denoiser unavailable");
             denoiser = std::move(next);
         }
+        else
+            denoiser->Resize(width, height, stream);
+        if (!denoiser->IsValid())
+            throw std::runtime_error("OptiX display denoiser resize failed");
+        const unsigned count = width * height;
         Check(Expand(linear, input, count, invalid, stream), "expand linear film");
         if (!denoiser->Denoise(input, filtered, width, height, stream))
             throw std::runtime_error("OptiX display denoising failed");
     }
 };
 
-Display::Display(unsigned width, unsigned height) : m_State(std::make_unique<State>())
+Display::Display(std::uint64_t count) : m_State(std::make_unique<State>())
 {
     static_assert(sizeof(rt::Vec3) == sizeof(float3));
-    const uint64_t count = uint64_t{width} * height;
     if (!count || count > std::numeric_limits<unsigned>::max() / sizeof(float4))
         throw std::invalid_argument("Invalid display dimensions");
     auto& s = *m_State;
-    s.width = width;
-    s.height = height;
+    s.capacity = count;
     // TraceSession uses the primary context of ordinal zero on its own thread.
     Check(cudaSetDevice(0), "select display GPU");
     Check(cudaStreamCreateWithFlags(&s.stream, cudaStreamNonBlocking), "create display stream");
@@ -111,8 +114,7 @@ Display::~Display() = default;
 DisplayTargets Display::Targets() const
 {
     const auto& s = *m_State;
-    return {{reinterpret_cast<uint64_t>(s.films[0]), reinterpret_cast<uint64_t>(s.films[1])},
-            uint64_t{s.width} * s.height};
+    return {{reinterpret_cast<uint64_t>(s.films[0]), reinterpret_cast<uint64_t>(s.films[1])}, s.capacity};
 }
 
 Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned height, float exposure, bool denoise,
@@ -120,13 +122,19 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
 {
     auto& s = *m_State;
     const auto* linear = reinterpret_cast<const float3*>(frame.deviceOutput);
-    const bool full = width == s.width && height == s.height;
-    if ((!full && (width != s.width / 2 || height != s.height / 2)) || !width || !height ||
+    const auto pixels = uint64_t{width} * height;
+    // Studio requests pick layers for settled previews only.
+    const bool full = !frame.layers.empty();
+    if (!pixels || pixels > s.capacity || (full && frame.layers.size() != pixels) ||
         (linear != s.films[0] && linear != s.films[1]) || !std::isfinite(exposure))
         throw std::invalid_argument("Invalid display frame");
     const unsigned count = width * height;
-    auto& surface = full ? s.full : s.fast;
-    if (!surface.image)
+    auto& cached = full ? s.full : s.fast;
+    // Keep the last published descriptor alive if allocation, encoding or upload fails.
+    const bool resize = !cached.image || cached.image->GetWidth() != width || cached.image->GetHeight() != height;
+    Surface replacement;
+    auto& surface = resize ? replacement : cached;
+    if (resize)
         surface.image = std::make_unique<Peanut::Image>(width, height, Peanut::ImageFormat::RGBA);
 
     Presentation result;
@@ -144,7 +152,7 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
     }
     auto* shared = interop ? surface.shared.get() : nullptr;
     if (!shared && !s.staging)
-        Check(cudaMalloc(&s.staging, size_t{s.width} * s.height * sizeof(uchar4)), "allocate RGBA staging");
+        Check(cudaMalloc(&s.staging, s.capacity * sizeof(uchar4)), "allocate RGBA staging");
     if (!shared || capture)
         s.pixels.resize(count);
 
@@ -152,7 +160,7 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
     {
         Check(cudaMemsetAsync(s.invalid, 0, sizeof(unsigned), s.stream), "reset validation flag");
         if (full && denoise)
-            s.Filter(linear, count);
+            s.Filter(linear, width, height);
         if (shared)
             shared->WaitBeforeCUDAWrite(s.stream);
         auto* dest = shared ? static_cast<uchar4*>(shared->GetCUDADevicePtr()) : s.staging;
@@ -189,6 +197,8 @@ Presentation Display::Present(const rt::Frame& frame, unsigned width, unsigned h
         *capture = s.pixels;
     result.texture = surface.image->GetDescriptorSet();
     result.interop = shared != nullptr;
+    if (resize)
+        std::swap(cached, replacement);
     return result;
 }
 
@@ -196,9 +206,9 @@ std::vector<std::uint8_t> Display::ReadLinearBytes(const rt::Frame& frame)
 {
     // Opt-in diagnostics only. Never read a filtered or display-transformed buffer.
     const auto targets = Targets();
-    if (frame.layers.size() != targets.capacity ||
+    if (frame.layers.empty() || frame.layers.size() > targets.capacity ||
         (frame.deviceOutput != targets.slots[0] && frame.deviceOutput != targets.slots[1]))
-        throw std::invalid_argument("Expected a full-resolution device film");
+        throw std::invalid_argument("Expected a settled device film");
     std::vector<std::uint8_t> bytes(frame.layers.size() * sizeof(float3));
     Check(cudaMemcpyAsync(bytes.data(), reinterpret_cast<const void*>(frame.deviceOutput), bytes.size(),
                           cudaMemcpyDeviceToHost, m_State->stream),

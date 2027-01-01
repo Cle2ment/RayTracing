@@ -17,6 +17,7 @@ struct SamplingControls
     float intensity = 1, rotation{}, yaw{}, pitch{}, zoom = 1;
     std::uint64_t camera{};
     int samples = 8, bounces = 4;
+    unsigned outputWidth = 800, outputHeight = 600;
     bool operator==(const SamplingControls&) const = default;
 };
 
@@ -32,7 +33,8 @@ struct EditorState
 {
     const Workspace* scene{};
     std::string sceneName, environmentName = "Neutral", status, error;
-    unsigned width{}, height{};
+    unsigned width{}, height{};           // Pixels available for picking.
+    unsigned frameWidth{}, frameHeight{}; // Composition of the published image, not a pending edit.
     bool busy{}, pickable{};
     SamplingControls sampling;
     DisplayControls display;

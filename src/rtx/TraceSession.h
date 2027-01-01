@@ -15,12 +15,32 @@ namespace rt
 struct ScenePacket;
 struct EnvironmentMap;
 
+// Retained TraceSession device payload capacities, not total VRAM usage.
+// CUDA arrays count their texel payload; driver/OptiX overhead and caller-owned outputs are excluded.
+struct TraceDeviceMemory
+{
+    size_t geometryBytes{}, gasBytes{}, iasBytes{};
+    size_t materialBytes{}, textureBytes{}, environmentBytes{}, emitterBytes{};
+    size_t pipelineBytes{}, frameBytes{}, workspaceBytes{};
+
+    // Peak of scratch plus temporary instance descriptors in a single acceleration build.
+    // These buffers are released after the build and are not part of ResidentBytes().
+    size_t accelBuildTemporaryPeakBytes{};
+
+    [[nodiscard]] size_t ResidentBytes() const
+    {
+        return geometryBytes + gasBytes + iasBytes + materialBytes + textureBytes + environmentBytes + emitterBytes +
+               pipelineBytes + frameBytes + workspaceBytes;
+    }
+};
+
 struct TraceMetrics
 {
     double uploadMs{}, gasMs{}, iasMs{};
     size_t peakBytes{}; // Application-owned GPU payloads, excluding driver overhead.
     uint64_t rays{};
     uint64_t gasBuilds{}, iasBuilds{}, materialUploads{}, textureUploads{}, skyUploads{}, lightBuilds{};
+    TraceDeviceMemory deviceMemory;
 };
 
 struct PathSettings

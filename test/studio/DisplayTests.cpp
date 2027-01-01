@@ -528,6 +528,39 @@ void CheckPresentation(studio::Display& display, const studio::Preview& preview,
     }
 }
 
+void CheckFailedResize(studio::Display& display, const studio::Preview& preview)
+{
+    const auto present = [&]
+    { return display.Present(preview.Frame(), preview.Width(), preview.Height(), 0.f, false, true); };
+    const auto published = present();
+    display.Wait();
+    // Force validation to fail after creating a differently sized surface, before Vulkan upload.
+    // The worker is idle; write only the unpublished linear slot.
+    const auto [a, b] = display.Targets().slots;
+    rt::Frame invalid;
+    invalid.deviceOutput = preview.Frame().deviceOutput == a ? b : a;
+    invalid.layers.resize(1);
+    const rt::Vec3 negative{-1, 0, 0};
+    CheckCuda(
+        cudaMemcpy(reinterpret_cast<void*>(invalid.deviceOutput), &negative, sizeof(negative), cudaMemcpyHostToDevice),
+        "Inject invalid display pixel");
+    try
+    {
+        display.Present(invalid, 1, 1, 0.f, false, true);
+        Check(false, "Invalid resize was accepted");
+    }
+    catch (const std::runtime_error& error)
+    {
+        if (std::string_view(error.what()) != "Invalid linear radiance in display")
+            throw;
+    }
+    const auto recovered = present();
+    display.Wait();
+    Check(published.texture && published.texture == recovered.texture && recovered.interop,
+          "Rejected resize discarded the published texture");
+    std::cout << "resize_rollback=passed\n";
+}
+
 void CheckPresentationBurst(studio::Display& display, const studio::Preview& preview)
 {
     constexpr std::array modes{true, true, false, true, false, false, true};
@@ -564,11 +597,11 @@ void CheckPublication(studio::Display& display, studio::Preview& preview, const 
     try
     {
         Finish(preview, settings,
-               [&](const rt::Frame& candidate, const studio::ProjectSettings& image)
+               [&](const rt::Frame& candidate, const studio::ProjectSettings& image, studio::PreviewSize size)
                {
-                   Check(image.render.width == kWidth && image.render.height == kHeight &&
-                             DeviceOutput(candidate) != film && preview.Identity() == identity &&
-                             preview.Document() == document,
+                   Check(image.render.width == kWidth && image.render.height == kHeight && size.width == kWidth &&
+                             size.height == kHeight && DeviceOutput(candidate) != film &&
+                             preview.Identity() == identity && preview.Document() == document,
                          "Replacement reached the presentation callback after publication or reused the old film");
                    throw InjectedFailure("Injected presentation failure");
                });
@@ -591,9 +624,9 @@ void CheckPublication(studio::Display& display, studio::Preview& preview, const 
     unsigned callbacks = 0;
     const void* presentedFilm = nullptr;
     Finish(preview, settings,
-           [&](const rt::Frame& candidate, const studio::ProjectSettings& image)
+           [&](const rt::Frame& candidate, const studio::ProjectSettings&, studio::PreviewSize size)
            {
-               const auto width = image.render.width, height = image.render.height;
+               const auto [width, height] = size;
                presentedFilm = DeviceOutput(candidate);
                Check(++callbacks == 1 && preview.Identity() == identity && width == kWidth && height == kHeight &&
                          presentedFilm != film && SameLinear(original, ReadLinear(presentedFilm, original.size())),
@@ -612,7 +645,7 @@ void CheckPublication(studio::Display& display, studio::Preview& preview, const 
     try
     {
         Finish(preview, settings,
-               [&](const rt::Frame&, const studio::ProjectSettings&)
+               [&](const rt::Frame&, const studio::ProjectSettings&, studio::PreviewSize)
                {
                    preview.Load(alternate, hdr);
                    throw std::runtime_error("Reentrant load was accepted during presentation");
@@ -804,7 +837,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
         try
         {
             Finish(preview, settings,
-                   [&](const rt::Frame& candidate, const studio::ProjectSettings& state)
+                   [&](const rt::Frame& candidate, const studio::ProjectSettings& state, studio::PreviewSize size)
                    {
                        Check(stillOriginal() && state == changed && candidate.deviceOutput != film &&
                                  display.ReadLinearBytes(candidate) == savedBytes,
@@ -812,7 +845,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
                        if (reject)
                            throw Rejected{};
                        const auto result =
-                           display.Present(candidate, kWidth, kHeight, state.exposure, false, true, &rgba);
+                           display.Present(candidate, size.width, size.height, state.exposure, false, true, &rgba);
                        display.Wait();
                        CheckPresentationResult(result, false, true);
                    });
@@ -845,7 +878,7 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     Check(!preview.CanSave(), "Pending edit allowed overwriting the saved project");
     try
     {
-        Finish(preview, editing, [](const auto&, const auto&) { throw Rejected{}; });
+        Finish(preview, editing, [](const auto&, const auto&, auto) { throw Rejected{}; });
         Check(false, "Expected failed edit presentation");
     }
     catch (const Rejected&)
@@ -857,9 +890,9 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     selected->position = position;
     preview.Request();
     Finish(preview, editing,
-           [&](const rt::Frame& candidate, const studio::ProjectSettings& state)
+           [&](const rt::Frame& candidate, const studio::ProjectSettings& state, studio::PreviewSize size)
            {
-               const auto result = display.Present(candidate, kWidth, kHeight, state.exposure, false, true);
+               const auto result = display.Present(candidate, size.width, size.height, state.exposure, false, true);
                display.Wait();
                CheckPresentationResult(result, false, true);
            });
@@ -901,9 +934,16 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
         unsigned presented{}, prompts{};
         std::uint64_t output{};
         float exposure{};
-        bool denoise{}, interop{}, rejectNext{};
+        bool denoise{}, interop{}, rejectNext{}, expectFast{};
 
-        fs::path Choose(studio::FileDialog) override { throw std::runtime_error("Unexpected file chooser"); }
+        studio::Display storage{1280 * 720};
+        fs::path destination;
+        fs::path Choose(studio::FileDialog dialog) override
+        {
+            if (dialog == studio::FileDialog::Save && !destination.empty())
+                return destination;
+            throw std::runtime_error("Unexpected file chooser");
+        }
         ResourceChoice AskResource(const fs::path&, bool) override { throw std::runtime_error("Unexpected relink"); }
         studio::DocumentSession::ReplacementChoice AskReplacement() override
         {
@@ -913,9 +953,11 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
         Presented Present(const rt::Frame& frame, unsigned width, unsigned height, float ev, bool filter,
                           bool share) override
         {
-            Check(width == kWidth && height == kHeight && frame.deviceOutput, "Controller submitted an invalid frame");
+            Check(frame.deviceOutput && frame.layers.size() == (expectFast ? 0 : size_t{width} * height),
+                  "Controller submitted an invalid frame");
             if (std::exchange(rejectNext, false))
                 throw std::runtime_error("Rejected redisplay");
+            CheckPresentationResult(storage.Present(frame, width, height, ev, filter, share), filter, share);
             ++presented;
             output = frame.deviceOutput;
             exposure = ev;
@@ -925,8 +967,8 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
         }
     } host;
 
-    studio::Display storage(kWidth, kHeight);
-    studio::EditorController editor(host, storage.Targets());
+    studio::test::ProjectSandbox sandbox;
+    studio::EditorController editor(host, host.storage.Targets());
     auto& state = editor.State();
     const auto settle = [&]
     {
@@ -945,7 +987,9 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
     editor.BeginFrame();
     Check(state.loading && !state.Commands().open && !state.Commands().saveAs, "File operation left commands enabled");
     settle();
-    Check(host.presented == 1 && state.pickable && !state.dirty && state.Commands().saveAs, "Document was not adopted");
+    Check(host.presented == 1 && state.width == kWidth && state.height == kHeight && state.pickable && !state.dirty &&
+              state.Commands().saveAs,
+          "Document was not adopted");
     const auto document = state.document;
     const auto output = host.output;
     state.display = {1.5f, true, false};
@@ -989,6 +1033,73 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
     Check(host.presented == 4 && host.output != previous && host.exposure == 0.5f && state.pickable &&
               state.Commands().save,
           "Queued sampling edit did not recover after failed redisplay");
+
+    state.sampling.outputWidth = 3840;
+    state.sampling.outputHeight = 2160;
+    editor.Apply({});
+    editor.BeginFrame();
+    Check(!state.pickable && !state.canSave && state.frameWidth == kWidth && state.frameHeight == kHeight,
+          "Pending resize changed the displayed composition or allowed stale picks");
+    settle();
+    Check(state.width == 1280 && state.height == 720 && state.frameWidth == 3840 && state.frameHeight == 2160 &&
+              state.pickable && state.dirty,
+          "4K output did not fit the preview budget");
+    host.destination = sandbox.root / "landscape.peanut";
+    editor.Apply({.saveAs = true});
+    settle();
+    auto raster = studio::OpenProject(host.destination).settings.render;
+    Check(!state.dirty && raster.width == 3840 && raster.height == 2160, "Saving changed the output resolution");
+    raster.width = 1280;
+    raster.height = 720;
+    const auto reference = rt::RenderOffline(scene, hdr, studio::BinaryDirectory() / "Probe.ptx", raster).beauty;
+    Check(SameLinear(ReadLinear(reinterpret_cast<const void*>(host.output), reference.size()), reference),
+          "Scaled 4K preview differs from an offline render at the same raster size");
+
+    state.sampling.outputWidth = 321;
+    state.sampling.outputHeight = 517;
+    state.display.interop = true;
+    editor.Apply({});
+    settle();
+    Check(state.width == 321 && state.height == 517 && state.pickable && state.dirty, "Portrait preview failed");
+    const auto last = studio::viewport::PickPixel({0, 0, 642, 1034}, 641, 1033, state.width, state.height);
+    Check(last && last->x == 320 && last->y == 516, "Portrait picking used output or old dimensions");
+    editor.Apply({.pickX = last->x, .pickY = last->y});
+    const auto portrait = sandbox.root / "portrait.peanut";
+    host.destination = portrait;
+    editor.Apply({.saveAs = true});
+    settle();
+    editor.Open({sandbox.root / "landscape.peanut"});
+    settle();
+    Check(state.document != document && !state.dirty && state.sampling.outputWidth == 3840 &&
+              state.sampling.outputHeight == 2160 && state.width == 1280 && state.height == 720 && state.pickable,
+          "Reopening a large project lost output dimensions or published a stale raster");
+    editor.Open({portrait});
+    settle();
+    Check(!state.dirty && state.frameWidth == 321 && state.frameHeight == 517 && state.width == 321 &&
+              state.height == 517 && state.pickable,
+          "Reopening portrait project failed");
+    host.expectFast = true;
+    state.sampling.yaw = 2;
+    editor.Apply({.motion = true});
+    const auto deadline = Clock::now() + 60s;
+    while (state.width == 321)
+    {
+        Check(Clock::now() < deadline, "Portrait motion timed out");
+        editor.Update();
+        editor.BeginFrame();
+        Check(state.error.empty(), state.error.c_str());
+        std::this_thread::yield();
+    }
+    Check(state.width == 160 && state.height == 258 && state.frameWidth == 321 && state.frameHeight == 517 &&
+              !state.pickable && !state.canSave,
+          "Fast portrait preview lost composition or enabled stale picks");
+    host.expectFast = false;
+    editor.Apply({.released = true});
+    settle();
+    Check(state.width == 321 && state.height == 517 && state.pickable && state.canSave, "Portrait refinement failed");
+    host.storage.Wait();
+    std::cout
+        << "output_roundtrip=3840x2160 preview=1280x720 linear=exact portrait=321x517 fast=160x258 edge_pick=passed\n";
     std::cout
         << "editor_controller=passed display_reuse=1 replacement_cancelled=1 sampling_refresh=1 redisplay_recovery=1\n";
 }
@@ -997,7 +1108,7 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
 {
     // Unlike glTF import, loading compiled scenes needs no external process or temporary output.
     Check(IsScene(scene) && (other.empty() || IsScene(other)), "Expected .rayscene inputs");
-    studio::Display display(kWidth, kHeight);
+    studio::Display display(kWidth * kHeight);
     studio::Preview preview;
     studio::PreviewSettings settings;
     settings.render = {kWidth, kHeight, 8, 42, 4, 64, 0, 1, 0, true};
@@ -1021,6 +1132,7 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
         std::cout << "offline_references_differ=" << !SameLinear(reference, otherReference) << '\n';
     CheckTileReuse(preview, settings, original);
     CheckPresentation(display, preview, original);
+    CheckFailedResize(display, preview);
     CheckPresentationBurst(display, preview);
     CheckInteropCancellation();
     TimeHotPresentation(display, preview, true);

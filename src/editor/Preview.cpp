@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -14,6 +15,30 @@ namespace studio
 {
 namespace
 {
+// Keep camera framing in project coordinates. Only the raster and the work
+// per sample change; neither is written back to the document.
+rt::RenderSettings PreviewRaster(rt::RenderSettings render, uint64_t capacity, bool fast)
+{
+    const auto pixels = uint64_t{render.width} * render.height;
+    if (capacity && pixels > capacity)
+    {
+        const double scale = std::sqrt(static_cast<double>(capacity) / static_cast<double>(pixels));
+        render.width = std::max(1u, static_cast<unsigned>(render.width * scale));
+        render.height = std::max(1u, static_cast<unsigned>(render.height * scale));
+        if (uint64_t{render.width} * render.height > capacity)
+            throw std::invalid_argument("Preview exceeds the device slot capacity");
+    }
+    if (fast)
+    {
+        render.width = std::max(1u, render.width / 2);
+        render.height = std::max(1u, render.height / 2);
+        render.samples = 1;
+        render.bounces = std::min(render.bounces, 2u);
+        render.aovs = false;
+    }
+    return render;
+}
+
 // Lives entirely on the render thread, including destruction of the CUDA context.
 struct Renderer
 {
@@ -150,15 +175,6 @@ void Preview::ClearLoad()
 
 void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
 {
-    if (job.fast)
-    {
-        auto& render = settings.render;
-        render.width = std::max(1u, render.width / 2);
-        render.height = std::max(1u, render.height / 2);
-        render.samples = 1;
-        render.bounces = std::min(render.bounces, 2u);
-        render.aovs = false;
-    }
     m_Stop = std::stop_source{};
     if (!m_OpenScene.empty())
     {
@@ -173,7 +189,7 @@ void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
     if (settings.targets.capacity)
     {
         const auto [a, b] = settings.targets.slots;
-        if (!a || !b || a == b || uint64_t{settings.render.width} * settings.render.height > settings.targets.capacity)
+        if (!a || !b || a == b)
             throw std::invalid_argument("Invalid device display targets");
         output = m_Frame.deviceOutput == a ? b : a;
     }
@@ -184,7 +200,7 @@ void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
         [settings, output, scene = m_OpenScene, environment = m_OpenSky, storage = m_Storage, sky = m_Sky,
          sources = Loading() ? std::optional(m_Sources) : std::nullopt, retry = m_Retry,
          framing = m_OpenScene.empty() && m_Document ? m_Document->framing : FrameBounds{}, edits = std::move(edits),
-         identity = job.version.document, stop = m_Stop.get_token()](Renderer& renderer) mutable
+         identity = job.version.document, fast = job.fast, stop = m_Stop.get_token()](Renderer& renderer) mutable
         {
             Result out;
             if (stop.stop_requested())
@@ -194,9 +210,6 @@ void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
                 auto project = OpenProject(scene, retry);
                 if (stop.stop_requested())
                     return out;
-                const auto& render = project.settings.render;
-                if (output && (render.width != settings.render.width || render.height != settings.render.height))
-                    throw std::invalid_argument("Project resolution does not match the Studio viewport");
                 static_cast<ProjectSettings&>(settings) = project.settings;
                 storage = std::make_shared<ProjectScene>(std::move(project.packet), project.workspace.anchor);
                 framing = project.workspace.framing;
@@ -239,10 +252,12 @@ void Preview::Start(PreviewSettings settings, const PreviewSchedule::Job& job)
             if (storage)
             {
                 const auto [view, dirty] = storage->Prepare(settings, std::move(edits), framing);
+                const auto raster = PreviewRaster(settings.render, settings.targets.capacity, fast);
+                out.size = {raster.width, raster.height};
                 try
                 {
-                    out.frame = renderer.Render(storage->Packet(), view, out.sky, settings.render, identity, dirty,
-                                                stop, output);
+                    out.frame =
+                        renderer.Render(storage->Packet(), view, out.sky, raster, identity, dirty, stop, output);
                     out.metrics = renderer.session->Metrics();
                 }
                 catch (...)
@@ -276,7 +291,7 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
                 if (present && result.frame.deviceOutput)
                 {
                     m_Presenting = true;
-                    present(result.frame, result.settings);
+                    present(result.frame, result.settings, result.size);
                     m_Presenting = false;
                 }
                 if (result.replacement)
@@ -292,8 +307,8 @@ bool Preview::Update(const PreviewSettings& settings, const Present& present)
                 m_Storage = std::move(result.storage);
                 m_Sky = std::move(result.sky);
                 m_Frame = std::move(result.frame);
-                m_Width = result.settings.render.width;
-                m_Height = result.settings.render.height;
+                m_Width = result.size.width;
+                m_Height = result.size.height;
                 m_Metrics = result.metrics;
                 presented = true;
             }

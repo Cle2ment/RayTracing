@@ -21,7 +21,7 @@ struct Presentation
 class Display
 {
 public:
-    Display(unsigned width, unsigned height);
+    explicit Display(std::uint64_t pixelCapacity);
     ~Display();
     Display(const Display&) = delete;
     Display& operator=(const Display&) = delete;

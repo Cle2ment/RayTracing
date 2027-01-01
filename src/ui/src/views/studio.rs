@@ -1,6 +1,7 @@
 use cpui::{Align, IconName, Rect, Scrollbar, Shortcut, Style, Ui};
 
 use super::controls::{EditFrame, Editors, FieldGroup, Number, control_id, integer};
+use super::output::OutputEdit;
 use super::workbench::*;
 use crate::ffi::{Canvas, Commands, Input, Row, Studio};
 
@@ -17,6 +18,7 @@ pub(super) struct StudioView {
     tree_document: u64,
     revealed: u64,
     editors: Editors,
+    output: OutputEdit,
 }
 
 impl Default for StudioView {
@@ -28,6 +30,7 @@ impl Default for StudioView {
             tree_document: 0,
             revealed: 0,
             editors: Editors::default(),
+            output: OutputEdit::default(),
         }
     }
 }
@@ -266,6 +269,7 @@ impl StudioView {
                                         width,
                                     );
                                 } else {
+                                    self.output.draw(ui, model, edits, width);
                                     scene_properties(
                                         &mut self.editors,
                                         ui,
@@ -622,7 +626,7 @@ fn studio_status(ui: &mut Ui<'_>, rect: Rect, model: &Studio) {
         "No scene open"
     };
     let details = if image {
-        format!("{} × {} px", model.image_width, model.image_height)
+        format!("Preview {} × {} px", model.image_width, model.image_height)
     } else {
         String::new()
     };

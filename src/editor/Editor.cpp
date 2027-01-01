@@ -79,8 +79,12 @@ public:
             if (m_LogFrame)
             {
                 const auto elapsed = Clock::now() - m_TimingStart;
+                const auto& state = m_Controller.State();
                 std::cout << "window_us=" << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
-                          << " width=" << m_Controller.State().width << " interop=" << m_UsedInterop << '\n';
+                          << " width=" << state.width << " interop=" << m_UsedInterop << " height=" << state.height
+                          << " fast=" << m_Fast
+                          << " trace_resident_bytes=" << m_Controller.Metrics().deviceMemory.ResidentBytes()
+                          << " film_slots_bytes=" << 2 * m_Display.Targets().capacity * sizeof(rt::Vec3) << '\n';
                 m_LogFrame = false;
             }
             if (std::exchange(m_CloseRequested, false) && m_Controller.ConfirmReplacement())
@@ -175,14 +179,15 @@ private:
             throw std::runtime_error("Display did not return a preview texture");
         m_Texture = result.texture;
         m_UsedInterop = result.interop;
+        m_Fast = frame.layers.empty();
         m_LogFrame = m_TimingStart != Clock::time_point{};
         return {result.interop, std::move(result.warning)};
     }
 
     Peanut::Application& m_App;
     Clock::time_point m_TimingStart;
-    bool m_LogFrame{}, m_Digest{}, m_CloseRequested{}, m_UsedInterop{};
-    Display m_Display{EditorController::kWidth, EditorController::kHeight};
+    bool m_LogFrame{}, m_Digest{}, m_CloseRequested{}, m_UsedInterop{}, m_Fast{};
+    Display m_Display{1280 * 720}; // Pixel budget per linear slot, independent of aspect and window size.
     // Destroy the controller (and join its preview worker) before releasing Display's linear slots.
     EditorController m_Controller{*this, m_Display.Targets()};
     Panels m_Panels{m_App};

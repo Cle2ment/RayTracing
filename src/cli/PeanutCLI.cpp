@@ -334,7 +334,14 @@ void Render(std::span<const std::string_view> args)
                   << benchmark.firstMs << R"(,"frames_ms":[)";
         for (size_t i = 0; i < benchmark.framesMs.size(); ++i)
             std::cout << (i ? "," : "") << benchmark.framesMs[i];
-        std::cout << "]}\n";
+        const auto& memory = m.deviceMemory;
+        std::cout << R"(],"device_memory":{"resident_bytes":)" << memory.ResidentBytes() << R"(,"geometry_bytes":)"
+                  << memory.geometryBytes << R"(,"gas_bytes":)" << memory.gasBytes << R"(,"ias_bytes":)"
+                  << memory.iasBytes << R"(,"material_bytes":)" << memory.materialBytes << R"(,"texture_bytes":)"
+                  << memory.textureBytes << R"(,"environment_bytes":)" << memory.environmentBytes
+                  << R"(,"emitter_bytes":)" << memory.emitterBytes << R"(,"pipeline_bytes":)" << memory.pipelineBytes
+                  << R"(,"frame_bytes":)" << memory.frameBytes << R"(,"workspace_bytes":)" << memory.workspaceBytes
+                  << R"(,"accel_build_temporary_peak_bytes":)" << memory.accelBuildTemporaryPeakBytes << "}}\n";
     }
     std::cout << "Render: " << options.width << 'x' << options.height << ", spp=" << options.samples
               << ", bounces=" << options.bounces << ", seed=" << options.seed
