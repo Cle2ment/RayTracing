@@ -429,6 +429,16 @@ class PerfReportTests(unittest.TestCase):
                 "render", json.dumps(render_capture()), json.dumps(render_capture("d"))
             )
 
+    def test_motion_pause_is_distinct_from_explicit_release(self):
+        key = "motion.pause_to_full_ms"
+        self.assertNotIn(key, report("editor-display", DISPLAY)["observed"]["metrics"])
+        row = "\npause_to_full_ms=155.5\n"
+        metrics = report("editor-display", DISPLAY + row)["observed"]["metrics"]
+        self.assertEqual(metrics[key]["statistics"]["median"], 155.5)
+        self.assertEqual(metrics["motion.settle_ms"]["statistics"]["median"], 56)
+        with self.assertRaises(ValueError):
+            report("editor-display", DISPLAY + row + row)
+
     def test_editor_captures_are_not_mixed_with_one_another(self):
         display = report("editor-display", DISPLAY)["observed"]["metrics"]
         orbit = report("editor-orbit", ORBIT)["observed"]["metrics"]

@@ -375,12 +375,13 @@ def editor_display(raw: str) -> Capture:
         raw.splitlines().count("Studio display check passed") == 1,
         "capture must contain one successful Studio display check",
     )
-    init, hot, motion, settle, denoise, reloads, distinct = log_rows(
+    init, hot, motion, settle, pause, denoise, reloads, distinct = log_rows(
         raw,
         "init_to_first_frame_ms",
         "hot_mode",
         "motion_steps",
         "settle_ms",
+        "pause_to_full_ms",
         "first_denoise_capture_interop_ms",
         "reload",
         "offline_references_differ",
@@ -414,6 +415,14 @@ def editor_display(raw: str) -> Capture:
         "ms",
         [float(one(settle, "settle_ms")["settle_ms"])],
     )
+    if pause:  # Older captures only measured explicit release.
+        key = "pause_to_full_ms"
+        cap.add(
+            "motion.pause_to_full_ms",
+            "device-replay-pause",
+            "ms",
+            [float(one(pause, key)[key])],
+        )
     key = "first_denoise_capture_interop_ms"
     denoise_result = one(denoise, key)
     for name in (key, "first_denoise_capture_readback_ms"):

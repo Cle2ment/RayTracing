@@ -695,6 +695,43 @@ void CheckMotion(studio::Display& display, studio::Preview& preview, studio::Pre
     std::cout << "settle_ms=" << Milliseconds(Clock::now() - release) << '\n';
 }
 
+void CheckPausedMotion(studio::Display& display, studio::Preview& preview, studio::PreviewSettings settings)
+{
+    using namespace std::chrono_literals;
+    const auto document = preview.Identity();
+    const auto original = ReadLinear(preview);
+    const auto layers = preview.Frame().layers;
+    const auto yaw = settings.yaw;
+    auto lastInput = Clock::now();
+    for (int step = 7; step >= 0; --step)
+    {
+        if (step != 7)
+            std::this_thread::sleep_until(lastInput + 16ms);
+        settings.yaw = yaw + step;
+        lastInput = Clock::now();
+        preview.Motion();
+        if (preview.Update(settings))
+            Present(display, preview, 0.f, false, true);
+    }
+
+    // No release event: a stopped wheel or a paused drag must converge on its own.
+    while (preview.Busy())
+    {
+        Check(Clock::now() - lastInput < 30s, "Paused motion did not settle");
+        if (preview.Update(settings))
+            Present(display, preview, 0.f, false, true);
+        if (preview.Busy())
+            std::this_thread::sleep_for(1ms);
+    }
+    const double elapsed = Milliseconds(Clock::now() - lastInput);
+    Check(preview.Identity() == document && preview.Pickable() && preview.CanSave() && preview.Width() == kWidth &&
+              preview.Height() == kHeight && SameLinear(original, ReadLinear(preview)) &&
+              preview.Frame().layers.size() == layers.size() &&
+              std::memcmp(layers.data(), preview.Frame().layers.data(), layers.size() * sizeof(rt::FilmAov)) == 0,
+          "Paused orbit did not restore the original document, linear frame and picks");
+    std::cout << "pause_to_full_ms=" << elapsed << '\n';
+}
+
 void CheckReloads(studio::Display& display, studio::Preview& preview, const studio::PreviewSettings& settings,
                   const fs::path& scene, const fs::path& hdr, const fs::path& other, const Linear& reference,
                   const Linear& otherReference)
@@ -858,6 +895,7 @@ void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Cloc
     TimeHotPresentation(display, preview, false);
     CheckPublication(display, preview, settings, scene, hdr, other.empty() ? scene : other, original);
     CheckMotion(display, preview, settings);
+    CheckPausedMotion(display, preview, settings);
     CheckReloads(display, preview, settings, scene, hdr, other, reference, otherReference);
 
     CheckProjectPublication(display, preview, settings, reference);
