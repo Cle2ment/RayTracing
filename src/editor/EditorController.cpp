@@ -134,8 +134,7 @@ void EditorController::Apply(Actions actions)
         const auto id = m_Preview.Pick(static_cast<unsigned>(actions.pickX), static_cast<unsigned>(actions.pickY));
         m_Edits.Select(id);
     }
-    if (m_State.display != m_PreviousDisplay && m_Preview.Frame().deviceOutput)
-        Present(m_Preview.Frame(), m_Preview.Width(), m_Preview.Height(), m_State.display.exposure);
+    // Invalidate the old revision even if redisplaying it with new display settings throws.
     if ((actions.render || m_State.sampling != m_PreviousSampling) && m_State.scene)
     {
         m_OrbitBase = Settings().orbitBase;
@@ -148,6 +147,8 @@ void EditorController::Apply(Actions actions)
     }
     if (m_Preview.Interactive() && actions.released)
         m_Preview.Request(false);
+    if (m_State.display != m_PreviousDisplay && m_Preview.Frame().deviceOutput)
+        Present(m_Preview.Frame(), m_Preview.Width(), m_Preview.Height(), m_State.display.exposure);
     if (actions.save || actions.saveAs)
         Save(actions.saveAs);
     else if (actions.openScene || actions.openEnvironment)

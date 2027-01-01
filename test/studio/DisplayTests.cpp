@@ -874,7 +874,7 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
         unsigned presented{}, prompts{};
         std::uint64_t output{};
         float exposure{};
-        bool denoise{}, interop{};
+        bool denoise{}, interop{}, rejectNext{};
 
         fs::path Choose(studio::FileDialog) override { throw std::runtime_error("Unexpected file chooser"); }
         ResourceChoice AskResource(const fs::path&, bool) override { throw std::runtime_error("Unexpected relink"); }
@@ -887,6 +887,8 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
                           bool share) override
         {
             Check(width == kWidth && height == kHeight && frame.deviceOutput, "Controller submitted an invalid frame");
+            if (std::exchange(rejectNext, false))
+                throw std::runtime_error("Rejected redisplay");
             ++presented;
             output = frame.deviceOutput;
             exposure = ev;
@@ -937,7 +939,31 @@ void CheckController(const fs::path& scene, const fs::path& hdr)
     settle();
     Check(host.presented == 3 && host.output != output && state.pickable && state.Commands().save,
           "Sampling edit did not publish the other slot");
-    std::cout << "editor_controller=passed display_reuse=1 replacement_cancelled=1 sampling_refresh=1\n";
+
+    const auto previous = host.output;
+    host.rejectNext = true;
+    state.display.exposure = 0.5f;
+    state.sampling.samples = 3;
+    bool rejected = false;
+    try
+    {
+        editor.Apply({});
+    }
+    catch (const std::runtime_error& error)
+    {
+        if (std::string_view(error.what()) != "Rejected redisplay")
+            throw;
+        rejected = true;
+    }
+    editor.BeginFrame();
+    Check(rejected && state.busy && !state.pickable && !state.Commands().save && !state.Commands().saveAs,
+          "Failed redisplay lost the sampling request or left stale picks or save enabled");
+    settle();
+    Check(host.presented == 4 && host.output != previous && host.exposure == 0.5f && state.pickable &&
+              state.Commands().save,
+          "Queued sampling edit did not recover after failed redisplay");
+    std::cout
+        << "editor_controller=passed display_reuse=1 replacement_cancelled=1 sampling_refresh=1 redisplay_recovery=1\n";
 }
 
 void Run(const fs::path& scene, const fs::path& hdr, const fs::path& other, Clock::time_point initStart)
