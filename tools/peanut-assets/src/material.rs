@@ -1,4 +1,4 @@
-use std::{io::Cursor, path::Path};
+use std::{io::Cursor, path::Path, thread};
 
 use anyhow::{Context, Result, bail, ensure};
 use gltf::{
@@ -6,7 +6,10 @@ use gltf::{
     material::AlphaMode,
     texture::{MagFilter, MinFilter, WrappingMode},
 };
-use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::{
+    ColorType, DynamicImage, ImageDecoder, ImageFormat, Limits,
+    codecs::{jpeg::JpegDecoder, png::PngDecoder},
+};
 
 use crate::dependencies::Dependencies;
 
@@ -14,6 +17,8 @@ const MAX_DIMENSION: u32 = 8192;
 const MAX_ENCODED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES: u64 = 768 * 1024 * 1024;
+const MAX_DECODE_GROUP: usize = 4;
+const PARALLEL_MIN_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct Materials {
@@ -130,7 +135,7 @@ pub(crate) fn read_materials_with_dependencies(
     doc: &gltf::Document,
     buffers: &[impl AsRef<[u8]>],
     root: &Path,
-    mut dependencies: Option<&mut Dependencies>,
+    dependencies: Option<&mut Dependencies>,
 ) -> Result<Materials> {
     // Read checked indices and enums explicitly: the higher-level glTF accessors can
     // panic on invalid references if the caller created an unvalidated Document.
@@ -169,23 +174,14 @@ pub(crate) fn read_materials_with_dependencies(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let mut remaining = MAX_TOTAL_IMAGE_BYTES;
-    let images = json
-        .images
-        .iter()
-        .enumerate()
-        .map(|(i, image)| {
-            read_image(
-                image,
-                json,
-                buffers,
-                root,
-                &mut remaining,
-                dependencies.as_deref_mut(),
-            )
-            .with_context(|| format!("image {i}"))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let images = decode_images(
+        json,
+        buffers,
+        root,
+        dependencies,
+        MAX_TOTAL_IMAGE_BYTES,
+        PARALLEL_MIN_IMAGE_BYTES,
+    )?;
     Ok(Materials { materials, images })
 }
 
@@ -302,58 +298,139 @@ fn read_material(material: &json::Material, textures: &[(usize, Sampler)]) -> Re
     })
 }
 
-fn read_image(
-    image: &json::Image,
+fn decode_images(
     doc: &json::Root,
     buffers: &[impl AsRef<[u8]>],
     root: &Path,
-    remaining: &mut u64,
-    dependencies: Option<&mut Dependencies>,
-) -> Result<Image> {
-    let mime = image.mime_type.as_ref().map(|mime| mime.0.as_str());
-    let owned;
-    let (bytes, data_mime) = match (image.buffer_view, image.uri.as_deref()) {
-        (Some(index), None) => {
-            ensure!(mime.is_some(), "bufferView image requires mimeType");
-            let view = doc
-                .buffer_views
-                .get(index.value())
-                .with_context(|| format!("invalid bufferView index {}", index.value()))?;
-            let buffer_index = view.buffer.value();
-            let declared = doc
-                .buffers
-                .get(buffer_index)
-                .with_context(|| format!("invalid buffer index {buffer_index}"))?;
-            let buffer = buffers
-                .get(buffer_index)
-                .with_context(|| format!("missing bytes for buffer {buffer_index}"))?
-                .as_ref();
-            let start = view.byte_offset.map_or(0, |v| v.0);
-            let end = start
-                .checked_add(view.byte_length.0)
-                .context("bufferView range overflow")?;
-            ensure!(
-                end <= declared.byte_length.0,
-                "image bufferView outside declared buffer"
-            );
-            let bytes = buffer
-                .get(usize::try_from(start)?..usize::try_from(end)?)
-                .context("image bufferView outside available buffer bytes")?;
-            (bytes, None)
+    mut dependencies: Option<&mut Dependencies>,
+    mut remaining: u64,
+    parallel_min_bytes: u64,
+) -> Result<Vec<Image>> {
+    let mut images = Vec::new();
+    let mut group = Vec::with_capacity(MAX_DECODE_GROUP);
+    for (i, image) in doc.images.iter().enumerate() {
+        let mime = image.mime_type.as_ref().map(|mime| mime.0.as_str());
+        if let (Some(index), None) = (image.buffer_view, image.uri.as_deref()) {
+            let prepared = (|| {
+                ensure!(mime.is_some(), "bufferView image requires mimeType");
+                let bytes = image_view(doc, buffers, index.value())?;
+                prepare_image(bytes, [mime, None], remaining)
+            })();
+            let (next, job) = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    // Do not let a later header/budget error hide an earlier decode error.
+                    decode_group(&mut group, &mut images)?;
+                    return Err(error).with_context(|| format!("image {i}"));
+                }
+            };
+            if remaining - next >= parallel_min_bytes {
+                group.push((i, job));
+                if group.len() == MAX_DECODE_GROUP {
+                    decode_group(&mut group, &mut images)?;
+                }
+            } else {
+                decode_group(&mut group, &mut images)?;
+                images.push(job().with_context(|| format!("image {i}"))?);
+            }
+            remaining = next;
+        } else {
+            // URI I/O (and dependency tracking) stays serial, in image index order.
+            decode_group(&mut group, &mut images)?;
+            let decoded = (|| {
+                let (None, Some(uri)) = (image.buffer_view, image.uri.as_deref()) else {
+                    bail!("image must specify exactly one of uri or bufferView");
+                };
+                let data_mime = uri
+                    .strip_prefix("data:")
+                    .and_then(|data| data.split_once(','))
+                    .and_then(|(header, _)| header.split(';').next())
+                    .filter(|mime| !mime.is_empty());
+                let bytes = crate::source::read_uri(root, uri, dependencies.as_deref_mut())
+                    .context("reading image URI")?;
+                decode_image(&bytes, [mime, data_mime], &mut remaining)
+            })()
+            .with_context(|| format!("image {i}"))?;
+            images.push(decoded);
         }
-        (None, Some(uri)) => {
-            let data_mime = uri
-                .strip_prefix("data:")
-                .and_then(|data| data.split_once(','))
-                .and_then(|(header, _)| header.split(';').next())
-                .filter(|mime| !mime.is_empty());
-            owned =
-                crate::source::read_uri(root, uri, dependencies).context("reading image URI")?;
-            (owned.as_slice(), data_mime)
+    }
+    decode_group(&mut group, &mut images)?;
+    Ok(images)
+}
+
+type ImageJob<'a> = Box<dyn FnOnce() -> Result<Image> + Send + 'a>;
+
+fn decode_group(group: &mut Vec<(usize, ImageJob<'_>)>, images: &mut Vec<Image>) -> Result<()> {
+    if group.len() <= 1 {
+        if let Some((i, job)) = group.pop() {
+            images.push(job().with_context(|| format!("image {i}"))?);
         }
-        _ => bail!("image must specify exactly one of uri or bufferView"),
-    };
-    decode_image(bytes, [mime, data_mime], remaining)
+        return Ok(());
+    }
+
+    let results = thread::scope(|scope| {
+        let mut workers = Vec::with_capacity(group.len());
+        let mut spawn_error = None;
+        for (i, job) in group.drain(..) {
+            match thread::Builder::new().spawn_scoped(scope, job) {
+                Ok(worker) => workers.push((i, worker)),
+                Err(error) => {
+                    spawn_error = Some(
+                        Err(error).with_context(|| format!("image {i}: starting decoder worker")),
+                    );
+                    break;
+                }
+            }
+        }
+        // Join every worker (even after a failure) so a panic cannot escape
+        // the scope. Keep results in image order, not completion order.
+        workers
+            .into_iter()
+            .map(|(i, worker)| {
+                worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("decoder worker panicked"))
+                    .and_then(|result| result)
+                    .with_context(|| format!("image {i}"))
+            })
+            .chain(spawn_error)
+            .collect::<Vec<_>>()
+    });
+    for result in results {
+        images.push(result?);
+    }
+    Ok(())
+}
+
+fn image_view<'a>(
+    doc: &json::Root,
+    buffers: &'a [impl AsRef<[u8]>],
+    index: usize,
+) -> Result<&'a [u8]> {
+    let view = doc
+        .buffer_views
+        .get(index)
+        .with_context(|| format!("invalid bufferView index {index}"))?;
+    let buffer_index = view.buffer.value();
+    let declared = doc
+        .buffers
+        .get(buffer_index)
+        .with_context(|| format!("invalid buffer index {buffer_index}"))?;
+    let buffer = buffers
+        .get(buffer_index)
+        .with_context(|| format!("missing bytes for buffer {buffer_index}"))?
+        .as_ref();
+    let start = view.byte_offset.map_or(0, |v| v.0);
+    let end = start
+        .checked_add(view.byte_length.0)
+        .context("bufferView range overflow")?;
+    ensure!(
+        end <= declared.byte_length.0,
+        "image bufferView outside declared buffer"
+    );
+    buffer
+        .get(usize::try_from(start)?..usize::try_from(end)?)
+        .context("image bufferView outside available buffer bytes")
 }
 
 fn budget_after_image(remaining: u64, w: u32, h: u32, sixteen_bit: bool) -> Result<u64> {
@@ -364,6 +441,17 @@ fn budget_after_image(remaining: u64, w: u32, h: u32, sixteen_bit: bool) -> Resu
 }
 
 fn decode_image(bytes: &[u8], mimes: [Option<&str>; 2], remaining: &mut u64) -> Result<Image> {
+    let (next, job) = prepare_image(bytes, mimes, *remaining)?;
+    let image = job()?;
+    *remaining = next;
+    Ok(image)
+}
+
+fn prepare_image<'a>(
+    bytes: &'a [u8],
+    mimes: [Option<&str>; 2],
+    remaining: u64,
+) -> Result<(u64, ImageJob<'a>)> {
     ensure!(
         bytes.len() <= MAX_ENCODED_BYTES,
         "encoded image exceeds byte limit"
@@ -385,10 +473,26 @@ fn decode_image(bytes: &[u8], mimes: [Option<&str>; 2], remaining: &mut u64) -> 
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
     limits.max_alloc = Some(MAX_IMAGE_BYTES);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    let decoder = reader
-        .into_decoder()
+    let bytes = Cursor::new(bytes);
+    let header = "reading image header or dimension limit exceeded";
+    // ImageReader erases Send; keep the concrete codecs so each prepared
+    // decoder moves to its worker without rereading the encoded bytes.
+    if format == ImageFormat::Png {
+        let decoder = PngDecoder::with_limits(bytes, limits.clone()).context(header)?;
+        prepare_decoder(decoder, limits, remaining)
+    } else {
+        let decoder = JpegDecoder::new(bytes).context(header)?;
+        prepare_decoder(decoder, limits, remaining)
+    }
+}
+
+fn prepare_decoder<'a>(
+    mut decoder: impl ImageDecoder + Send + 'a,
+    limits: Limits,
+    remaining: u64,
+) -> Result<(u64, ImageJob<'a>)> {
+    decoder
+        .set_limits(limits)
         .context("reading image header or dimension limit exceeded")?;
     let (w, h) = decoder.dimensions();
     ensure!(
@@ -399,14 +503,16 @@ fn decode_image(bytes: &[u8], mimes: [Option<&str>; 2], remaining: &mut u64) -> 
         decoder.color_type(),
         ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16
     );
-    let next = budget_after_image(*remaining, w, h, sixteen_bit)?;
-    let decoded = DynamicImage::from_decoder(decoder).context("decoding image")?;
-    *remaining = next;
-    Ok(if sixteen_bit {
-        Image::Rgba16(decoded.into_rgba16())
-    } else {
-        Image::Rgba8(decoded.into_rgba8())
-    })
+    let next = budget_after_image(remaining, w, h, sixteen_bit)?;
+    let job = Box::new(move || {
+        let decoded = DynamicImage::from_decoder(decoder).context("decoding image")?;
+        Ok(if sixteen_bit {
+            Image::Rgba16(decoded.into_rgba16())
+        } else {
+            Image::Rgba8(decoded.into_rgba8())
+        })
+    });
+    Ok((next, job))
 }
 
 #[cfg(test)]
@@ -671,6 +777,93 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("outside declared buffer"));
+    }
+
+    fn image_views(items: &[(&[u8], &str)]) -> Result<(json::Root, [Vec<u8>; 1])> {
+        let mut views = Vec::new();
+        let mut images = Vec::new();
+        let mut buffer = Vec::new();
+        for (index, (bytes, mime)) in items.iter().enumerate() {
+            views.push(json!({
+                "buffer": 0, "byteOffset": buffer.len(), "byteLength": bytes.len()
+            }));
+            images.push(json!({"bufferView": index, "mimeType": mime}));
+            buffer.extend_from_slice(bytes);
+        }
+        let doc = serde_json::from_value(json!({
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": buffer.len()}],
+            "bufferViews": views,
+            "images": images
+        }))?;
+        Ok((doc, [buffer]))
+    }
+
+    #[test]
+    fn parallel_image_groups_preserve_order_across_mixed_formats() -> Result<()> {
+        let a = png(1, 1, &[2, 3, 4, 5]);
+        let b = png(2, 1, &[6; 8]);
+        let d = png(1, 2, &[7; 8]);
+        let mut jpeg = Vec::new();
+        JpegEncoder::new(&mut jpeg).encode(&[8; 9], 3, 1, ExtendedColorType::Rgb8)?;
+        let (doc, buffers) = image_views(&[
+            (&a, "image/png"),
+            (&jpeg, "image/jpeg"),
+            (&b, "image/png"),
+            (&d, "image/png"),
+            (&a, "image/png"),
+        ])?;
+        let parallel = decode_images(&doc, &buffers, Path::new("."), None, 64, 1)?;
+        let serial = decode_images(&doc, &buffers, Path::new("."), None, 64, u64::MAX)?;
+        assert_eq!(
+            parallel.iter().map(Image::dimensions).collect::<Vec<_>>(),
+            [(1, 1), (3, 1), (2, 1), (1, 2), (1, 1)]
+        );
+        for (parallel, serial) in parallel.iter().zip(serial.iter()) {
+            match (parallel, serial) {
+                (Image::Rgba8(parallel), Image::Rgba8(serial)) => assert_eq!(parallel, serial),
+                _ => panic!("expected 8-bit images"),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_image_budget_is_checked_before_decoding_and_keeps_first_error() -> Result<()> {
+        let png = png(1, 1, &[0; 4]);
+        let mut corrupt = png.clone();
+        let idat = png.windows(4).position(|bytes| bytes == b"IDAT").unwrap();
+        let len = u32::from_be_bytes(png[idat - 4..idat].try_into()?);
+        corrupt[idat + 4 + len as usize] ^= 1; // IDAT CRC; preflight still reads the valid header.
+        let (doc, buffers) = image_views(&[
+            (&png, "image/png"),
+            (&png, "image/png"),
+            (&corrupt, "image/png"),
+        ])?;
+        let err = decode_images(&doc, &buffers, Path::new("."), None, 8, 1).unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "image 2: decoded images exceed total byte limit"
+        );
+
+        let (doc, buffers) = image_views(&[
+            (&corrupt, "image/png"),
+            (&png, "image/png"),
+            (&png, "image/png"),
+        ])?;
+        let err = decode_images(&doc, &buffers, Path::new("."), None, 8, 1).unwrap_err();
+        assert!(format!("{err:#}").starts_with("image 0: decoding image"));
+        Ok(())
+    }
+
+    #[test]
+    fn reports_worker_panics_in_image_order() {
+        let mut group: Vec<(usize, ImageJob<'_>)> = vec![
+            (4, Box::new(|| panic!("injected worker panic"))),
+            (5, Box::new(|| bail!("later worker failed"))),
+        ];
+        let err = decode_group(&mut group, &mut Vec::new()).unwrap_err();
+        assert_eq!(format!("{err:#}"), "image 4: decoder worker panicked");
     }
 
     #[test]
