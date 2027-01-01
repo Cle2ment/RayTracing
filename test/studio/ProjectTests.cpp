@@ -89,6 +89,36 @@ void EarlierViews(const fs::path& file, const Project& opened)
     Write(file, original);
 }
 
+void RetryBlockedSave(const fs::path& file)
+{
+    const auto opened = OpenProject(file);
+    const auto original = project::ReadFileBytes(file);
+    auto edited = opened.settings;
+    edited.zoom = 2;
+    Check(edited != opened.settings, "Retry fixture must change the project");
+
+    {
+        // MSVC permits other readers but denies replacement while this file is open.
+        std::ifstream reader(file, std::ios::binary);
+        Check(reader.is_open(), "Cannot hold the project open");
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            Reject([&] { SaveProject(file, opened.sources, opened.workspace, edited); },
+                   "Cannot publish project: " + project::Utf8(file));
+            Check(project::ReadFileBytes(file) == original, "Blocked save changed the original project");
+            Check(!fs::exists(file.native() + L".lock"), "Blocked save leaked its writer lock");
+            for (const auto& entry : fs::directory_iterator(file.parent_path()))
+                Check(entry.path().extension() != L".tmp", "Blocked save leaked a temporary file");
+        }
+    }
+
+    const auto saved = SaveProject(file, opened.sources, opened.workspace, edited);
+    const auto reopened = OpenProject(file);
+    Check(saved.revision != opened.sources.revision && reopened.sources.revision == saved.revision &&
+              reopened.settings == edited,
+          "Retry did not publish the edited project from the original revision");
+}
+
 void Failures(const fs::path& projectFile, const Project& opened)
 {
     const auto original = project::ReadFileBytes(projectFile);
@@ -263,6 +293,7 @@ void Test(const fs::path& glb, const fs::path& hdr, const fs::path& packet)
     const auto fork = SaveProject(sibling, opened.sources, w, settings);
     Check(fork.scene.file != opened.sources.scene.file && fork.sky.file != opened.sources.sky.file,
           "Save As left the new project dependent on the first project's bundle");
+    RetryBlockedSave(sibling);
     EarlierViews(file, opened);
     Failures(file, opened);
 

@@ -320,9 +320,13 @@ void SaveTransaction::Publish(std::span<const std::uint8_t> bytes)
     {
         const Handle output(created);
         DWORD written{};
-        if (!WriteFile(output.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
-            written != bytes.size() || !FlushFileBuffers(output.value))
-            FileError("Cannot write project", temp);
+        if (!WriteFile(output.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr))
+            FileError("Cannot write project", m_File);
+        if (written != bytes.size())
+            throw std::runtime_error("Incomplete project write: " + Utf8(m_File) + " (" + std::to_string(written) +
+                                     " of " + std::to_string(bytes.size()) + " bytes)");
+        if (!FlushFileBuffers(output.value))
+            FileError("Cannot flush project", m_File);
         if (m_Expected && Hash(ReadFileBytes(m_File)) != *m_Expected)
             throw std::runtime_error("Project changed on disk. Save to a new file or reopen the project.");
     }
@@ -338,7 +342,7 @@ void SaveTransaction::Publish(std::span<const std::uint8_t> bytes)
         const auto error = static_cast<int>(GetLastError());
         std::error_code ignored;
         fs::remove(temp, ignored);
-        throw std::system_error(error, std::system_category(), "Cannot publish project");
+        throw std::system_error(error, std::system_category(), "Cannot publish project: " + Utf8(m_File));
     }
     m_Directory.clear();
 }
