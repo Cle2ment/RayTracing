@@ -67,12 +67,19 @@ function os.iorunv(program, argv) end
 function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
+---@return string
+function os.scriptdir() end
 function os.mkdir(directory) end
 function os.tryrm(filename) end
 ---@param options? table
 function os.cp(source, destination, options) end
 ---@return number
 function os.mtime(filename) end
+---@param s string
+---@param delimiter string
+---@param options? { plain?: boolean, strict?: boolean, limit?: integer }
+---@return string[]
+function string.split(s, delimiter, options) end
 ---@return table
 function table.join(...) end
 function table.join2(destination, ...) end
