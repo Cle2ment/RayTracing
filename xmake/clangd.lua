@@ -13,7 +13,16 @@ after_build(function()
     local staging = path.join(config.builddir(), ".gens", "clangd")
     local sources = {}
     local device_entries = {}
-    local launch_params = "src/rtx/LaunchParams.h"
+    local function host_key(file, directory)
+        return path.absolute(file, directory):gsub("\\", "/"):lower()
+    end
+    local host_headers = {
+        [host_key("src/rtx/TraceSession.cpp", os.projectdir())] = os.files("src/rtx/*.h"),
+        [host_key("examples/spheres/src/CPUBackend.cpp", os.projectdir())] = os.files("examples/spheres/src/*.h"),
+    }
+    for _, headers in pairs(host_headers) do
+        table.join2(sources, headers)
+    end
     local cuda_headers = os.files("examples/spheres/src/*.cuh")
     table.join2(sources, cuda_headers)
     for _, target in pairs(project.targets()) do
@@ -28,7 +37,7 @@ after_build(function()
                 table.insert(flags, define)
             end
             local programs = table.join({ source }, os.files(path.join(path.directory(source), "*.cuh")))
-            table.join2(sources, programs, { cuda, optix, launch_params })
+            table.join2(sources, programs, { cuda, optix })
             for _, file in ipairs(programs) do
                 table.insert(device_entries, {
                     directory = os.projectdir(),
@@ -44,7 +53,7 @@ after_build(function()
         task.run("project", { kind = "compile_commands", lsp = "clangd", outputdir = staging })
         local entries = assert(json.loadfile(path.join(staging, "compile_commands.json")))
         local primary, headless = {}, {}
-        local launch_params_entries = {}
+        local host_entries = {}
         local cuda_sdk
         for _, entry in ipairs(entries) do
             local args = entry.arguments
@@ -58,18 +67,26 @@ after_build(function()
             else
                 table.insert(headless, entry)
             end
-            -- Use the RTX host flags for this shared header, not a CPU-only inference.
-            if ("/" .. entry.file:gsub("\\", "/")):match("/src/rtx/TraceSession%.cpp$") then
-                local header_args = {}
-                for i, arg in ipairs(args) do
-                    header_args[i] = arg == entry.file and launch_params or arg
+        end
+        -- Give host headers explicit commands so similarly named .cuh files are
+        -- never used for inference. Pick the windowed host command when present.
+        for _, entry in ipairs(table.join(primary, headless)) do
+            local key = host_key(entry.file, entry.directory)
+            local headers = host_headers[key]
+            if headers then
+                for _, header in ipairs(headers) do
+                    local header_args = {}
+                    for i, arg in ipairs(entry.arguments) do
+                        header_args[i] = arg == entry.file and header or arg
+                    end
+                    table.insert(header_args, "/TP")
+                    table.insert(host_entries, {
+                        directory = entry.directory,
+                        file = header,
+                        arguments = header_args,
+                    })
                 end
-                table.insert(header_args, "/TP")
-                table.insert(launch_params_entries, {
-                    directory = entry.directory,
-                    file = launch_params,
-                    arguments = header_args,
-                })
+                host_headers[key] = nil
             end
         end
         -- Otherwise clangd can infer MSVC flags from a similarly named .cpp.
@@ -82,7 +99,7 @@ after_build(function()
                 })
             end
         end
-        assert(json.savefile(output, table.join(primary, headless, device_entries, launch_params_entries)))
+        assert(json.savefile(output, table.join(primary, headless, device_entries, host_entries)))
     end, {
         dependfile = path.join(staging, "commands.d"),
         changed = not os.isfile(output),
