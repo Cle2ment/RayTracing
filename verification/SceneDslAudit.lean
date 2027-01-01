@@ -13,6 +13,20 @@ example {side x y : Nat} (hx : x < side) (hy : y < side) :
   obtain ⟨bound, cell⟩ := SceneDsl.visits_cell hx hy
   exact ⟨y * side + x, bound, cell, fun _ same => SceneDsl.no_alias same⟩
 
+example {side count : Nat} (accepted : SceneDsl.countFor side = some count) :
+    (SceneDsl.lightGridInstances side count).length = side * side + 1 ∧
+    2 ≤ (SceneDsl.lightGridInstances side count).length ∧
+    (SceneDsl.lightGridInstances side count).length ≤ 16385 :=
+  ⟨SceneDsl.light_grid_count accepted, SceneDsl.light_grid_bounds accepted⟩
+
+example (side count : Nat) {i j : Nat} (valid : i < count) :
+    SceneDsl.lightReceiver.id = 1 ∧
+    2 ≤ (SceneDsl.lightInstance side i).id ∧
+    (SceneDsl.lightInstance side i).id ≤ (SceneDsl.lightGridInstances side count).length ∧
+    ((SceneDsl.lightInstance side i).id = (SceneDsl.lightInstance side j).id → i = j) :=
+  let bounds := SceneDsl.light_id_bounds (side := side) valid
+  ⟨rfl, bounds.1, bounds.2, SceneDsl.light_index_unique (side := side)⟩
+
 -- Audit the declarations of this module, including their transitive axioms.
 open Lean in
 run_cmd do
