@@ -86,6 +86,8 @@ pub mod ffi {
         busy: bool,
         image_width: u32,
         image_height: u32,
+        output_width: u32,
+        output_height: u32,
         can_save: bool,
         can_save_as: bool,
         can_undo: bool,

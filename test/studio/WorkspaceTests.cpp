@@ -757,6 +757,15 @@ void CheckViewportPicking()
     Check(PickPixel(narrow, 150, 350, 800, 600) == Pixel{400, 300}, "Scaled picking missed the center");
     Check(PickPixel(narrow, 150, 350, 400, 300) == Pixel{200, 150}, "Picking ignored preview resolution");
 
+    const auto column = FitImage({230, 64, 756, 592}, 1, 8192);
+    Check(column.x == 608 && column.width == 1 && column.height == 592 &&
+              PickPixel(column, 608, 360, 1, 8192) == Pixel{0, 4096} && !PickPixel(column, 609, 360, 1, 8192),
+          "An extreme portrait must draw and pick the same physical column");
+    const auto row = FitImage({20, 10, 800, 501}, 8192, 1);
+    Check(row.y == 260 && row.height == 1 && row.width == 800 && PickPixel(row, 420, 260, 8192, 1) == Pixel{4096, 0} &&
+              !PickPixel(row, 420, 259, 8192, 1),
+          "An extreme landscape must draw and pick the same physical row");
+
     const auto fractional = FitImage({23.25f, 42.5f, 311, 431}, 800, 600);
     const float right = fractional.x + fractional.width;
     const float bottom = fractional.y + fractional.height;

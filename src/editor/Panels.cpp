@@ -1,10 +1,12 @@
 #include "Panels.h"
 #include "ViewportInput.h"
 #include "../project/Workspace.h"
+#include "../rtx/View.h"
 
 #include <Peanut/Application.h>
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 
 namespace studio
@@ -35,6 +37,8 @@ Studio Snapshot(const EditorState& state)
     model.can_redo = enabled.redo;
 
     const auto& sampling = state.sampling;
+    model.output_width = sampling.outputWidth;
+    model.output_height = sampling.outputHeight;
     model.camera = sampling.camera;
     model.can_reset = viewport::CanNavigate(model.loaded, sampling.camera) &&
                       viewport::ViewInput{sampling.yaw, sampling.pitch, sampling.zoom} != viewport::ViewInput{};
@@ -140,6 +144,19 @@ Actions ApplyCommands(const Studio& model, const Commands& commands, EditorState
         return actions;
 
     auto& sampling = state.sampling;
+    if (model.output_width != sampling.outputWidth || model.output_height != sampling.outputHeight)
+    {
+        try
+        {
+            rt::ValidateResolution(model.output_width, model.output_height);
+            sampling.outputWidth = model.output_width;
+            sampling.outputHeight = model.output_height;
+        }
+        catch (const std::invalid_argument&)
+        {
+            state.error = "Output dimensions must each be 1 to 8192 px, with at most 16,777,216 pixels total.";
+        }
+    }
     sampling.camera = model.camera;
     sampling.intensity = model.intensity;
     sampling.rotation = model.rotation;
@@ -178,7 +195,8 @@ Actions Panels::Draw(EditorState& state, EditorEdits& edits, void* texture, cons
     auto model = Snapshot(state);
     peanut_ui::Commands commands{};
     const auto canvas = m_UI.StudioFrame(model, m_Outliner.Rows(state), commands);
-    const auto frame = viewport::FitImage({canvas.x, canvas.y, canvas.width, canvas.height}, state.width, state.height);
+    const auto frame =
+        viewport::FitImage({canvas.x, canvas.y, canvas.width, canvas.height}, state.frameWidth, state.frameHeight);
     const bool visible = texture && frame.width > 0 && frame.height > 0;
     if (visible)
         m_App.DrawImage(static_cast<VkDescriptorSet>(texture), frame.x, frame.y, frame.width, frame.height);

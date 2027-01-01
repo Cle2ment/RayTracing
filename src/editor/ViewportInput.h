@@ -77,7 +77,19 @@ inline Rect FitImage(Rect canvas, unsigned width, unsigned height)
     const auto scale = std::min(double(canvas.width) / width, double(canvas.height) / height);
     const auto w = static_cast<float>(width * scale);
     const auto h = static_cast<float>(height * scale);
-    return {canvas.x + (canvas.width - w) * .5f, canvas.y + (canvas.height - h) * .5f, w, h};
+    Rect image{canvas.x + (canvas.width - w) * .5f, canvas.y + (canvas.height - h) * .5f, w, h};
+    // A subpixel strip can miss both raster sample centers and integer cursor positions.
+    const auto fitStrip = [](float origin, float extent, float& start, float& length)
+    {
+        if (length < 1 && extent >= 1)
+        {
+            start = std::clamp(std::floor(origin + extent * .5f), origin, origin + (extent - 1));
+            length = 1;
+        }
+    };
+    fitStrip(canvas.x, canvas.width, image.x, image.width);
+    fitStrip(canvas.y, canvas.height, image.y, image.height);
+    return image;
 }
 
 struct Pixel

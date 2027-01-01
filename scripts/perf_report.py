@@ -501,14 +501,26 @@ def editor_window(raw: str) -> Capture:
     modes = {row["interop"] for row in windows}
     require(modes in ({"0"}, {"1"}), "window interop mode changed")
     full_width = widths[0]
-    require(full_width > 400, "expected initial full window frame")
-    motion = [
-        timestamp
-        for timestamp, width in zip(times, widths)
-        if start < timestamp < end and width == 400
-    ]
-    require(len(motion) >= 2, "expected two or more width=400 updates during drag")
     cap = Capture(identity={"interop": modes.pop(), "full_width": full_width})
+    if any("height" in row or "fast" in row for row in windows):
+        require(windows[0].get("fast") == "0", "expected initial full window frame")
+        full_height = count(int(windows[0]["height"]), "window height")
+        cap.identity["full_height"] = full_height
+        for row, width in zip(windows, widths):
+            require(row.get("fast") in {"0", "1"}, "invalid preview mode")
+            divisor = 2 if row["fast"] == "1" else 1
+            require(
+                width == max(1, full_width // divisor)
+                and int(row["height"]) == max(1, full_height // divisor),
+                "window preview size changed",
+            )
+        fast = [row["fast"] == "1" for row in windows]
+    else:
+        # Legacy window logs only supported the fixed 800 x 600 preview.
+        require(full_width == 800, "expected initial full window frame")
+        fast = [width == 400 for width in widths]
+    motion = [t for t, active in zip(times, fast) if start < t < end and active]
+    require(len(motion) >= 2, "expected two or more fast updates during drag")
     cap.add("first_window_us", "startup-to-window", "us", times[:1])
     cap.add(
         "drag.frames_per_second",

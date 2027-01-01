@@ -20,6 +20,11 @@ struct PreviewSettings : ProjectSettings
     DisplayTargets targets;
 };
 
+struct PreviewSize
+{
+    unsigned width{}, height{};
+};
+
 // Only the worker touches the heavy packet. The UI edits a separate, lightweight
 // document while one render runs; repeated requests replace the queued revision.
 class Preview
@@ -45,7 +50,7 @@ public:
     // Present a current candidate before replacing the document, film and picks.
     // The callback may inspect but must not mutate the preview or its document.
     // A throwing callback rejects the candidate and keeps the previous image.
-    using Present = std::function<void(const rt::Frame&, const ProjectSettings&)>;
+    using Present = std::function<void(const rt::Frame&, const ProjectSettings&, PreviewSize)>;
     bool Update(const PreviewSettings& settings, const Present& present = {});
     bool Busy() const { return m_Schedule.Busy(); }
     bool CanSave() const { return m_Schedule.CanSave(); }
@@ -66,6 +71,7 @@ private:
         std::optional<Workspace> replacement;
         std::optional<Sources> sources;
         ProjectSettings settings;
+        PreviewSize size;
         rt::Frame frame;
         rt::TraceMetrics metrics;
     };

@@ -1,4 +1,5 @@
 mod controls;
+mod output;
 mod spheres;
 mod studio;
 mod workbench;
@@ -101,6 +102,8 @@ mod tests {
                         selected: 1,
                         image_width: 960,
                         image_height: 540,
+                        output_width: 800,
+                        output_height: 600,
                         can_save: true,
                         can_save_as: true,
                         can_undo: true,
@@ -205,6 +208,42 @@ mod tests {
             });
             self.frame();
             self.view.input.keys.clear();
+        }
+
+        fn replace_text(&mut self, label: &str, text: &str) {
+            self.click(Role::TextInput, label);
+            self.ctx.input.push_key(Key::SelectAll);
+            self.ctx.input.text.push_str(text);
+            self.frame();
+        }
+
+        fn output_size(&self) -> (u32, u32) {
+            let studio = &self.view.studio;
+            (studio.output_width, studio.output_height)
+        }
+
+        fn show_scene_inspector(&mut self) {
+            let group = self.widget(Role::RadioGroup, "Inspector scope").unwrap();
+            let scene = self
+                .ctx
+                .accessibility()
+                .nodes
+                .into_iter()
+                .find_map(|(_, node)| {
+                    let bounds = node.bounds()?;
+                    (node.role() == Role::RadioButton
+                        && node.label() == Some("Scene")
+                        && bounds.y0 >= group.y0
+                        && bounds.y1 <= group.y1)
+                        .then_some(bounds)
+                })
+                .expect("missing Scene segment inside Inspector scope");
+            let point = (
+                ((scene.x0 + scene.x1) * 0.5) as f32,
+                ((scene.y0 + scene.y1) * 0.5) as f32,
+            );
+            self.pointer(point, true);
+            self.pointer(point, false);
         }
     }
 
@@ -344,6 +383,82 @@ mod tests {
         assert_eq!(rig.view.commands.gesture, drag_id);
         assert_eq!(rig.view.commands.active, 0);
         assert!(!rig.view.commands.motion);
+    }
+
+    #[test]
+    fn output_size_is_a_validated_pair_and_keeps_actual_preview_pixels_separate() {
+        let mut rig = Rig::new(1440, 860, 2.0);
+        rig.show_scene_inspector();
+        let width = rig.widget(Role::TextInput, "Output width").unwrap();
+        let height = rig.widget(Role::TextInput, "Output height").unwrap();
+        assert!(width.x1 + 1.0 < height.x0 && height.x1 <= 720.0);
+        assert!(width.x1 - width.x0 >= 60.0 && height.x1 - height.x0 >= 60.0);
+
+        rig.replace_text("Output width", "8192");
+        assert_eq!(rig.output_size(), (800, 600));
+        assert_ne!(rig.view.commands.active, 0);
+        assert_eq!(rig.view.commands.gesture, 0);
+        rig.shortcut('s', false);
+        assert!(!rig.view.commands.save);
+
+        rig.replace_text("Output height", "2049");
+        rig.ctx.input.push_key(Key::Enter);
+        rig.frame();
+        assert_eq!(rig.output_size(), (800, 600));
+        assert_eq!(rig.view.commands.gesture, 0);
+        assert!(rig.ctx.accessibility().nodes.iter().any(|(_, node)| {
+            node.role() == Role::Label
+                && node.value() == Some("Width × height must be at most 16,777,216 pixels.")
+        }));
+
+        rig.replace_text("Output height", "2048");
+        rig.ctx.input.push_key(Key::Enter);
+        rig.frame();
+        assert_eq!(rig.output_size(), (8192, 2048));
+        assert_ne!(rig.view.commands.gesture, 0);
+        assert_eq!(rig.view.commands.active, 0);
+        assert!(!rig.view.commands.motion && !rig.view.commands.render);
+
+        rig.replace_text("Output width", "853");
+        rig.replace_text("Output height", "479");
+        rig.click(Role::Button, "Apply size");
+        assert_eq!(rig.output_size(), (853, 479));
+        assert_eq!(
+            (rig.view.studio.image_width, rig.view.studio.image_height),
+            (960, 540)
+        );
+        assert!(rig.ctx.accessibility().nodes.iter().any(|(_, node)| {
+            node.role() == Role::Label && node.value() == Some("Preview 960 × 540 px")
+        }));
+    }
+
+    #[test]
+    fn output_presets_respect_loading_and_new_projects_discard_the_previous_draft() {
+        let mut rig = Rig::new(1440, 860, 2.0);
+        rig.show_scene_inspector();
+        rig.replace_text("Output width", "777");
+        rig.view.studio.loading = true;
+        rig.frame();
+        rig.click(Role::Button, "Apply size");
+        assert_eq!(rig.output_size(), (800, 600));
+        assert_eq!(rig.view.commands.gesture, 0);
+        assert_eq!(rig.view.commands.active, 0);
+
+        rig.view.studio.loading = false;
+        rig.view.studio.document += 1;
+        rig.view.studio.output_width = 1281;
+        rig.view.studio.output_height = 721;
+        rig.frame();
+        assert!(rig.ctx.accessibility().nodes.iter().any(|(_, node)| {
+            node.label() == Some("Output width") && node.value() == Some("1281")
+        }));
+        assert!(rig.ctx.accessibility().nodes.iter().any(|(_, node)| {
+            node.label() == Some("Output height") && node.value() == Some("721")
+        }));
+        rig.click(Role::ComboBox, "Output preset");
+        rig.click(Role::ListBoxOption, "1920 × 1080 (Full HD)");
+        assert_eq!(rig.output_size(), (1920, 1080));
+        assert_ne!(rig.view.commands.gesture, 0);
     }
 
     #[test]

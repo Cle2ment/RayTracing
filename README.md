@@ -29,13 +29,14 @@ If the release includes a `PeanutStudio-*-win64.zip` application archive, extrac
 
 1. Drop a static `.glb` or `.gltf` into the window. Keep external buffers and textures in their original folders relative to the model. For neutral studio lighting and softbox reflections, drop [Studio Small 09](/examples/lighting/studio_small_09_1k.hdr) with the model or select **HDR** (**Open HDR** in narrow windows). Without an HDR file, a new session starts with uniform neutral lighting.
 2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate instance**. Select a material slot on the copy and change its base color. The original keeps its material.
-3. Wait for the full preview and press `Ctrl+S`. Save as `camera.peanut` in a new folder. To move the project, copy that folder, including **all** its `assets-*` directories. Reopen the `.peanut` file on its own.
+3. Set the output resolution under **Inspector → Scene → Output**. Choose a preset or enter both dimensions and press **Apply size**. The **Preview** readout shows the pixels rendered in the viewport, not the saved output size. For example, a 3840×2160 project previews at 1280×720 when idle and 640×360 while orbiting.
+4. Wait for the preview to settle and press `Ctrl+S`. Save as `camera.peanut` in a new folder. To move the project, copy that folder, including **all** its `assets-*` directories. Reopen the `.peanut` file on its own.
 
 ![Two instances with different base colors, rendered at 256 samples per pixel](/screenshots/studio-pair.png)
 
 ## Render a saved project
 
-Run from the extracted directory or `build/windows/x64/release`. Use a new output name for each render. The first command uses the saved camera and sampling settings. The second overrides resolution and sampling for this render only.
+Run from the extracted directory or `build/windows/x64/release`. Use a new output name for each render. The first command uses the saved output resolution, camera and sampling settings. The second overrides resolution and sampling for this render only.
 
 ```powershell
 .\peanut.exe render "C:\Scenes\camera.peanut" --output camera.exr --preview camera.png
