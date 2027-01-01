@@ -206,6 +206,95 @@ void MotionWithoutCurrentDocument()
     Publish(schedule);
     Check(!schedule.CanSave(), "A full job without a document must not enable saving");
 }
+
+void ReplacementBurstsKeepSavingBoundToThePresentedVersion()
+{
+    PreviewSchedule schedule;
+    auto presented = Open(schedule);
+    auto lastLoad = presented;
+    for (int burst = 0; burst < 32; ++burst)
+    {
+        const auto now = kNow + burst * 5ms;
+        schedule.Motion(now, false);
+        const auto fast = Start(schedule);
+        Check(fast.fast && fast.version.document == presented.document && fast.version.revision > presented.revision,
+              "Burst motion must target the last presented document");
+        Check(!schedule.Motion(now + 1ms, true) && schedule.CanPublish(),
+              "New motion must queue scene edits without revoking the current fast job");
+
+        const auto discardSuperseded = [&](bool failed)
+        {
+            Check(!schedule.CanPublish() && !schedule.Start() && schedule.Loading() && !schedule.CanSave() &&
+                      schedule.Presented() == presented,
+                  "Superseded work must not be publishable, release its slot early, or change the presented version");
+            if (failed)
+                Check(!schedule.Failed(), "A superseded failure must not clear the newer load");
+            else
+                schedule.Complete(false);
+            Check(schedule.Busy() && schedule.Loading() && !schedule.CanSave() && schedule.Presented() == presented,
+                  "Draining a stale result must leave the replacement queued and the presented version intact");
+        };
+
+        Check(schedule.Load(true), "The first replacement must stop the active fast job");
+        discardSuperseded(burst % 2 == 0);
+        auto candidate = Start(schedule);
+        Check(candidate.version.document > lastLoad.document && candidate.version.revision > fast.version.revision,
+              "A new burst must not reuse even a rejected load identity or the fast revision");
+
+        for (int replacement = 0; replacement < 3; ++replacement)
+        {
+            const bool motion = (burst + replacement) % 2 == 0;
+            Check(motion ? schedule.Motion(now + (replacement + 2) * 1ms, false) : schedule.Request(false),
+                  "Input during a load must supersede the active revision");
+            discardSuperseded(motion);
+            const auto updated = Start(schedule);
+            Check(!updated.fast && updated.version.document == candidate.version.document &&
+                      updated.version.revision > candidate.version.revision,
+                  "Input during a load must keep its identity but render a fresh full revision");
+
+            Check(schedule.Load(true), "Replacing the updated load must revoke its result");
+            discardSuperseded(!motion);
+            candidate = Start(schedule);
+            Check(candidate.version.document > updated.version.document &&
+                      candidate.version.revision > updated.version.revision,
+                  "Each replacement must advance both the document identity and the revision");
+        }
+
+        lastLoad = candidate.version;
+        Check(!candidate.fast && schedule.CanPublish() && !schedule.CanSave() && schedule.Presented() == presented,
+              "Only the latest full candidate can publish, and starting it must not change the presented version");
+        if (burst % 2 != 0)
+        {
+            Publish(schedule);
+            presented = lastLoad;
+        }
+        else
+        {
+            Check(schedule.Failed() && !schedule.Loading() && !schedule.CanSave() && schedule.Presented() == presented,
+                  "Rejecting the latest load must keep the previous version without enabling a stale save");
+            auto replay = Start(schedule);
+            Check(!replay.fast && replay.sceneChanged && replay.version.document == presented.document &&
+                      replay.version.revision > lastLoad.revision,
+                  "Rollback must replay the queued motion edits on the previous document at a fresh revision");
+            if (burst % 4 == 2)
+            {
+                Check(!schedule.Failed() && !schedule.Busy() && !schedule.CanSave() &&
+                          schedule.Presented() == presented,
+                      "A failed replay must neither publish its revision nor allow stale saving");
+                Check(!schedule.Request(false), "Retrying an idle preview must not cancel work");
+                const auto retry = Start(schedule);
+                Check(!retry.fast && retry.sceneChanged && retry.version.document == presented.document &&
+                          retry.version.revision > replay.version.revision,
+                      "A retry after replay failure must retain edits and advance the previous document's revision");
+                replay = retry;
+            }
+            Publish(schedule);
+            presented = replay.version;
+        }
+        Check(!schedule.Busy() && !schedule.Loading() && schedule.CanSave() && schedule.Presented() == presented,
+              "Saving must recover only for the document and revision that were published together");
+    }
+}
 }
 
 int main()
@@ -217,6 +306,7 @@ int main()
         CurrentFailures();
         LoadsSupersedeAndRollBack();
         MotionWithoutCurrentDocument();
+        ReplacementBurstsKeepSavingBoundToThePresentedVersion();
         std::cout << "Preview schedule checks passed\n";
     }
     catch (const std::exception& error)
