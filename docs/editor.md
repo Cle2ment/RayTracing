@@ -11,7 +11,19 @@
 - 从源码构建时，在仓库根目录运行 `.\scripts\Setup.bat`，然后 `xmake run`。所需 SDK 和工具链见[构建说明](../README.md#build-from-source)。
 - 仅重建编辑器用 `xmake build peanut-editor`。需要手工检查两种配置时运行 `.\scripts\Verify.ps1`；关闭 Debug 窗口后才会继续 Release。
 
-程序也接受启动参数。以下命令生成双实例样本，输出目录应专用于测试：
+### 摄影棚光照
+
+将模型和 [Studio Small 09](../examples/lighting/studio_small_09_1k.hdr) 一起拖入窗口，或用 **Open HDR** 切换光照。也可以从仓库根目录启动。例如，将 [A Beautiful Game](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/ABeautifulGame) 的 GLB 另存为 `build/models/ABeautifulGame.glb` 后运行：
+
+```powershell
+.\build\windows\x64\release\peanut-editor.exe build/models/ABeautifulGame.glb examples/lighting/studio_small_09_1k.hdr
+```
+
+这张实拍 HDRI 来自 Sergej Majboroda 的 [Studio Small 09](https://polyhaven.com/a/studio_small_09)，按 [CC0](https://polyhaven.com/license) 分发。仓库保留 [Poly Haven 的 1K Radiance 原图](https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr)（1024×512），无需联网。用 `Get-FileHash examples/lighting/studio_small_09_1k.hdr` 核对 SHA-256：`e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45`。
+
+### 双实例测试
+
+以下命令生成双实例样本，输出目录应专用于测试。这里的 `environment.hdr` 带有用于检查采样方向的彩色亮点，不用于判断模型本色。
 
 ```powershell
 uv run --frozen --project scripts/golden python -B test/fixtures/instanced-scene/generate.py build/editor-fixture

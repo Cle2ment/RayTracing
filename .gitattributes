@@ -28,4 +28,5 @@ docs/**         linguist-documentation
 
 # ── Misc ──
 *.embed binary
+*.hdr   binary
 .vscode/** linguist-vendored
