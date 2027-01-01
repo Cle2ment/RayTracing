@@ -146,28 +146,22 @@ fn read_primitive(
             accessor.count() == count,
             "{label}: count does not match POSITION"
         );
-        check_layout(&accessor, buffers, Target::ArrayBuffer).with_context(|| label.clone())?;
+        let (bytes, stride) =
+            check_layout(&accessor, buffers, Target::ArrayBuffer).with_context(|| label.clone())?;
+        // Ignored attributes still have to be valid. Normalized integers are
+        // finite by construction; avoid expanding every component to f32.
+        let (name, note) = match semantic {
+            Semantic::Colors(_) => ("COLOR_n", 3),
+            Semantic::TexCoords(set) if set != 0 => ("TEXCOORD_n", 4),
+            _ => continue,
+        };
+        if float {
+            check_discarded_floats(bytes, accessor.size(), stride, name)?;
+        }
+        notes[note] = true;
     }
 
     let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(AsRef::as_ref));
-    // Even discarded attributes are checked for malformed float data.
-    for (semantic, _) in primitive.attributes() {
-        match semantic {
-            Semantic::Colors(set) => {
-                let values = reader.read_colors(set).context("could not read COLOR_n")?;
-                check_finite(values.into_rgba_f32(), count, "COLOR_n", |_| Ok(()))?;
-                notes[3] = true;
-            }
-            Semantic::TexCoords(set) if set != 0 => {
-                let values = reader
-                    .read_tex_coords(set)
-                    .context("could not read TEXCOORD_n")?;
-                check_finite(values.into_f32(), count, "TEXCOORD_n", |_| Ok(()))?;
-                notes[4] = true;
-            }
-            _ => {}
-        }
-    }
     output.positions.try_reserve(count)?;
     let positions = reader.read_positions().context("could not read POSITION")?;
     check_finite(positions, count, "POSITION", |position| {
@@ -238,11 +232,11 @@ fn read_primitive(
     Ok(())
 }
 
-fn check_layout(
+fn check_layout<'a>(
     accessor: &gltf::Accessor<'_>,
-    buffers: &[impl AsRef<[u8]>],
+    buffers: &'a [impl AsRef<[u8]>],
     target: Target,
-) -> Result<()> {
+) -> Result<(&'a [u8], usize)> {
     ensure!(
         accessor.sparse().is_none(),
         "sparse accessors are unsupported"
@@ -302,6 +296,32 @@ fn check_layout(
         view_end <= parent.length() && view_end <= data.len(),
         "bufferView extends beyond declared or actual buffer data"
     );
+    Ok((&data[absolute..view.offset() + end], stride))
+}
+
+// Only inspect the attribute itself, never padding or adjacent vertex fields.
+fn check_discarded_floats(bytes: &[u8], element: usize, stride: usize, label: &str) -> Result<()> {
+    if stride == element {
+        if let Some(i) = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .position(|&word| !f32::from_le_bytes(word).is_finite())
+        {
+            bail!("{label}[{}] is not finite", i / (element / 4));
+        }
+    } else {
+        for (i, record) in bytes.chunks(stride).enumerate() {
+            ensure!(
+                record[..element]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&word| f32::from_le_bytes(word).is_finite()),
+                "{label}[{i}] is not finite"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -539,6 +559,108 @@ mod tests {
             message.contains(expected),
             "{message:?} did not contain {expected:?}"
         );
+    }
+
+    fn with_discarded_attribute(
+        semantic: &str,
+        data: &[u8],
+        mut accessor: Value,
+        stride: Option<usize>,
+    ) -> (Value, Vec<u8>) {
+        let (mut doc, mut bytes) = triangle_document();
+        let mut view = json!({"buffer": 0, "byteOffset": bytes.len(), "byteLength": data.len()});
+        if let Some(stride) = stride {
+            view["byteStride"] = json!(stride);
+        }
+        bytes.extend_from_slice(data);
+        doc["buffers"][0]["byteLength"] = json!(bytes.len());
+        doc["bufferViews"].as_array_mut().unwrap().push(view);
+        accessor["bufferView"] = json!(1);
+        accessor["count"] = json!(3);
+        doc["accessors"].as_array_mut().unwrap().push(accessor);
+        doc["meshes"][0]["primitives"][0]["attributes"][semantic] = json!(1);
+        (doc, bytes)
+    }
+
+    #[test]
+    fn rejects_nonfinite_last_components_of_packed_discarded_colors() {
+        for (semantic, shape, components) in [("COLOR_0", "VEC3", 3), ("COLOR_1", "VEC4", 4)] {
+            for invalid in [f32::NAN, f32::INFINITY] {
+                let mut values = vec![0.5_f32; 3 * components];
+                values[2 * components - 1] = invalid; // Last component of record 1.
+                let data: Vec<_> = values.into_iter().flat_map(f32::to_le_bytes).collect();
+                let (doc, bytes) = with_discarded_attribute(
+                    semantic,
+                    &data,
+                    json!({"componentType": 5126, "type": shape}),
+                    None,
+                );
+                assert_rejected(doc, bytes, "COLOR_n[1] is not finite");
+            }
+        }
+    }
+
+    #[test]
+    fn validates_strided_discarded_texcoords_without_reading_padding() -> Result<()> {
+        // A four-byte accessor offset and padding between records, but no trailing padding.
+        let data: Vec<_> = [f32::NAN, 0.0, 0.0, f32::NAN, 1.0, 0.0, f32::NAN, 0.0, 1.0]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let (doc, mut bytes) = with_discarded_attribute(
+            "TEXCOORD_1",
+            &data,
+            json!({"byteOffset": 4, "componentType": 5126, "type": "VEC2"}),
+            Some(12),
+        );
+        let (mesh, warnings) = decode(doc.clone(), bytes.clone())?;
+        assert!(mesh.primitives[0].uvs.is_none());
+        let (base_doc, base_bytes) = triangle_document();
+        let (_, mut expected) = decode(base_doc, base_bytes)?;
+        expected.push("mesh 0: TEXCOORD_n above set 0 is ignored for applicable primitives".into());
+        assert_eq!(warnings, expected);
+
+        let last_component = bytes.len() - 4;
+        bytes[last_component..].copy_from_slice(&f32::NEG_INFINITY.to_le_bytes());
+        assert_rejected(doc, bytes, "TEXCOORD_n[2] is not finite");
+        Ok(())
+    }
+
+    #[test]
+    fn validates_discarded_normalized_integer_layout_and_length() -> Result<()> {
+        for (semantic, shape, component_type) in
+            [("COLOR_0", "VEC4", 5121), ("TEXCOORD_1", "VEC2", 5123)]
+        {
+            let (doc, mut bytes) = with_discarded_attribute(
+                semantic,
+                &[0xff; 12],
+                json!({"componentType": component_type, "type": shape, "normalized": true}),
+                None,
+            );
+            decode(doc.clone(), bytes.clone())?;
+
+            let mut misaligned = doc.clone();
+            misaligned["accessors"][1]["byteOffset"] = json!(2);
+            assert_rejected(
+                misaligned,
+                bytes.clone(),
+                &format!("{semantic}: vertex attribute elements must be 4-byte aligned"),
+            );
+            let mut short_count = doc.clone();
+            short_count["accessors"][1]["count"] = json!(2);
+            assert_rejected(
+                short_count,
+                bytes.clone(),
+                &format!("{semantic}: count does not match POSITION"),
+            );
+            bytes.pop();
+            assert_rejected(
+                doc,
+                bytes,
+                &format!("{semantic}: bufferView extends beyond declared or actual buffer data"),
+            );
+        }
+        Ok(())
     }
 
     #[test]
