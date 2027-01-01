@@ -789,6 +789,44 @@ fn compile_editor_cache_bypasses_external_dependencies() -> Result<()> {
 }
 
 #[test]
+fn editor_cache_rechecks_external_texture_after_replacement_and_damage() -> Result<()> {
+    let temp = Temp::new()?;
+    let mut doc = document()?;
+    doc["images"][0]["uri"] = json!("albedo.png");
+    let input = temp.input("source.gltf", &doc)?;
+    let texture = temp.0.join("albedo.png");
+    let dir = temp.0.join("cache");
+    let mut previous = None;
+    for (name, red) in [("initial", 17), ("replaced", 200)] {
+        let bytes = uri_bytes(&json!(png(&[red, 52, 86, 255], ExtendedColorType::Rgba8)?))?;
+        fs::write(&texture, &bytes)?;
+        let output = temp.0.join(name).with_extension("rayscene");
+        let deps = output.with_extension("deps");
+        let run = cached_compile(&input, &output, &deps, &dir).output()?;
+        assert!(run.status.success(), "{run:?}");
+        cache_message(&run, "cache bypass: external dependencies");
+        assert_eq!(
+            fs::read(deps)?,
+            expected_deps(&[("", &fs::read(&input)?), ("albedo.png", &bytes)])
+        );
+        let packet = fs::read(output)?;
+        if let Some(old) = previous {
+            assert_ne!(packet, old);
+        }
+        previous = Some(packet);
+    }
+
+    fs::write(texture, b"broken")?;
+    let output = temp.0.join("damaged.rayscene");
+    let deps = output.with_extension("deps");
+    let run = cached_compile(&input, &output, &deps, &dir).output()?;
+    assert!(!run.status.success());
+    cache_message(&run, "image 0");
+    assert!(!output.exists() && !deps.exists() && !dir.exists());
+    Ok(())
+}
+
+#[test]
 fn compile_editor_cache_rejects_corruption_and_recompiles() -> Result<()> {
     let temp = Temp::new()?;
     let input = temp.input("source.gltf", &document()?)?;
