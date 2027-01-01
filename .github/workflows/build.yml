@@ -113,7 +113,7 @@ jobs:
           $mode = $env:CONFIGURATION
           if ($mode -eq 'release') {
             ./scripts/Package-Studio.ps1 -Destination build/studio
-            ./scripts/Test-StudioPackage.ps1 -Directory build/studio -ExpectedCommit $env:GITHUB_SHA
+            ./test/studio/ReleaseArchiveTests.ps1 -Directory build/studio -ExpectedCommit $env:GITHUB_SHA
             $info = Get-Content -LiteralPath build/studio/build-info.txt -Raw | ConvertFrom-StringData
             if ($info.pn_sphere_zig -cne 'True') {
               throw 'The release package must include Zig SIMD for the sphere demo'

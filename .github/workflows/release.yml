@@ -114,14 +114,10 @@ jobs:
         id: package
         shell: pwsh
         run: |
-          ./scripts/Test-StudioPackage.ps1 -Directory package -ExpectedCommit $env:SOURCE_SHA
           $zip = "PeanutStudio-${{ steps.version.outputs.version }}-win64.zip"
-          Compress-Archive -Path package/* -DestinationPath $zip
-          $unpacked = Join-Path $env:RUNNER_TEMP 'studio-release-check'
-          Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
-          ./scripts/Test-StudioPackage.ps1 -Directory $unpacked -ExpectedCommit $env:SOURCE_SHA
+          $result = ./scripts/New-StudioArchive.ps1 -Directory package -ExpectedCommit $env:SOURCE_SHA -Destination $zip
           "archive=$zip" >> $env:GITHUB_OUTPUT
-          "sha256=$((Get-FileHash -LiteralPath $zip).Hash)" >> $env:GITHUB_OUTPUT
+          "sha256=$($result.SHA256)" >> $env:GITHUB_OUTPUT
 
       # Reserve the tag at the validated revision. An existing tag (even from
       # another publisher) fails closed; never move a tag or replace a release.
