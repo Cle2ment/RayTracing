@@ -27,7 +27,7 @@ Download `PeanutStudio-camera-example.zip` from [Releases](https://github.com/Cl
 
 If the release includes a `PeanutStudio-*-win64.zip` application archive, extract it in full and launch `peanut-editor.exe`. Otherwise, follow the build instructions below. Keep the asset compiler, `Probe.ptx`, DLLs and licenses together. You need Windows x64, NVIDIA RTX, a driver compatible with CUDA 13.5 and OptiX 9.1, and the Vulkan runtime. Running the package does not require the build tools.
 
-1. Drop a static `.glb` or `.gltf` into the window, optionally with one `.hdr`. Keep external buffers and textures beside the model in their original folders. Without an HDR file, a new session starts with neutral lighting.
+1. Drop a static `.glb` or `.gltf` into the window. Keep external buffers and textures in their original folders relative to the model. For neutral studio lighting and softbox reflections, drop [Studio Small 09](/examples/lighting/studio_small_09_1k.hdr) with the model or select **HDR** (**Open HDR** in narrow windows). Without an HDR file, a new session starts with uniform neutral lighting.
 2. Right-drag to orbit in **Auto frame** and scroll to zoom. Click the model, then choose **Inspector → Object → Duplicate instance**. Select a material slot on the copy and change its base color. The original keeps its material.
 3. Wait for the full preview and press `Ctrl+S`. Save as `camera.peanut` in a new folder. To move the project, copy that folder, including **all** its `assets-*` directories. Reopen the `.peanut` file on its own.
 
