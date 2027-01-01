@@ -29,6 +29,7 @@ function target_end() end
 function rule(name) end
 function rule_end() end
 function set_kind(kind) end
+function set_policy(name, value) end
 function set_basename(name) end
 function set_languages(...) end
 function add_requires(...) end
@@ -37,6 +38,7 @@ function add_packages(...) end
 function add_files(...) end
 function add_includedirs(...) end
 function add_links(...) end
+function add_syslinks(...) end
 function add_linkdirs(...) end
 function add_defines(...) end
 function add_deps(...) end
@@ -65,12 +67,19 @@ function os.iorunv(program, argv) end
 function os.execv(program, argv, options) end
 ---@return string
 function os.projectdir() end
+---@return string
+function os.scriptdir() end
 function os.mkdir(directory) end
 function os.tryrm(filename) end
 ---@param options? table
 function os.cp(source, destination, options) end
 ---@return number
 function os.mtime(filename) end
+---@param s string
+---@param delimiter string
+---@param options? { plain?: boolean, strict?: boolean, limit?: integer }
+---@return string[]
+function string.split(s, delimiter, options) end
 ---@return table
 function table.join(...) end
 function table.join2(destination, ...) end

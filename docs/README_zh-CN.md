@@ -28,7 +28,7 @@ Peanut Studio 是一款面向 NVIDIA RTX 的 Windows 编辑器和路径追踪器
 如果发布包中包含 `PeanutStudio-*-win64.zip` 应用程序压缩包，请完整解压并启动 `peanut-editor.exe`。否则，请按照下方的构建说明操作。请将资源编译器、`Probe.ptx`、DLL 和许可证文件放在一起。你需要 Windows x64、NVIDIA RTX、与 CUDA 13.5 和 OptiX 9.1 兼容的驱动程序，以及 Vulkan 运行时。运行该软件包不需要构建工具。
 
 1. 将静态 `.glb` 或 `.gltf` 拖入窗口，可选地附带一个 `.hdr`。请将外部缓冲区和纹理与其原始文件夹一起放在模型旁边。如果没有 HDR 文件，新会话将以中性光照启动。
-2. 在 **Auto frame** 模式下右键拖动以环绕，滚动以缩放。单击模型，然后选择 **Inspector → Object → Duplicate**。在副本上选择一个材质槽并更改其基础颜色。原始对象保留其材质。
+2. 在 **Auto frame** 模式下右键拖动以环绕，滚动以缩放。单击模型，然后选择 **Inspector → Object → Duplicate instance**。在副本上选择一个材质槽并更改其基础颜色。原始对象保留其材质。
 3. 等待完整预览后按 `Ctrl+S`。将其另存为新文件夹中的 `camera.peanut`。要移动项目，请复制该文件夹，包括其**所有** `assets-*` 目录。然后单独重新打开该 `.peanut` 文件。
 
 ![两个具有不同基础颜色的实例，以每像素 256 个采样渲染](/screenshots/studio-pair.png)
@@ -46,13 +46,13 @@ EXR 在曝光和降噪之前存储线性 RGB。PNG 应用曝光、Reinhard 色�
 
 ## 从源代码构建
 
-安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools、Windows SDK，以及通过 rustup 安装的 Rust stable。资源编译器是一个使用 Cargo 及其锁文件构建的独立 CPU 工具。
+安装 [Xmake](https://xmake.io/) 3.1.3 或更高版本、支持 C++23 的 MSVC Build Tools、Windows SDK，以及通过 rustup 安装的 Rust stable。资源编译器是一个使用 Cargo 及其锁文件构建的独立 CPU 工具。编辑器与球体示例共用由 Rust stable 构建的 [CPUI 前端](/src/ui/Cargo.toml)。合成着色器由 Vulkan SDK 的 `glslc` 编译。
 
 CI 构建使用 CUDA Toolkit 13.5.0（`CUDA_PATH`）、[OptiX 9.1 头文件](https://github.com/NVIDIA/optix-dev/tree/v9.1.0)（`OptiX_ROOT` 指向包含 `include` 的目录）和 [Vulkan SDK](https://vulkan.lunarg.com/) 1.4.370.0（`VULKAN_SDK`）。GUI 需要支持动态渲染和 synchronization2 的 Vulkan 1.3 驱动程序。
 
 源代码发布包不包含驱动程序或开发者 SDK。请根据各自的许可证从供应商处获取。
 
-按下文所示递归克隆。GitHub 的源代码归档不包含 Peanut 和 Dear ImGui 子模块。
+按下文所示递归克隆。GitHub 的源代码归档不包含 Peanut 子模块。
 
 ```powershell
 git clone --recursive https://github.com/Cle2ment/PeanutStudio.git
@@ -63,7 +63,7 @@ xmake run
 
 `Setup.bat` 会初始化缺失的子模块，要求安装 CUDA，并以 Release 模式构建 Studio 和 CLI。`xmake build` 和 `xmake run` 默认使用 `peanut-editor`。要仅重新构建 CLI，请使用 `xmake build peanut-cli`。重新构建前请关闭正在运行的程序。
 
-[Xmake](/xmake/options.lua) 从 xrepo 获取 GLM、GLFW、stb 和 Catch2 测试框架。不需要根目录下的 `vendor/` 目录。请将 [Peanut](https://github.com/Cle2ment/Peanut) 保持在 Studio 记录的提交，并将 `Peanut/vendor/imgui` 保持在 Peanut 记录的提交。
+[Xmake](/xmake/options.lua) 从 xrepo 获取 GLM、GLFW、stb 和 Catch2 测试框架。不需要根目录下的 `vendor/` 目录。请将 [Peanut](https://github.com/Cle2ment/Peanut) 保持在 Studio 记录的提交。
 
 更改 SDK 后，运行 `xmake f -c -m release --rt_cuda=on -y` 并重新构建。Xmake 会为 clangd 刷新 `compile_commands.json`。
 

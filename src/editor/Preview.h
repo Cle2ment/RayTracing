@@ -1,7 +1,8 @@
 #pragma once
 
 #include "../project/ProjectScene.h"
-#include "../rtx/Offline.h"
+#include "../rtx/Frame.h"
+#include "../rtx/TraceSession.h"
 #include "DisplayTargets.h"
 #include "PreviewSchedule.h"
 

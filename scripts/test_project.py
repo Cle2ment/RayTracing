@@ -9,8 +9,11 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from test_environment import HDR_HEADER
 from test_render import colors, command, fixture, preview, read_exr, rejection, success
+
+ROOT = Path(__file__).resolve().parents[1]
+STUDIO_HDR = ROOT / "examples/lighting/studio_small_09_1k.hdr"
+STUDIO_SHA256 = "e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45"
 
 
 def model(directory: Path) -> Path:
@@ -122,8 +125,14 @@ def check_aovs(scene: Path, planes: dict[str, np.ndarray]) -> None:
 def verify(editor: Path, cli: Path, root: Path) -> None:
     source = root / "模型"
     source.mkdir()
+    sky = STUDIO_HDR.read_bytes()
+    digest = hashlib.sha256(sky).hexdigest()
+    if digest != STUDIO_SHA256:
+        raise ValueError(
+            f"{STUDIO_HDR}: expected SHA-256 {STUDIO_SHA256}, got {digest}"
+        )
     hdr = source / "棚拍.hdr"
-    hdr.write_bytes(HDR_HEADER + b"-Y 2 +X 4\n" + bytes((128, 64, 16, 130)) * 8)
+    hdr.write_bytes(sky)
     home = root / "工作 室"
     home.mkdir()
     original = model(source)

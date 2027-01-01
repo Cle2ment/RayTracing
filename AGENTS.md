@@ -8,12 +8,13 @@
 - `xmake build` / `xmake run` 的唯一默认目标是 [Peanut Studio](docs/editor.md)（`peanut-editor`）。[CLI](docs/rtx-diagnostics.md) 用 `xmake build peanut-cli` 构建，产物为 `peanut.exe`。两者共用 `peanut-project`、`peanut-rtx`、`Probe.ptx`、相机和线性渲染路径，支持 HDR 环境与发光三角形。RTX 失败须报告，不能回退到球体示例。
 - 旧球体示例用 `xmake build peanut-spheres` / `xmake run peanut-spheres`。只做 CPU 检查时显式选择目标，例如 `xmake f -m debug --rt_cuda=off -y` 后运行 `xmake build peanut-spheres-check`、`xmake run peanut-spheres-check`。Xmake 会保留配置，检查后恢复 `xmake f -m release --rt_cuda=detect -y`。
 - GLM、GLFW、stb、Catch2 由 xrepo 管理。修改编译参数或 SDK 后重新构建目标，让 `xmake/clangd.lua` 刷新根目录的 `compile_commands.json`。不要把本机路径写进 `.clangd`，生成的头文件、PTX 和对象文件留在构建目录。
-- Peanut 是独立维护的框架，可修改其通用能力。Studio 的编辑器、命令行、工程读写和 RTX 渲染分别在 `src/editor/`、`src/cli/`、`src/project/` 和 `src/rtx/`；与球体示例共用的 GPU 互操作和降噪代码在 `src/gpu/`。发布主仓 gitlink 前确认 Peanut 提交在远端可达。ImGui 固定到 Peanut 记录的提交；不要给 `git submodule update` 加 `--remote`，也不要改第三方源码。
+- Peanut 是独立维护的框架，可修改其通用能力。Studio 的编辑器、命令行、工程读写和 RTX 渲染分别在 `src/editor/`、`src/cli/`、`src/project/` 和 `src/rtx/`；与球体示例共用的 GPU 互操作和降噪代码在 `src/gpu/`。发布主仓 gitlink 前确认 Peanut 提交在远端可达。不要给 `git submodule update` 加 `--remote`，也不要改第三方源码。
 
 ## Studio：按改动选择验证
 
 - 资产：Rust stable [peanut-assets](tools/peanut-assets/README.md) 是独立 CPU 进程。核对[快照格式](docs/scene-packet.md)和 `PNDEPS01` 清单。`.rayscene` 是渲染快照，不是工程；`compile-editor` 还要保留层级。
 - 工程与历史：参照[工程格式和恢复](docs/studio-project.md)。`Workspace` 持有轻量编辑状态，`History` 不复制网格或纹理。实例副本与原始来源同父，稳定 ID 不复用为设备索引。保存须绑定已呈现修订，重关联确认须绑定工程版本与实际观察到的资产摘要。用 `peanut-project-check` 验证迁移、冲突和回滚。
+- 界面：Studio 和球体示例共用 `src/ui/` 的 CPUI 前端。变更 CXX 契约后构建两个窗口目标，并运行 `cargo +stable test --locked --manifest-path src/ui/Cargo.toml`。生成头文件留在构建目录。
 - 输入与布局：用 `peanut-workspace-check` 测边界，用 `peanut-editor-check` 测真实投影。右拖应让近侧表面随指针移动。顶行优先，显示与拾取共用图像矩形。区分原始坐标锚点、自动构图框和手动视角的冻结基准；复制不能移动已手调的镜头。
 - 显示：用 `peanut-display-check` 测真实 GPU。`Display` 必须比 `Preview` 活得久。当前线性帧只读，后台写另一槽。校验文档身份和修订、成功提交显示后，才能一起替换文档、画面和拾取数据。曝光、降噪和传输方式不改变采样。
 - 互操作：仅能力不兼容时允许明示回读；CUDA、OptiX 和 Vulkan 错误须检查并报告。资源在途时不得释放，CUDA 和 Vulkan 各自的同步证据不能互相替代。分配或销毁 `VkCUDAInterop` 前确保无在途访问，使用 `OptiXDenoiser` 前先初始化并检查 `IsValid()`。
@@ -25,7 +26,7 @@
 
 球体示例的源码、单测和无窗口工具在 `examples/spheres/`，Studio 测试在 `test/studio/`。以下规则只适用于球体示例：
 
-- `SphereApp.cpp` 负责场景和 ImGui；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
+- `SphereApp.cpp` 负责场景和 CPUI 命令适配；`Renderer` 通过 `IRenderBackend` 调度。修改球体或材质后递增 `Scene::Version`，使 BVH 和设备上传失效，并重置累积。相机平移与射线方向改变分开处理。
 - `CUDABackend` 管理互操作，`CUDASession` 负责场景上传、计算和回读。遵守 `OutputDelivered()` 和外部输出状态，不能假定主机输出缓冲可用。GPU 失败时丢弃失败帧，由 `Renderer` 重新从 CPU 首样本开始。`peanut-spheres-readback` 测严格 GPU 路径，不能回退。
 - 球体 CPU 路径用 `--rt_sphere_simd=detect` 探测 Zig，`zig` 强制编入 `PN_SPHERE_ZIG`，`cpp` 只构建并行 C++。运行 Zig 内核需要 AVX2 和 FMA；验证时给 `peanut-spheres-golden` 加 `--require-simd` 排除回退。不同后端的 Golden 基准不可混用。
 - `CUDARenderer.h` 的 `GPUPacked*` 和 `CUDATypes.cuh` 的 `GPU*` 结构必须同时更新，保留布局断言。球体 20 字节、材质 36 字节、`float3` 12 字节，对齐均为 4 字节；BVH 节点也要逐字段匹配。

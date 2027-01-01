@@ -63,7 +63,7 @@ peanut_build = {
     optix = cuda and optix_headers(),
     vulkan_sdk = path.absolute(os.getenv("VULKAN_SDK") or ".", root),
     peanut_ready = os.isfile(path.join(root, "Peanut/Peanut/src/Peanut/Application.cpp"))
-        and os.isfile(path.join(root, "Peanut/vendor/imgui/imgui.cpp")),
+        and os.isfile(path.join(root, "Peanut/xmake/compositor.lua")),
     sphere_simd = sphere_simd(),
 }
 

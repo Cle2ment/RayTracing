@@ -76,7 +76,7 @@ jobs:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-          key: cargo-v1-${{ runner.os }}-${{ hashFiles('tools/peanut-assets/Cargo.lock') }}
+          key: cargo-v1-${{ runner.os }}-${{ hashFiles('tools/peanut-assets/Cargo.lock', 'src/ui/Cargo.lock') }}
 
       # ── Build ──
       - &setup-msvc
@@ -106,6 +106,16 @@ jobs:
           $addedPaths = @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $oldPath } | Select-Object -Unique)
           [array]::Reverse($addedPaths)
           if ($addedPaths.Count) { $addedPaths >> $env:GITHUB_PATH }
+
+      - name: Check the CPUI frontend without a window
+        if: env.CONFIGURATION == 'release'
+        working-directory: src/ui
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable fmt --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked
 
       - name: Build Studio, CLI, device code and the sphere demo
         shell: pwsh

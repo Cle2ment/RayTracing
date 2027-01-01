@@ -2,6 +2,7 @@
 #include "../../src/editor/Editor.h"
 
 #include <Peanut/Application.h>
+#include <WindowUI.h>
 #include <Windows.h>
 #include <ShlObj.h>
 #ifndef GLFW_INCLUDE_NONE
@@ -50,6 +51,73 @@ std::string Utf8Filename(const fs::path& file)
 {
     const auto utf8 = file.filename().u8string();
     return {reinterpret_cast<const char*>(utf8.data()), utf8.size()};
+}
+
+// Drive the registered callbacks without moving the user's pointer. A press
+// and a later move can arrive in a single event poll, even across panels.
+void CheckPressPosition(Peanut::Application& app)
+{
+    auto* window = app.GetWindowHandle();
+    peanut_ui::WindowUI ui(app);
+    const auto focus = glfwSetWindowFocusCallback(window, nullptr);
+    const auto cursor = glfwSetCursorPosCallback(window, nullptr);
+    const auto mouse = glfwSetMouseButtonCallback(window, nullptr);
+    Check(focus && cursor && mouse, "Missing CPUI input callbacks");
+    focus(window, GLFW_TRUE);
+
+    int width{}, height{};
+    glfwGetWindowSize(window, &width, &height);
+    Check(width > 0 && height > 0, "Empty window in press test");
+    for (int button : {GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT})
+    {
+        cursor(window, width * 0.75, height * 0.25);
+        mouse(window, button, GLFW_PRESS, 0);
+        cursor(window, width * 0.25, height * 0.75);
+        const auto& press = ui.Begin();
+        Check((button == GLFW_MOUSE_BUTTON_LEFT ? press.pressed : press.right_pressed) &&
+                  press.x == press.width * 0.75f && press.y == press.height * 0.25f,
+              "CPUI press followed a later cursor event");
+        mouse(window, button, GLFW_RELEASE, 0);
+        const auto& release = ui.Begin();
+        Check(button == GLFW_MOUSE_BUTTON_LEFT ? release.released : release.right_released, "Lost CPUI button release");
+    }
+    std::cout << "cpui_press_position=passed\n";
+}
+
+// Exercise the real window loop after the drop has published both the document
+// and its GPU image. Include a resize while the old overlay can still be in use.
+void DrawDroppedScene(Peanut::Application& app)
+{
+    struct Resize final : Peanut::Layer
+    {
+        void OnUpdate(float) override
+        {
+            auto& app = Peanut::Application::Get();
+            if (frames == 2)
+                glfwSetWindowSize(app.GetWindowHandle(), 1024, 700);
+            if (frames >= 5)
+                app.Close();
+        }
+
+        void OnUIRender() override
+        {
+            int width{}, height{};
+            glfwGetFramebufferSize(Peanut::Application::Get().GetWindowHandle(), &width, &height);
+            Check(width > 0 && height > 0, "Empty CPUI framebuffer after drop");
+            if (!frames)
+                firstWidth = width;
+            resized |= width != firstWidth;
+            ++frames;
+        }
+
+        int frames{}, firstWidth{};
+        bool resized{};
+    };
+    auto probe = std::make_shared<Resize>();
+    app.PushLayer(probe);
+    app.Run();
+    Check(probe->frames >= 5 && probe->resized, "CPUI window did not render through a resize");
+    std::cout << "cpui_frames=" << probe->frames << " resize=passed\n";
 }
 
 void SendDrop(HWND window, const std::wstring& names)
@@ -139,8 +207,8 @@ void CheckDrop(Peanut::Application& app, std::span<const fs::path> files, std::s
           "Drop must target the application's window on its owning thread");
     glfwHideWindow(glfwWindow);
     Check(!IsWindowVisible(window), "Drop test window is still visible");
-    auto layer = AttachEditor(app, {}, {}, true);
-    Check(static_cast<bool>(layer), "Cannot attach the editor for the drop test");
+    CheckPressPosition(app);
+    auto& layer = AttachEditor(app, {}, {}, true);
 
     Check(Clock::now() < deadline, "Timed out preparing the drop test");
     SendDrop(window, names);
@@ -153,7 +221,7 @@ void CheckDrop(Peanut::Application& app, std::span<const fs::path> files, std::s
         {
             // Only the main-thread Editor writes these C++ stdout lines; the render worker uses C stderr.
             Capture capture(output.rdbuf());
-            layer->OnUpdate(0.f);
+            layer.OnUpdate(0.f);
         }
         Check(Clock::now() < deadline, "Timed out waiting for dropped files to present");
         const auto text = output.str();
@@ -172,6 +240,7 @@ void CheckDrop(Peanut::Application& app, std::span<const fs::path> files, std::s
             {
                 Check(digestSeen, "Dropped document was presented without its linear digest");
                 Check(sky.empty() || entry.ends_with(", sky=" + sky), "Drop did not load the requested HDR");
+                DrawDroppedScene(app);
                 return;
             }
         }

@@ -12,7 +12,7 @@
 class CUDABackend : public IRenderBackend
 {
 public:
-    // ── Settings (public for ImGui binding — mirror Renderer::Settings) ──
+    // ── Settings (set by Renderer before rendering) ──
 #ifdef PN_OPTIX
     bool EnableDenoising = true;
 #endif

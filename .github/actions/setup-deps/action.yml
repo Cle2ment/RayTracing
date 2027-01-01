@@ -30,7 +30,7 @@ runs:
       shell: pwsh
       run: |
         $installRoot = "C:\VulkanSDK\1.4.370.0"
-        foreach ($file in 'Include\vulkan\vulkan.h', 'Lib\vulkan-1.lib') {
+        foreach ($file in 'Include\vulkan\vulkan.h', 'Lib\vulkan-1.lib', 'Bin\glslc.exe') {
           if (-not (Test-Path -LiteralPath "$installRoot\$file" -PathType Leaf)) {
             throw "Incomplete Vulkan SDK: missing $installRoot\$file"
           }

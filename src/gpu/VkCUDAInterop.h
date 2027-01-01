@@ -97,8 +97,8 @@ private:
         VkDeviceMemory memory = VK_NULL_HANDLE;
         cudaExternalMemory_t imported = nullptr;
         void* mapped = nullptr;
-        SharedSemaphore free;  // Vulkan signals; CUDA waits before writing.
-        SharedSemaphore ready; // CUDA signals; Vulkan waits before copying.
+        SharedSemaphore free{};  // Vulkan signals; CUDA waits before writing.
+        SharedSemaphore ready{}; // CUDA signals; Vulkan waits before copying.
         VkCommandPool pool = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
 

@@ -11,7 +11,19 @@
 - 从源码构建时，在仓库根目录运行 `.\scripts\Setup.bat`，然后 `xmake run`。所需 SDK 和工具链见[构建说明](../README.md#build-from-source)。
 - 仅重建编辑器用 `xmake build peanut-editor`。需要手工检查两种配置时运行 `.\scripts\Verify.ps1`；关闭 Debug 窗口后才会继续 Release。
 
-程序也接受启动参数。以下命令生成双实例样本，输出目录应专用于测试：
+### 摄影棚光照
+
+将模型和 [Studio Small 09](../examples/lighting/studio_small_09_1k.hdr) 一起拖入窗口，或用 **HDR**（窄窗口中为 **Open HDR**）切换光照。也可以从仓库根目录启动。例如，将 [A Beautiful Game](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/ABeautifulGame) 的 GLB 另存为 `build/models/ABeautifulGame.glb` 后运行：
+
+```powershell
+.\build\windows\x64\release\peanut-editor.exe build/models/ABeautifulGame.glb examples/lighting/studio_small_09_1k.hdr
+```
+
+这张实拍 HDRI 来自 Sergej Majboroda 的 [Studio Small 09](https://polyhaven.com/a/studio_small_09)，按 [CC0](https://polyhaven.com/license) 分发。仓库保留 [Poly Haven 的 1K Radiance 原图](https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr)（1024×512），无需联网。用 `Get-FileHash examples/lighting/studio_small_09_1k.hdr` 核对 SHA-256：`e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45`。
+
+### 双实例测试
+
+以下命令生成双实例样本，输出目录应专用于测试。这里的 `environment.hdr` 带有用于检查采样方向的彩色亮点，不用于判断模型本色。
 
 ```powershell
 uv run --frozen --project scripts/golden python -B test/fixtures/instanced-scene/generate.py build/editor-fixture
@@ -20,27 +32,27 @@ uv run --frozen --project scripts/golden python -B test/fixtures/instanced-scene
 
 ## 操作
 
-- 拖入一个 `.glb`、`.gltf` 或 `.rayscene`，可同时拖入一个 `.hdr`。也可分别用 **Open scene** 和 **Open HDR**。
+- 拖入一个 `.glb`、`.gltf` 或 `.rayscene`，可同时拖入一个 `.hdr`。也可分别用 **Open scene** 和 **HDR**（窄窗口中为 **Open HDR**）。
   初始照明为中性常量环境。单独换场景会沿用当前环境。新场景首帧渲染成功后才替换旧文档；失败时保留原画面和编辑。
 - 左侧展开场景树，或在视口单击可见表面。点图像内背景取消选择；两侧或上下的留黑区不参与拾取。拾取使用像素中心射线的 64 位实例 ID。
-  渲染过程中暂时禁止拾取旧画面。窗口较窄时通过顶部标签切换面板。
+  渲染过程中暂时禁止拾取旧画面。中等宽度时，场景树和检查器共用右栏。窗口更窄时，通过顶部标签在场景树、视口和检查器之间切换。
 - **Inspector → Object** 可改名、复制、修改世界位置、旋转和均匀缩放。旋转以度计，依次绕 X、Y、Z 轴施加在导入基底上。
-  **Duplicate** 只复制当前实例，不复制整棵子树。副本与原件同父，共享网格和贴图；修改基色、金属度、粗糙度或自发光只影响当前实例的所选材质槽。
+  **Duplicate instance** 只复制当前实例，不复制整棵子树。副本与原件同父，共享网格和贴图；修改基色、金属度、粗糙度或自发光只影响当前实例的所选材质槽。
   放置时按变换后的包围盒沿世界 +X 方向寻找空位，为正视图中高度重叠的物体预留约最大边长 10% 的间隔。若坐标精度不足以分开两者，复制会失败而不改场景。
 - **Inspector → Scene** 可切换导入相机。自动取景时按住右键环绕，模型近侧表面跟随鼠标移动；向上滚动放大，向下滚动缩小。
-  从已保存的默认视角出发，按整像素拖出再原路返回，只要没有超出俯仰限位（±89°），视角就会精确复原。若没有其他改动，**Unsaved changes** 随之消失。
+  从已保存的默认视角出发，按整像素拖出再原路返回，只要没有超出俯仰限位（±89°），视角就会精确复原。若没有其他改动，**Unsaved** 随之消失。
   复制后自动取景会纳入新实例；已手动调整的视角保持不动。若副本在画面外，用 **Reset view** 回到自动构图。导入相机不响应环绕和滚轮。
-  可调环境强度、环境旋转、曝光、采样数和反弹数。拖动数值或按住 Ctrl 单击输入。
+  可调环境强度、环境旋转、曝光、采样数和反弹数。拖动数值旁的手柄或轴标签，或单击数字直接输入。
   改名和选择不重新追踪。曝光和 **Display** 下的两个开关只更新显示，不重新采样。
 - **Denoise** 默认关闭。开启后只对静止的完整画面执行 OptiX 降噪，原始线性图、拾取数据和 CLI 输出不变。
-  **CUDA/Vulkan interop** 默认开启。关掉后通过主机回读 GPU 生成的 RGBA 图，再上传到 Vulkan。底栏显示实际使用的路径。
+  **CUDA / Vulkan interop** 默认开启。关掉后通过主机回读 GPU 生成的 RGBA 图，再上传到 Vulkan。底栏显示实际使用的路径。
 - 环绕、缩放或拖动变换、材质和环境参数时，视口临时使用 400×300、1 SPP、最多 2 跳的快速预览。
   此时噪点会增多，拾取暂时停用。松开鼠标会立即请求按目标画质重新采样。连续快速输入后停顿约 70 ms 也会触发精修；零散滚轮输入仍等待约 110 ms，避免频繁启动完整渲染。
   只有完整图像和对应的拾取数据一起就绪后才重新开放拾取。
 
 ## 保存、撤销和重开
 
-工具栏较窄时，文件操作在 **File** 下，撤销和重做在 **Edit** 下。
+工具栏较窄时，未直接显示的文件和编辑命令收在 **…** 菜单中。
 
 | 操作 | 快捷键 | 行为 |
 | --- | --- | --- |
@@ -50,8 +62,8 @@ uv run --frozen --project scripts/golden python -B test/fixtures/instanced-scene
 | Redo | `Ctrl+Y` 或 `Ctrl+Shift+Z` | 重做已撤销的操作。撤销后另作编辑会清除原来的重做分支。 |
 
 - 最多保留 64 步编辑历史，不复制网格或纹理。选择、导航、相机和曝光等不单独产生撤销步骤。保存时记录选择与材质槽，单独切换选择不标记工程已修改。
-- 只有当前修订的完整画面提交成功后才能保存。返回保存点且环境和渲染设置未变时，**Unsaved changes** 消失。保存失败不清除标记。关闭或替换有未保存编辑的工程时，可选择保存、放弃或取消。
-- 打开工程时只拖入一个 `.peanut`，不要同时拖入 HDR。要更换光照，请在打开后使用 **Open HDR**。迁移时连同所有 `assets-*` 目录一起复制；缺件、资源变化和多窗口冲突见[恢复说明](studio-project.md#处理错误)。
+- 只有当前修订的完整画面提交成功后才能保存。返回保存点且环境和渲染设置未变时，**Unsaved** 消失。保存失败不清除标记。关闭或替换有未保存编辑的工程时，可选择保存、放弃或取消。
+- 打开工程时只拖入一个 `.peanut`，不要同时拖入 HDR。要更换光照，请在打开后使用 **HDR**（窄窗口中为 **Open HDR**）。迁移时连同所有 `assets-*` 目录一起复制；缺件、资源变化和多窗口冲突见[恢复说明](studio-project.md#处理错误)。
 
 ### 两张示例图
 
@@ -67,10 +79,10 @@ $bin = 'build/windows/x64/release'
 
 ## 渲染与显示边界
 
-编辑器使用 Peanut、GLFW、Dear ImGui docking 和 Vulkan。选择这套组合是为了复用现有窗口、纹理和资源释放流程，
-并不代表它比其他框架渲染得更快。Qt Widgets 的树表和撤销框架更成熟，但
-[嵌入原生窗口](https://doc.qt.io/qt-6/qwidget.html#createWindowContainer)有叠放、焦点等限制。
-如果系统无障碍、复杂文本输入或多文档成为硬要求，应重新评估桌面控件框架。
+编辑器和球体示例共用 Rust 版 CPUI 界面。GLFW 提供窗口和输入，Peanut 用 Vulkan 合成场景与透明界面。
+CPUI 在 CPU 上绘制控件，不读取 GPU 场景纹理。点击和导航只在未遮挡的视口中开始。
+构建时 Xmake 调用 Cargo 生成静态库和 CXX 头文件，调用 Vulkan SDK 的 `glslc` 编译合成着色器。
+从发行包启动不需要 Cargo 或 Rust。窗口、控制器和显示槽的所有权见[架构说明](architecture.md#编辑器与窗口如何协作)。
 
 - 导入器调用可执行文件同目录的 `peanut-assets.exe compile-editor`，通过临时的
   [v2 快照](scene-packet.md)传递原始名称和父子关系。v1 只显示可恢复的实例和网格关系。
@@ -110,17 +122,29 @@ xmake f -m release --rt_cuda=detect --rt_rgbe=cpp -y
 
 Xmake 会记住后端。要在应用中试用，配置 `--rt_cuda=on` 和所选 `--rt_rgbe` 后，重新构建 `peanut-editor`、`peanut-cli`。球体示例使用独立选项 `rt_sphere_simd`，不受 `rt_rgbe` 影响。
 
-CI 在 Windows 上构建 Zig 解码器和球体 SIMD 内核，在 Linux 上验证 C++ 解码器和 Rust 工具。检查两处 Zig 源码和 Rust 工具的命令如下：
+CI 在 Windows 上构建 Zig 解码器和球体 SIMD 内核，在 Linux 上验证 C++ 解码器和 Rust 工具。在仓库根目录运行 `zig fmt --check src examples/spheres/src`，检查解码器和球体 SIMD 内核的格式。
+
+## Rust 开发与构建
+
+[项目工具链](../rust-toolchain.toml) 让 rustup 在仓库内默认使用滚动更新的 nightly，不改变系统默认值。Xmake 构建、发行打包、必过的 CI 检查和格式化仍指定 stable。只构建 Studio 或 CLI 时不需要安装 nightly。
+
+用 `rustc -Z help | Select-String polonius` 查看当前 nightly 的默认借用检查器。提交前从仓库根目录检查两个 Rust 包，确认 stable 也能接受同样的代码。编辑器自动格式化时也请选用 stable 的 rustfmt。
 
 ```powershell
-zig fmt --check src examples/spheres/src
-cargo +stable fmt --manifest-path tools/peanut-assets/Cargo.toml --check
-cargo +stable clippy --manifest-path tools/peanut-assets/Cargo.toml --locked --all-targets -- -D warnings
+$PSNativeCommandUseErrorActionPreference = $true
+$ErrorActionPreference = 'Stop'
+foreach ($manifest in 'src/ui/Cargo.toml', 'tools/peanut-assets/Cargo.toml') {
+    cargo check --manifest-path $manifest --locked --all-targets
+    cargo +stable fmt --manifest-path $manifest --check
+    cargo +stable clippy --manifest-path $manifest --locked --all-targets -- -D warnings
+}
 ```
+
+[Nightly Polonius 检查](../.github/workflows/verification.yml) 在 Windows 上分别运行两个包的 Clippy 和测试。只有该任务设置 `RUSTFLAGS=-Zpolonius=next`，失败不会阻塞 stable 检查。不要把这个选项写入全局环境变量。
 
 ## 回归检查
 
-下面四项检查不需要 RTX。`peanut-workspace-check` 直接调用编辑命令，验证对象选择、手势合并、锁定、撤销重做和失败回滚，不加载窗口或 ImGui。`peanut-preview-check` 用虚拟时钟交错触发 128 次候选加载，验证过期结果、回滚失败和重试都不能让未呈现的修订进入保存流程。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
+先用 `cargo +stable test --locked --manifest-path src/ui/Cargo.toml` 检查离屏界面、输入和透明像素。此检查和下面四项都不需要 RTX。`peanut-workspace-check` 直接调用编辑命令，验证对象选择、手势合并、锁定、撤销重做和失败回滚，不加载窗口或 CPUI。`peanut-preview-check` 用虚拟时钟交错触发 128 次候选加载，验证过期结果、回滚失败和重试都不能让未呈现的修订进入保存流程。先生成启动示例中的文件，确保 `reference.rayscene` 尚不存在。从仓库根目录执行：
 
 ```powershell
 $bin = 'build/windows/x64/release'
@@ -177,7 +201,7 @@ xmake build peanut-display-check
 & "$bin/peanut-editor.exe" --timings "$data/double_instance.glb" "$data/environment.hdr"
 ```
 
-`peanut-display-check` 的常规场景测试还会用测试宿主替代 ImGui 面板，驱动同一个 `EditorController` 和真实 GPU 显示槽。
+`peanut-display-check` 的常规场景测试还会用测试宿主替代 CPUI 面板，驱动同一个 `EditorController` 和真实 GPU 显示槽。
 检查曝光、降噪和传输方式修改是否沿用原槽，取消替换是否保留未保存的文档，以及重新采样时能否禁用旧拾取、完成后发布另一槽。同一帧修改曝光和采样数时，测试还会让宿主拒绝重显一次，验证新采样任务仍能完成。通过时输出 `editor_controller=passed` 和 `redisplay_recovery=1`。
 
 `--interop-failures` 在真实 CUDA 映射建立后模拟首次提交失败，确认构造失败不会留下映射。可恢复的等待错误不提供完成证据：对象析构后，测试先确认 GPU 资源仍在，再等待真实栅栏并执行延迟回收。模拟设备丢失时则先等真实栅栏，再注入终止错误，不会让设备真正掉线。
@@ -199,7 +223,7 @@ xmake build peanut-display-check
   起点为应用初始化前。`pointer_us` 记录右键按下、松开时的坐标和视角。先确认按下点在视口内，再计算该段相邻 `width=400` 时间戳之差。
   这个间隔包含界面和呈现调用，不代表物理屏幕延迟。
 
-`peanut-display-check.exe --drop EXPECTED_SHA256 FILE [ENVIRONMENT.hdr]` 在本进程隐藏窗口投递 Unicode `WM_DROPFILES`，经过 GLFW 回调、延迟打开、提交和线性摘要检查。工程只传一个文件。此测试不模拟资源管理器跨进程拖动，也不能代替真实鼠标操作。
+`peanut-display-check.exe --drop EXPECTED_SHA256 FILE [ENVIRONMENT.hdr]` 先通过 GLFW 回调检查同一帧内按下后移动是否保留按压位置，再向本进程的隐藏窗口投递 Unicode `WM_DROPFILES`，经过 GLFW 回调、延迟打开、提交和线性摘要检查。工程只传一个文件。随后进入真实窗口循环，并调整窗口尺寸，检查 CPUI 与 GPU 合成路径能否继续运行。此测试不模拟资源管理器跨进程拖动，也不能代替真实鼠标操作。
 
 ### 快照读取与设备回放
 
@@ -234,7 +258,7 @@ xmake build peanut-display-check
 
 ### 窗口内四向拖动回放
 
-在同一台机器上，用直读快照的基线编辑器和支持工程保存的编辑器分别制作测试副本。两者在 ImGui 消费事件前注入相同的右键拖动轨迹，不直接设置相机角度。输入是示例图所用的相机 GLB 和双实例测试场景的 HDR，窗口为 1440×860，DPI 倍率为 2，开启互操作，关闭降噪。每轮各启动一次两版程序，交替先后顺序，共 6 轮。
+在同一台机器上，用直读快照的基线编辑器和支持工程保存的编辑器分别制作测试副本。两者在当时的界面框架消费事件前注入相同的右键拖动轨迹，不直接设置相机角度。输入是示例图所用的相机 GLB 和双实例测试场景的 HDR，窗口为 1440×860，DPI 倍率为 2，开启互操作，关闭降噪。每轮各启动一次两版程序，交替先后顺序，共 6 轮。
 
 首张完整画面提交后，向右、左各拖 138 像素，再向上、下各拖 111 像素。每段计划用 1.35 秒走 81 步，按单调时钟取当前位置；窗口跟不上时不补发过期事件。表中为每版 24 段的中位数［最小值，最大值］，时间单位为毫秒。快速帧只计按下到松开之间的交付，更新间隔先在每段内取 P95。变化量按两版中位数计算。
 

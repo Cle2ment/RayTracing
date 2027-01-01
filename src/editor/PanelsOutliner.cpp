@@ -1,39 +1,18 @@
-#include "PanelsInternal.h"
+#include "Panels.h"
 #include "../project/Workspace.h"
 
-#include <algorithm>
-#include <array>
-#include <cmath>
+#include <utility>
 #include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-namespace studio::panels
+namespace studio
 {
 namespace
 {
 constexpr std::size_t kNoRow = std::numeric_limits<std::size_t>::max();
-
-void Cube(const Metrics& ui, ImVec2 center, ImU32 color)
-{
-    auto* draw = ImGui::GetWindowDrawList();
-    const auto point = [&](float x, float y) { return Offset(center, x * ui.dpi, y * ui.dpi); };
-    const std::array corners{point(0, -6), point(5, -3), point(5, 3), point(0, 6), point(-5, 3), point(-5, -3)};
-    draw->AddPolyline(corners.data(), static_cast<int>(corners.size()), color, ui.dpi, ImDrawFlags_Closed);
-    draw->AddLine(center, corners[1], color, ui.dpi);
-    draw->AddLine(center, corners[3], color, ui.dpi);
-    draw->AddLine(center, corners[5], color, ui.dpi);
-}
-
-void Chevron(const Metrics& ui, ImVec2 center, bool open, ImU32 color)
-{
-    const auto point = [&](float x, float y) { return Offset(center, x * ui.dpi, y * ui.dpi); };
-    const auto points = open ? std::array{point(-3, -2), point(0, 1), point(3, -2)}
-                             : std::array{point(-1, -3), point(2, 0), point(-1, 3)};
-    ImGui::GetWindowDrawList()->AddPolyline(points.data(), 3, color, 1.3f * ui.dpi);
-}
 
 enum class RowKind
 {
@@ -48,9 +27,11 @@ struct TreeRow
     std::vector<std::size_t> children;
 };
 
-struct TreeIndex
+}
+
+struct Outliner::Index
 {
-    ImGuiContext* context{};
+    rust::Vec<peanut_ui::Row> labels;
     const Workspace* workspace{};
     std::uint64_t document{}, selection{};
     std::size_t nodeCount{}, instanceCount{};
@@ -179,14 +160,12 @@ struct TreeIndex
         refresh = true;
     }
 
-    bool Update(const Workspace& scene, std::uint64_t currentDocument)
+    void Update(const Workspace& scene, std::uint64_t currentDocument)
     {
-        const auto ctx = ImGui::GetCurrentContext();
-        const bool newDocument = context != ctx || workspace != &scene || document != currentDocument;
+        const bool newDocument = workspace != &scene || document != currentDocument;
         if (newDocument)
         {
             *this = {};
-            context = ctx;
             workspace = &scene;
             document = currentDocument;
         }
@@ -196,27 +175,23 @@ struct TreeIndex
             instanceCount = scene.instances.size();
             Build(scene);
         }
-        return newDocument;
     }
 
-    std::size_t Reveal(std::uint64_t id)
+    void Reveal(std::uint64_t id)
     {
         selection = id;
         if (!id)
-            return kNoRow;
+            return;
         const auto found = objects.find(id);
         if (found == objects.end())
-            return kNoRow;
+            return;
         for (auto i = rows[found->second].parent; i != kNoRow; i = rows[i].parent)
             if (!IsOpen(rows[i]))
                 Toggle(rows[i]);
-        return found->second;
     }
 
     void Flatten()
     {
-        if (!refresh)
-            return;
         refresh = false;
         visible.clear();
         std::vector<std::size_t> pending(roots.rbegin(), roots.rend());
@@ -232,153 +207,63 @@ struct TreeIndex
     }
 };
 
-void SceneTree(const Metrics& ui, const Workspace& scene, std::uint64_t document, bool locked, EditorEdits& edits)
+Outliner::Outliner() : m_Index(std::make_unique<Index>())
 {
-    static TreeIndex index;
-    const bool newDocument = index.Update(scene, document);
-    const auto reveal = scene.selected != index.selection ? index.Reveal(scene.selected) : kNoRow;
-    index.Flatten();
-
-    const float spacing = ImGui::GetStyle().ItemSpacing.y;
-    const float height = std::floor(ImGui::GetFrameHeight());
-    if (newDocument)
-        ImGui::SetScrollY(0);
-    if (reveal != kNoRow)
-    {
-        const auto target = std::ranges::find(index.visible, reveal);
-        if (target != index.visible.end())
-        {
-            const auto y = static_cast<float>(target - index.visible.begin()) * (height + spacing);
-            // Keep the scroll position when the newly selected row is already visible.
-            if (y < ImGui::GetScrollY() || y + height > ImGui::GetScrollY() + ImGui::GetWindowHeight() - ui.Px(14))
-                ImGui::SetScrollY(std::max(0.0f, y - ImGui::GetWindowHeight() * .35f));
-        }
-    }
-
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(index.visible.size()), height + spacing);
-    while (clipper.Step())
-    {
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-        {
-            const auto& row = index.rows[index.visible[static_cast<std::size_t>(i)]];
-            const auto id = std::to_string(row.id);
-            ImGui::PushID(row.kind == RowKind::Mesh ? "mesh" : "node");
-            ImGui::PushID(id.c_str());
-            const bool instance = row.instance != kNoRow;
-            const bool selected = instance && scene.selected == row.id;
-            const auto start = ImGui::GetCursorPosX();
-            const float indent = std::min(static_cast<float>(row.depth) * ui.Px(12),
-                                          std::max(0.0f, ImGui::GetContentRegionAvail().x - ui.Px(120)));
-            ImGui::SetCursorPosX(start + indent);
-            const bool branch = !row.children.empty();
-            const float caretWidth = ui.Px(18);
-            if (branch && instance)
-            {
-                const auto pos = ImGui::GetCursorScreenPos();
-                ImGui::PushStyleColor(ImGuiCol_Button, Color(kPanel));
-                if (ImGui::Button("##expand", {caretWidth, height}))
-                    index.Toggle(row);
-                ImGui::PopStyleColor();
-                Chevron(ui, Offset(pos, ui.Px(8), height * .5f), index.IsOpen(row), kMuted);
-                ImGui::SameLine(0, 0);
-            }
-
-            const auto pos = ImGui::GetCursorScreenPos();
-            const float width = ImGui::GetContentRegionAvail().x;
-            if (selected)
-            {
-                ImGui::PushStyleColor(ImGuiCol_Header, Color(kAccent));
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Color(kAccent));
-                ImGui::PushStyleColor(ImGuiCol_HeaderActive, Color(kAccent));
-            }
-            ImGui::BeginDisabled(locked && instance);
-            if (!instance && !branch)
-                ImGui::Dummy({width, height});
-            else if (ImGui::Selectable("##row", selected, 0, {width, height}))
-            {
-                if (instance)
-                {
-                    if (!selected)
-                        edits.Select(row.id);
-                    index.selection = scene.selected;
-                }
-                else
-                    index.Toggle(row);
-            }
-            ImGui::EndDisabled();
-            if (selected)
-                ImGui::PopStyleColor(3);
-
-            const auto center = Offset(pos, ui.Px(8), height * .5f);
-            const auto color = selected ? kInk : kMuted;
-            const float textStart = ui.Px(18);
-            if (instance)
-                Cube(ui, center, color);
-            else if (branch)
-                Chevron(ui, center, index.IsOpen(row), color);
-            else
-                ImGui::GetWindowDrawList()->AddCircleFilled(center, ui.Px(2), color, 8);
-
-            std::string meshName;
-            std::string_view name = "Unnamed node";
-            if (row.kind == RowKind::Mesh)
-            {
-                meshName = "Mesh " + std::to_string(row.id + 1);
-                name = meshName;
-            }
-            else if (instance)
-            {
-                const auto& label = scene.instances[row.instance].name;
-                name = label.empty() ? "Unnamed object" : label.c_str();
-            }
-            else if (row.node != kNoRow && !scene.nodes[row.node].name.empty())
-                name = scene.nodes[row.node].name;
-            if (row.kind == RowKind::Mesh && width >= ui.Px(105))
-            {
-                const auto count = std::to_string(row.children.size());
-                const auto countWidth = ImGui::CalcTextSize(count.c_str()).x;
-                DrawLabel(Offset(pos, width - countWidth - ui.Px(5), (height - ImGui::GetFontSize()) * .5f), count,
-                          countWidth + 1, kMuted);
-                DrawLabel(Offset(pos, textStart, (height - ImGui::GetFontSize()) * .5f), name,
-                          width - textStart - countWidth - ui.Px(12), kText);
-            }
-            else
-                DrawLabel(Offset(pos, textStart, (height - ImGui::GetFontSize()) * .5f), name,
-                          width - textStart - ui.Px(5), selected ? kInk : kText);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-                ImGui::SetTooltip("%.*s", static_cast<int>(name.size()), name.data());
-            ImGui::PopID();
-            ImGui::PopID();
-        }
-    }
 }
-}
+Outliner::~Outliner() = default;
 
-void Outliner(const Metrics& ui, PanelState& panels)
+rust::Vec<peanut_ui::Row>& Outliner::Rows(const EditorState& state)
 {
-    const auto& state = panels.model;
-    Title(ui, "Scene", state.sceneName.empty() ? (state.scene ? "Untitled scene" : "No scene open") : state.sceneName);
-    ImGui::Separator();
     if (!state.scene)
     {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color(kMuted), "Objects appear here when you open a project or scene.");
-        ImGui::PopTextWrapPos();
-        return;
+        *m_Index = {};
+        return m_Index->labels;
     }
-    if (state.scene->nodes.empty() && state.scene->instances.empty())
+    const auto& scene = *state.scene;
+    auto& index = *m_Index;
+    index.Update(scene, state.document);
+    if (scene.selected != index.selection)
+        index.Reveal(scene.selected);
+    if (index.refresh)
     {
-        Line("This scene has no objects.");
-        return;
+        index.Flatten();
+        index.labels.clear();
+        index.labels.reserve(index.visible.size());
+        for (const auto i : index.visible)
+        {
+            const auto& row = index.rows[i];
+            peanut_ui::Row item{};
+            item.id = row.id;
+            item.depth = static_cast<std::uint32_t>(row.depth);
+            item.object = row.instance != kNoRow;
+            item.branch = !row.children.empty();
+            item.expanded = index.IsOpen(row);
+            if (row.kind == RowKind::Mesh)
+                item.label = "Mesh " + std::to_string(row.id + 1) + " (" + std::to_string(row.children.size()) + ")";
+            else if (item.object)
+            {
+                const auto& name = scene.instances[row.instance].name;
+                item.label = name.empty() ? "Unnamed object" : name;
+            }
+            else
+            {
+                const auto& name = scene.nodes[row.node].name;
+                item.label = name.empty() ? "Unnamed node" : name;
+            }
+            index.labels.push_back(std::move(item));
+        }
     }
-    ui.PushFont(12);
-    const auto count = state.scene->instances.size();
-    Line(std::to_string(count) + (count == 1 ? " object" : " objects"));
-    ImGui::PopFont();
+    return index.labels;
+}
 
-    if (Panel("Hierarchy", {0, 0}, kPanel, ui.Px(0, 1)))
-        SceneTree(ui, *state.scene, state.document, state.loading, panels.edits);
-    ImGui::EndChild();
+void Outliner::Toggle(std::uint64_t row)
+{
+    if (row && row <= m_Index->visible.size())
+        m_Index->Toggle(m_Index->rows[m_Index->visible[row - 1]]);
+}
+
+void Outliner::InvalidateLabels()
+{
+    m_Index->refresh = true;
 }
 }

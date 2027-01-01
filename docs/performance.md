@@ -63,7 +63,7 @@ uv run --no-project python -B scripts/perf_report.py compare before.json after.j
 
 ## Studio 构建基准
 
-在包含 Peanut 和 ImGui 的独立源码副本中运行，避免修改工作区时间戳。每轮从空构建目录和空 `tools/peanut-assets/target` 开始，保留已下载的 SDK、xrepo 和 Cargo 依赖。记录 Xmake 版本、配置、并行度、缓存和机器负载；不把下载、配置时间算入构建，也不假定系统文件缓存为空。
+在包含 Peanut 子模块 的独立源码副本中运行，避免修改工作区时间戳。每轮从空构建目录和空 `tools/peanut-assets/target` 和 `src/ui/target` 开始，保留已下载的 SDK、xrepo 和 Cargo 依赖。记录 Xmake 版本、配置、并行度、缓存和机器负载；不把下载、配置时间算入构建，也不假定系统文件缓存为空。
 
 ```powershell
 xmake f -m release --rt_cuda=on -y

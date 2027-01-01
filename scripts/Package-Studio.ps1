@@ -53,9 +53,13 @@ if (!$studio -or $studio.arguments -notcontains '-DPN_OPTIX' -or
     throw 'Reconfigure and build the Release RTX targets before packaging'
 }
 $cudaBin = Split-Path -Parent $studio.arguments[0]
-$metadata = cargo +stable metadata --format-version 1 --locked --offline `
-    --filter-platform x86_64-pc-windows-msvc --manifest-path "$root\tools\peanut-assets\Cargo.toml"
-if ($LASTEXITCODE) { throw 'Build peanut-assets with the locked dependencies first' }
+$packages = foreach ($manifest in 'tools\peanut-assets\Cargo.toml', 'src\ui\Cargo.toml') {
+    $metadata = cargo +stable metadata --format-version 1 --locked --offline `
+        --filter-platform x86_64-pc-windows-msvc --manifest-path "$root\$manifest"
+    if ($LASTEXITCODE) { throw "Build the locked dependencies for $manifest first" }
+    ($metadata | ConvertFrom-Json).packages | Where-Object source
+}
+$packages = @($packages | Sort-Object id -Unique)
 
 $stage = Join-Path (Split-Path -Parent $target) ('.peanut-stage-' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $stage
@@ -64,7 +68,7 @@ try {
     # System APIs, the Vulkan loader and the NVIDIA driver stay on the host.
     $external = @(
         'KERNEL32.dll', 'ntdll.dll', 'ADVAPI32.dll', 'USER32.dll', 'SHELL32.dll',
-        'GDI32.dll', 'IMM32.dll', 'ole32.dll', 'bcrypt.dll', 'CFGMGR32.dll',
+        'GDI32.dll', 'IMM32.dll', 'ole32.dll', 'bcrypt.dll', 'bcryptprimitives.dll', 'CFGMGR32.dll',
         'vulkan-1.dll', 'nvcuda.dll', 'nvoptix.dll'
     )
     $pending = [Collections.Generic.Queue[string]]::new()
@@ -107,13 +111,15 @@ try {
 
     $licenses = New-Item -ItemType Directory -Path "$stage\licenses"
     Copy-Item -LiteralPath "$root\Peanut\LICENSE.txt" -Destination "$licenses\Peanut.txt"
-    Copy-Item -LiteralPath "$root\Peanut\vendor\imgui\LICENSE.txt" -Destination "$licenses\ImGui.txt"
-    Copy-Item -LiteralPath "$root\Peanut\licenses\Roboto.txt" -Destination "$licenses\Roboto.txt"
     Copy-Item -LiteralPath "$root\docs\third-party-notices.txt" -Destination $licenses
-    foreach ($package in ($metadata | ConvertFrom-Json).packages) {
-        if (!$package.source) { continue }
+    foreach ($package in $packages) {
         $dir = Split-Path -Parent $package.manifest_path
-        $files = Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(LICEN[CS]E|COPYING|NOTICE)'
+        $files = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(LICEN[CS]E|COPYING|NOTICE)')
+        # AccessKit publishes the license at the workspace root, outside these four crate archives.
+        if (!$files -and $package.name -in 'accesskit', 'accesskit_consumer', 'accesskit_windows', 'accesskit_winit' -and
+            $package.license -in 'Apache-2.0', 'MIT OR Apache-2.0') {
+            $files = @(Get-Item -LiteralPath "$root\docs\licenses\AccessKit-APACHE.txt")
+        }
         if (!$files) { throw "Missing license for $($package.name)" }
         $crate = New-Item -ItemType Directory -Path "$licenses\$($package.name)-$($package.version)"
         $files | Copy-Item -Destination $crate

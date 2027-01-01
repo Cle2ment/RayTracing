@@ -12,9 +12,13 @@ includes("xmake/options.lua", "xmake/toolchain.lua")
 if peanut_build.cuda then
     set_config("cuda", peanut_build.cuda)
 end
+if peanut_build.peanut_ready then
+    includes("Peanut/xmake/compositor.lua")
+end
 
 includes(
     "xmake/targets/framework.lua",
+    "xmake/targets/ui.lua",
     "xmake/targets/assets.lua",
     "xmake/targets/rtx.lua",
     "xmake/targets/project.lua",

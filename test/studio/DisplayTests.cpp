@@ -2,16 +2,18 @@
 #include "ProjectSandbox.h"
 #include "../../src/editor/Display.h"
 #include "../../src/editor/EditorController.h"
+#include "../../src/editor/Panels.h"
 #include "../../src/editor/Preview.h"
+#include "../../src/project/Workspace.h"
 #include "../../src/project/Import.h"
 #include "../../src/editor/ViewportInput.h"
 #include "../../src/rtx/ImageOutput.h"
+#include "../../src/rtx/Offline.h"
 #include "../../src/gpu/VkCUDAInterop.h"
 
 #include <Peanut/Application.h>
 #include <cuda.h>
 #include <cuda_runtime_api.h>
-#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -866,7 +868,32 @@ void CheckProjectPublication(studio::Display& display, studio::Preview& preview,
     std::cout << "project_publication_rollback=1 edit_save_guard=1 project_exposure=1.5 linear=exact\n";
 }
 
-// A second host exercises the real editor workflow without drawing ImGui controls.
+void CheckOutliner()
+{
+    studio::Workspace scene;
+    scene.nodes = {{5, 0, "Root"}, {7, 5, "Parent"}, {9, 7, "Mesh"}};
+    auto& instance = scene.instances.emplace_back();
+    instance.object.id = 9;
+    instance.name = "Node";
+    studio::EditorState state;
+    state.scene = &scene;
+    studio::Outliner tree;
+    const auto& rows = tree.Rows(state);
+    Check(rows.size() == 3 && rows[2].id == 9 && rows[2].object && rows[2].depth == 2, "Wrong CPUI hierarchy");
+    tree.Toggle(1);
+    Check(tree.Rows(state).size() == 1, "Collapsing an ancestor did not hide its descendants");
+    scene.selected = 9;
+    Check(tree.Rows(state).size() == 3 && rows[0].expanded, "Picked object was not revealed");
+    instance.name = "Renamed";
+    tree.InvalidateLabels();
+    Check(static_cast<std::string>(tree.Rows(state)[2].label) == instance.name, "Stale CPUI label");
+    tree.Toggle(1);
+    ++state.document;
+    scene.nodes.clear();
+    Check(tree.Rows(state).size() == 2 && !rows[0].object && rows[1].id == 9, "Stale tree after document change");
+    std::cout << "cpui_outliner=passed\n";
+}
+// A second host exercises the real editor workflow without drawing window controls.
 void CheckController(const fs::path& scene, const fs::path& hdr)
 {
     struct Host final : studio::EditorHost
@@ -1029,7 +1056,6 @@ int wmain(int argc, wchar_t** argv)
     {
         const auto initStart = Clock::now();
         Peanut::Application app({"Studio display check", 800, 600});
-        ImGui::GetIO().IniFilename = nullptr;
         if (interopFailures)
         {
             CheckCuda(cudaSetDevice(0), "cudaSetDevice");
@@ -1049,6 +1075,7 @@ int wmain(int argc, wchar_t** argv)
         else
         {
             Run(argv[1], argv[2], argc == 4 ? fs::path(argv[3]) : fs::path{}, initStart);
+            CheckOutliner();
             CheckController(argv[1], argv[2]);
         }
     }
