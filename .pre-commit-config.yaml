@@ -18,6 +18,12 @@ repos:
         entry: cargo +stable fmt --manifest-path tools/peanut-assets/Cargo.toml --check
         files: '^tools/peanut-assets/(.*\.rs|rustfmt\.toml|Cargo\.toml)$'
         pass_filenames: false
+      - id: rustfmt-ui
+        name: CPUI frontend formatting
+        language: system
+        entry: cargo +stable fmt --manifest-path src/ui/Cargo.toml --check
+        files: '^src/ui/(.*\.rs|rustfmt\.toml|Cargo\.toml)$'
+        pass_filenames: false
       - id: stylua
         name: Xmake formatting
         language: system

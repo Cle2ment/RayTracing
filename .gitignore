@@ -3,6 +3,7 @@
 
 # ─── Build System (xmake) ───
 build/
+/src/ui/target/
 .xmake/
 bin/
 bin-int/
