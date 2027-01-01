@@ -1,5 +1,6 @@
 #include "Preview.h"
 #include "../project/Import.h"
+#include "../rtx/Offline.h"
 
 #include <algorithm>
 #include <chrono>

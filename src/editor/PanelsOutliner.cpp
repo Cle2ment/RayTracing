@@ -1,7 +1,6 @@
 #include "Panels.h"
 #include "../project/Workspace.h"
 
-#include <algorithm>
 #include <utility>
 #include <limits>
 #include <map>

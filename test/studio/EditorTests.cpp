@@ -5,6 +5,7 @@
 #include "../../src/rtx/TraceSession.h"
 #include "../../src/rtx/ScenePacket.h"
 #include "../../src/rtx/EnvironmentMap.h"
+#include "../../src/rtx/Offline.h"
 
 #include <cuda.h>
 

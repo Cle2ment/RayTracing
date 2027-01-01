@@ -8,6 +8,7 @@
 #include "../../src/project/Import.h"
 #include "../../src/editor/ViewportInput.h"
 #include "../../src/rtx/ImageOutput.h"
+#include "../../src/rtx/Offline.h"
 #include "../../src/gpu/VkCUDAInterop.h"
 
 #include <Peanut/Application.h>
