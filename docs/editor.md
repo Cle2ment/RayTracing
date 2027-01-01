@@ -122,12 +122,22 @@ xmake f -m release --rt_cuda=detect --rt_rgbe=cpp -y
 
 Xmake 会记住后端。要在应用中试用，配置 `--rt_cuda=on` 和所选 `--rt_rgbe` 后，重新构建 `peanut-editor`、`peanut-cli`。球体示例使用独立选项 `rt_sphere_simd`，不受 `rt_rgbe` 影响。
 
-CI 在 Windows 上构建 Zig 解码器和球体 SIMD 内核，在 Linux 上验证 C++ 解码器和 Rust 工具。检查两处 Zig 源码和 Rust 工具的命令如下：
+CI 在 Windows 上构建 Zig 解码器和球体 SIMD 内核，在 Linux 上验证 C++ 解码器和 Rust 工具。在仓库根目录运行 `zig fmt --check src examples/spheres/src`，检查解码器和球体 SIMD 内核的格式。
+
+## Rust 开发与构建
+
+[项目工具链](../rust-toolchain.toml) 让 rustup 在仓库内默认使用滚动更新的 nightly，不改变系统默认值。Xmake 构建、发行打包、必过的 CI 检查和格式化仍指定 stable。只构建 Studio 或 CLI 时不需要安装 nightly。
+
+用 `rustc -Z help | Select-String polonius` 查看当前 nightly 的默认借用检查器。提交前从仓库根目录检查两个 Rust 包，确认 stable 也能接受同样的代码。编辑器自动格式化时也请选用 stable 的 rustfmt。
 
 ```powershell
-zig fmt --check src examples/spheres/src
-cargo +stable fmt --manifest-path tools/peanut-assets/Cargo.toml --check
-cargo +stable clippy --manifest-path tools/peanut-assets/Cargo.toml --locked --all-targets -- -D warnings
+$PSNativeCommandUseErrorActionPreference = $true
+$ErrorActionPreference = 'Stop'
+foreach ($manifest in 'src/ui/Cargo.toml', 'tools/peanut-assets/Cargo.toml') {
+    cargo check --manifest-path $manifest --locked --all-targets
+    cargo +stable fmt --manifest-path $manifest --check
+    cargo +stable clippy --manifest-path $manifest --locked --all-targets -- -D warnings
+}
 ```
 
 ## 回归检查
