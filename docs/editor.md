@@ -177,7 +177,9 @@ xmake build peanut-display-check
 & "$bin/peanut-editor.exe" --timings "$data/double_instance.glb" "$data/environment.hdr"
 ```
 
-`--interop-failures` 单独验证三个错误分支。测试在真实 CUDA 映射建立后模拟首次提交失败，确认构造失败不会留下映射。等待错误在真实栅栏完成后注入：可恢复的等待失败必须延迟释放，设备丢失则进入终止清理。测试不会让设备真正掉线。预期日志含提交错误 `-2`、等待错误 `-1` 和 `-4`，以退出码 0 和 `interop_failures=passed` 为准。不要把这份日志合入显示性能报告。
+`--interop-failures` 在真实 CUDA 映射建立后模拟首次提交失败，确认构造失败不会留下映射。可恢复的等待错误不提供完成证据：对象析构后，测试先确认 GPU 资源仍在，再等待真实栅栏并执行延迟回收。模拟设备丢失时则先等真实栅栏，再注入终止错误，不会让设备真正掉线。
+
+每个用例按句柄跟踪 13 项资源，包括构造时关闭的 3 个 Win32 导出句柄。检查每项恰好释放一次，且 CUDA 映射先于导入内存、导入对象先于 Vulkan 所有者释放。这里验证的是清理调用及其可见结果，不测驱动内部占用。预期日志含提交错误 `-2`、等待错误 `-1` 和 `-4`，以退出码 0、`interop_failures=passed` 和 `resources=balanced` 为准。不要把这份日志合入显示性能报告。
 
 正常显示检查需要可用的图形桌面、CUDA/Vulkan 互操作和 OptiX 降噪。末尾可追加第二份不同的 `.rayscene`。
 两份快照分别用离线渲染生成参考图，`offline_references_differ=1` 才能区分两幅图。

@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,6 +34,8 @@ namespace studio::test
 struct InteropAccess
 {
     using NativeCalls = VkCUDAInterop::NativeCalls;
+    using ResourceKind = VkCUDAInterop::ResourceKind;
+    using ResourceEvent = VkCUDAInterop::ResourceEvent;
 
     static VkCUDAInterop Create(NativeCalls calls) { return VkCUDAInterop(1, 1, calls); }
 };
@@ -246,85 +249,240 @@ void ExpectInteropFailure(auto&& operation, std::string_view name, VkResult resu
     throw std::runtime_error("Non-capability interop failure did not propagate");
 }
 
+using InteropKind = studio::test::InteropAccess::ResourceKind;
+using InteropEvent = studio::test::InteropAccess::ResourceEvent;
+
+struct InteropLedger
+{
+    static constexpr std::array expected = {
+        3u, 1u, 2u, 1u, 1u, 1u, 2u, 1u, 1u // One entry per InteropKind, in declaration order.
+    };
+    struct Entry
+    {
+        InteropKind kind{};
+        uint64_t handle{};
+        unsigned released{};
+        bool releasing{};
+    };
+    std::array<Entry, 13> entries{};
+    std::size_t count{};
+    unsigned releases{};
+    bool invalid{};
+
+    bool Record(InteropKind kind, InteropEvent event, uint64_t handle) noexcept
+    {
+        auto live = std::find_if(entries.begin(), entries.begin() + count, [=](const auto& entry)
+                                 { return entry.kind == kind && entry.handle == handle && !entry.released; });
+        if (event == InteropEvent::Acquired)
+        {
+            if (!handle || count == entries.size() || live != entries.begin() + count)
+            {
+                invalid = true;
+                return false;
+            }
+            entries[count++] = {kind, handle};
+            return true;
+        }
+
+        // Match identities while live; Win32 may reuse a previously closed value.
+        if (live == entries.begin() + count || live->releasing != (event == InteropEvent::Released))
+        {
+            invalid = true;
+            return false;
+        }
+        if (event == InteropEvent::Releasing)
+            live->releasing = true;
+        else
+            live->released = ++releases;
+        return true;
+    }
+
+    void CheckLive() const
+    {
+        Check(!invalid && count == entries.size() && releases == 3, "Interop resources were retired too early");
+        for (const auto& entry : entries)
+            Check(entry.releasing == (entry.kind == InteropKind::Win32Handle), "Unexpected cleanup before retirement");
+    }
+
+    void CheckRetired() const
+    {
+        Check(!invalid && count == entries.size() && releases == count,
+              "Interop resource cleanup was missing or duplicated");
+        auto remaining = expected;
+        for (const auto& entry : entries)
+        {
+            auto& left = remaining[static_cast<std::size_t>(entry.kind)];
+            Check(left && entry.released, "Wrong interop resource count or unsuccessful cleanup");
+            --left;
+            if (entry.kind == InteropKind::Win32Handle)
+                Check(entry.released <= 3, "Exported Win32 handle did not close during construction");
+        }
+
+        const auto before = [&](InteropKind first, InteropKind second)
+        {
+            for (const auto& a : entries)
+                for (const auto& b : entries)
+                    if (a.kind == first && b.kind == second)
+                        Check(a.released < b.released, "Interop resources were retired out of dependency order");
+        };
+        before(InteropKind::Mapping, InteropKind::CudaMemory);
+        before(InteropKind::CudaMemory, InteropKind::VulkanBuffer);
+        before(InteropKind::VulkanBuffer, InteropKind::VulkanMemory);
+        before(InteropKind::CudaSemaphore, InteropKind::VulkanSemaphore);
+    }
+};
+
 void CheckInteropConstructionFailure()
 {
     using studio::test::InteropAccess;
-    CUdeviceptr address{};
+    struct Construction
+    {
+        InteropLedger ledger;
+        CUdeviceptr address{};
+    } construction;
     InteropAccess::NativeCalls calls{};
-    calls.context = &address;
+    calls.context = &construction;
+    calls.audit = {&construction.ledger,
+                   [](void* context, InteropKind kind, InteropEvent event, uint64_t handle) noexcept
+                   { return static_cast<InteropLedger*>(context)->Record(kind, event, handle); }};
     calls.submit = [](void* context, VkQueue, const VkSubmitInfo2&, VkFence, void* mapped)
     {
-        auto& mappedAddress = *static_cast<CUdeviceptr*>(context);
-        mappedAddress = reinterpret_cast<CUdeviceptr>(mapped);
-        Check(mappedAddress && HasDeviceMapping(mappedAddress),
+        auto& state = *static_cast<Construction*>(context);
+        state.address = reinterpret_cast<CUdeviceptr>(mapped);
+        Check(state.address && HasDeviceMapping(state.address),
               "Injected submit failure did not reach a live CUDA mapping");
+        state.ledger.CheckLive();
         return VK_ERROR_OUT_OF_DEVICE_MEMORY; // Do not submit the command buffer.
     };
     ExpectInteropFailure([&] { (void)InteropAccess::Create(calls); }, "vkQueueSubmit2", VK_ERROR_OUT_OF_DEVICE_MEMORY);
-    Check(address != 0, "Submit failure injection was not reached");
-    Check(!HasDeviceMapping(address), "Failed interop construction left a CUDA mapping alive");
+    Check(construction.address != 0, "Submit failure injection was not reached");
+    Check(!HasDeviceMapping(construction.address), "Failed interop construction left a CUDA mapping alive");
+    construction.ledger.CheckRetired();
 }
+
+struct PendingInterop
+{
+    explicit PendingInterop(VkResult injected) : injected(injected) {}
+
+    VkResult Finish() noexcept
+    {
+        if (!fence || completion != VK_NOT_READY)
+            return completion;
+        const auto result = vkWaitForFences(Peanut::Application::GetDevice(), 1, &fence, VK_TRUE, UINT64_MAX);
+        if (result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
+            completion = result;
+        return result;
+    }
+
+    InteropLedger ledger;
+    VkResult injected;
+    VkResult completion = VK_NOT_READY;
+    VkFence fence = VK_NULL_HANDLE;
+    unsigned injections{}, deferrals{};
+    bool earlyRelease{};
+    std::function<void()> deferred{};
+};
 
 void CheckInteropPendingFailure(VkResult injected)
 {
     using studio::test::InteropAccess;
-    struct Pending
-    {
-        VkResult injected;
-        unsigned injections{};
-        bool finished{};
-        std::function<void()> deferred{};
-
-        ~Pending() { Reap(); }
-
-        void Reap()
-        {
-            if (deferred)
-                std::exchange(deferred, nullptr)();
-        }
-    } pending{injected};
+    auto pending = std::make_shared<PendingInterop>(injected);
+    const bool terminal = injected == VK_ERROR_DEVICE_LOST;
 
     InteropAccess::NativeCalls calls{};
-    calls.context = &pending;
-    calls.wait = [](void* context, VkDevice device, VkFence fence) noexcept
+    calls.context = pending.get();
+    calls.audit = {pending.get(), [](void* context, InteropKind kind, InteropEvent event, uint64_t handle) noexcept
+                   {
+                       auto& state = *static_cast<PendingInterop*>(context);
+                       if (!state.ledger.Record(kind, event, handle))
+                           return false;
+                       if (event == InteropEvent::Releasing && state.fence && state.completion == VK_NOT_READY)
+                       {
+                           // Record an early attempt, but drain before letting a broken path touch the GPU objects.
+                           state.earlyRelease = true;
+                           const auto result = state.Finish();
+                           return result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST;
+                       }
+                       return true;
+                   }};
+    calls.submit = [](void* context, VkQueue queue, const VkSubmitInfo2& submit, VkFence fence, void*)
     {
-        auto& state = *static_cast<Pending*>(context);
-        // A failing test must not leave a driver command in flight when we
-        // simulate a wait error (especially device loss, which destroys now).
-        const auto real = vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
-        if (real != VK_SUCCESS)
-            return real;
-        state.finished = true;
+        auto& state = *static_cast<PendingInterop*>(context);
+        const auto result = vkQueueSubmit2(queue, 1, &submit, fence);
+        if (result == VK_SUCCESS)
+            state.fence = fence;
+        return result;
+    };
+    calls.wait = [](void* context, VkDevice, VkFence) noexcept
+    {
+        auto& state = *static_cast<PendingInterop*>(context);
+        // Nonterminal failure supplies no completion evidence. For the simulated
+        // terminal branch, drain the healthy device before allowing destruction.
+        if (state.injected == VK_ERROR_DEVICE_LOST)
+        {
+            const auto result = state.Finish();
+            if (result != VK_SUCCESS)
+                return result;
+        }
         ++state.injections;
         return state.injected;
     };
     calls.defer = [](void* context, std::function<void()>&& destroy)
     {
-        auto& state = *static_cast<Pending*>(context);
-        if (state.finished)
-            state.deferred = std::move(destroy);
-        else
-            Peanut::Application::SubmitResourceFree(std::move(destroy)); // Unexpected real wait failure.
+        auto& state = *static_cast<PendingInterop*>(context);
+        ++state.deferrals;
+        state.deferred = std::move(destroy);
     };
 
-    CUdeviceptr address{};
+    try
     {
-        auto shared = InteropAccess::Create(calls);
-        address = reinterpret_cast<CUdeviceptr>(shared.GetCUDADevicePtr());
-        Check(HasDeviceMapping(address), "Missing mapped CUDA buffer before the pending wait failure");
-        ExpectInteropFailure([&] { shared.WaitBeforeCUDAWrite(nullptr); }, "vkWaitForFences", injected);
-    } // The queued deletion must not use the destroyed VkCUDAInterop object.
-    Check(pending.injections == 2, "Expected injected failures in both the CUDA acquire and pending cleanup waits");
-    if (injected == VK_ERROR_DEVICE_LOST)
-    {
-        Check(!pending.deferred && !HasDeviceMapping(address), "Device loss did not take the terminal cleanup path");
-        return;
-    }
+        CUdeviceptr address{};
+        {
+            auto shared = InteropAccess::Create(calls);
+            try
+            {
+                address = reinterpret_cast<CUdeviceptr>(shared.GetCUDADevicePtr());
+                Check(HasDeviceMapping(address), "Missing mapped CUDA buffer before the pending wait failure");
+                ExpectInteropFailure([&] { shared.WaitBeforeCUDAWrite(nullptr); }, "vkWaitForFences", injected);
+            }
+            catch (...)
+            {
+                pending->Finish(); // Drain if a regression let a real CUDA acquire through.
+                throw;
+            }
+        }
+        Check(pending->injections == 2 && !pending->earlyRelease, "Pending wait did not fail closed during both waits");
+        if (terminal)
+            Check(!pending->deferred && pending->deferrals == 0, "Device loss did not take the terminal cleanup path");
+        else
+        {
+            Check(pending->deferred && pending->deferrals == 1 && HasDeviceMapping(address),
+                  "Pending resources did not survive until deferred cleanup");
+            pending->ledger.CheckLive();
+            Check(pending->Finish() == VK_SUCCESS, "Cannot complete the Vulkan submission before deferred cleanup");
+            std::exchange(pending->deferred, nullptr)();
+        }
 
-    Check(pending.deferred && HasDeviceMapping(address),
-          "Pending interop mapping did not survive until deferred cleanup");
-    pending.Reap();
-    Check(!HasDeviceMapping(address), "Deferred interop cleanup left a CUDA mapping alive");
+        Check(!HasDeviceMapping(address), "Retired interop left a CUDA mapping alive");
+        pending->ledger.CheckRetired();
+    }
+    catch (...)
+    {
+        if (pending->deferred)
+        {
+            auto destroy = std::exchange(pending->deferred, nullptr);
+            if (const auto result = pending->Finish(); result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST)
+                destroy();
+            else
+                Peanut::Application::SubmitResourceFree(
+                    [pending, destroy = std::move(destroy)]
+                    {
+                        pending->completion = VK_SUCCESS;
+                        destroy();
+                    });
+        }
+        throw;
+    }
 }
 
 void CheckInteropFailures()
@@ -332,7 +490,8 @@ void CheckInteropFailures()
     CheckInteropConstructionFailure();
     CheckInteropPendingFailure(VK_ERROR_OUT_OF_HOST_MEMORY);
     CheckInteropPendingFailure(VK_ERROR_DEVICE_LOST);
-    std::cout << "interop_failures=passed construction=unmapped pending=deferred device_lost=terminal\n";
+    std::cout
+        << "interop_failures=passed construction=unmapped pending=deferred device_lost=terminal resources=balanced\n";
 }
 
 void CheckPresentation(studio::Display& display, const studio::Preview& preview, const Linear& original)

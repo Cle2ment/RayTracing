@@ -40,6 +40,35 @@ public:
 private:
     friend struct studio::test::InteropAccess;
 
+    enum class ResourceKind
+    {
+        Win32Handle,
+        CudaMemory,
+        CudaSemaphore,
+        Mapping,
+        VulkanBuffer,
+        VulkanMemory,
+        VulkanSemaphore,
+        CommandPool,
+        Fence
+    };
+    enum class ResourceEvent
+    {
+        Acquired,
+        Releasing,
+        Released
+    };
+
+    struct ResourceAudit
+    {
+        void* context = nullptr;
+        bool (*notify)(void*, ResourceKind, ResourceEvent, uint64_t) noexcept = nullptr;
+
+        template <typename Handle> bool Report(ResourceKind kind, ResourceEvent event, Handle handle) const noexcept;
+        template <typename Handle, typename Destroy>
+        bool Release(ResourceKind kind, Handle handle, Destroy destroy) const noexcept;
+    };
+
     // Per-instance native call overrides; ordinary construction uses the real calls.
     struct NativeCalls
     {
@@ -47,6 +76,7 @@ private:
         VkResult (*submit)(void*, VkQueue, const VkSubmitInfo2&, VkFence, void*) = nullptr;
         VkResult (*wait)(void*, VkDevice, VkFence) noexcept = nullptr;
         void (*defer)(void*, std::function<void()>&&) = nullptr;
+        ResourceAudit audit{};
     };
 
     VkCUDAInterop(uint32_t width, uint32_t height, NativeCalls calls);
@@ -62,6 +92,7 @@ private:
     struct Resources
     {
         VkDevice device;
+        ResourceAudit audit;
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         cudaExternalMemory_t imported = nullptr;
@@ -71,6 +102,7 @@ private:
         VkCommandPool pool = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
 
+        void CloseExportedHandle(void* handle) const noexcept;
         void CreateSharedSemaphores();
         VkDeviceSize CreateVulkanBuffer(VkPhysicalDevice physicalDevice, VkDeviceSize size);
         void ExportToCUDA(VkDeviceSize size, VkDeviceSize allocationSize);

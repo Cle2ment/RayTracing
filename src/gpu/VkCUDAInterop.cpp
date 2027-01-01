@@ -10,6 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 using rt::display::BufferState;
 using rt::display::Event;
@@ -63,11 +64,12 @@ void CheckCUDAExternalImport(cudaError_t result, const char* operation)
                              "; CUDA thread status: " + cudaGetErrorString(threadError));
 }
 
-void CloseExportedHandle(HANDLE handle) noexcept
+bool CheckCleanupCUDA(cudaError_t result, const char* operation) noexcept
 {
-    // Neither opaque Win32 import transfers ownership of the handle to CUDA.
-    if (!CloseHandle(handle))
-        std::fprintf(stderr, "[Interop] CloseHandle failed: %lu\n", GetLastError());
+    if (result == cudaSuccess)
+        return true;
+    std::fprintf(stderr, "[Interop] %s failed: %s\n", operation, cudaGetErrorString(result));
+    return false;
 }
 
 VkDeviceSize GetBufferSize(uint32_t width, uint32_t height)
@@ -131,12 +133,36 @@ uint32_t FindMemoryType(VkPhysicalDevice physicalDevice, uint32_t typeFilter, Vk
 }
 }
 
+template <typename Handle>
+bool VkCUDAInterop::ResourceAudit::Report(ResourceKind kind, ResourceEvent event, Handle handle) const noexcept
+{
+    if (!notify)
+        return true;
+    if constexpr (std::is_pointer_v<Handle>)
+        return notify(context, kind, event, reinterpret_cast<std::uintptr_t>(handle));
+    else
+        return notify(context, kind, event, handle);
+}
+
+template <typename Handle, typename Destroy>
+bool VkCUDAInterop::ResourceAudit::Release(ResourceKind kind, Handle handle, Destroy destroy) const noexcept
+{
+    if (!Report(kind, ResourceEvent::Releasing, handle))
+        return false;
+    if constexpr (std::is_void_v<decltype(destroy())>)
+        destroy();
+    else if (!destroy())
+        return false;
+    Report(kind, ResourceEvent::Released, handle);
+    return true;
+}
+
 VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height) : VkCUDAInterop(width, height, {})
 {
 }
 
 VkCUDAInterop::VkCUDAInterop(uint32_t width, uint32_t height, NativeCalls calls)
-    : m_Width(width), m_Height(height), m_Calls(calls), m_Resources{Peanut::Application::GetDevice()},
+    : m_Width(width), m_Height(height), m_Calls(calls), m_Resources{Peanut::Application::GetDevice(), calls.audit},
       m_Queue(Peanut::Application::GetQueue()), m_QueueFamily(Peanut::Application::GetQueueFamily())
 {
     const auto size = GetBufferSize(width, height);
@@ -222,52 +248,52 @@ bool VkCUDAInterop::Release() noexcept
     return true;
 }
 
+void VkCUDAInterop::Resources::CloseExportedHandle(void* handle) const noexcept
+{
+    // Neither opaque Win32 import transfers ownership of the handle to CUDA.
+    audit.Release(ResourceKind::Win32Handle, handle,
+                  [&]
+                  {
+                      if (CloseHandle(handle))
+                          return true;
+                      std::fprintf(stderr, "[Interop] CloseHandle failed: %lu\n", GetLastError());
+                      return false;
+                  });
+}
+
 bool VkCUDAInterop::Resources::Destroy() const noexcept
 {
     bool ok = true;
     for (const auto semaphore : {ready.cuda, free.cuda})
     {
-        if (!semaphore)
-            continue;
-        const auto err = cudaDestroyExternalSemaphore(semaphore);
-        if (err != cudaSuccess)
-        {
-            std::fprintf(stderr, "[Interop] cudaDestroyExternalSemaphore failed: %s\n", cudaGetErrorString(err));
-            ok = false;
-        }
+        if (semaphore)
+            ok &= audit.Release(
+                ResourceKind::CudaSemaphore, semaphore, [&]
+                { return CheckCleanupCUDA(cudaDestroyExternalSemaphore(semaphore), "cudaDestroyExternalSemaphore"); });
     }
-    if (mapped)
-    {
-        const auto err = cudaFree(mapped);
-        if (err != cudaSuccess)
-        {
-            std::fprintf(stderr, "[Interop] cudaFree mapped buffer failed: %s\n", cudaGetErrorString(err));
-            return false;
-        }
-    }
+    if (mapped && !audit.Release(ResourceKind::Mapping, mapped,
+                                 [&] { return CheckCleanupCUDA(cudaFree(mapped), "cudaFree mapped buffer"); }))
+        return false;
     if (imported)
-    {
-        const auto err = cudaDestroyExternalMemory(imported);
-        if (err != cudaSuccess)
-        {
-            std::fprintf(stderr, "[Interop] cudaDestroyExternalMemory failed: %s\n", cudaGetErrorString(err));
-            ok = false;
-        }
-    }
+        ok &= audit.Release(
+            ResourceKind::CudaMemory, imported,
+            [&] { return CheckCleanupCUDA(cudaDestroyExternalMemory(imported), "cudaDestroyExternalMemory"); });
     if (pool)
-        vkDestroyCommandPool(device, pool, nullptr);
+        audit.Release(ResourceKind::CommandPool, pool, [&] { vkDestroyCommandPool(device, pool, nullptr); });
     if (fence)
-        vkDestroyFence(device, fence, nullptr);
+        audit.Release(ResourceKind::Fence, fence, [&] { vkDestroyFence(device, fence, nullptr); });
     if (ok)
     {
         if (ready.vulkan)
-            vkDestroySemaphore(device, ready.vulkan, nullptr);
+            audit.Release(ResourceKind::VulkanSemaphore, ready.vulkan,
+                          [&] { vkDestroySemaphore(device, ready.vulkan, nullptr); });
         if (free.vulkan)
-            vkDestroySemaphore(device, free.vulkan, nullptr);
+            audit.Release(ResourceKind::VulkanSemaphore, free.vulkan,
+                          [&] { vkDestroySemaphore(device, free.vulkan, nullptr); });
         if (buffer)
-            vkDestroyBuffer(device, buffer, nullptr);
+            audit.Release(ResourceKind::VulkanBuffer, buffer, [&] { vkDestroyBuffer(device, buffer, nullptr); });
         if (memory)
-            vkFreeMemory(device, memory, nullptr);
+            audit.Release(ResourceKind::VulkanMemory, memory, [&] { vkFreeMemory(device, memory, nullptr); });
     }
     return ok;
 }
@@ -287,6 +313,7 @@ VkDeviceSize VkCUDAInterop::Resources::CreateVulkanBuffer(VkPhysicalDevice physi
     VkBuffer created = VK_NULL_HANDLE;
     CheckVulkan(vkCreateBuffer(device, &bufferInfo, nullptr, &created), "vkCreateBuffer");
     buffer = created;
+    audit.Report(ResourceKind::VulkanBuffer, ResourceEvent::Acquired, buffer);
 
     VkMemoryRequirements memReq;
     vkGetBufferMemoryRequirements(device, buffer, &memReq);
@@ -310,6 +337,7 @@ VkDeviceSize VkCUDAInterop::Resources::CreateVulkanBuffer(VkPhysicalDevice physi
     VkDeviceMemory allocation = VK_NULL_HANDLE;
     CheckVulkan(vkAllocateMemory(device, &allocInfo, nullptr, &allocation), "vkAllocateMemory");
     memory = allocation;
+    audit.Report(ResourceKind::VulkanMemory, ResourceEvent::Acquired, memory);
 
     CheckVulkan(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
     return memReq.size;
@@ -329,6 +357,7 @@ void VkCUDAInterop::Resources::ExportToCUDA(VkDeviceSize size, VkDeviceSize allo
 
     HANDLE handle = nullptr;
     CheckVulkan(vkGetMemoryWin32HandleKHR(device, &handleInfo, &handle), "vkGetMemoryWin32HandleKHR");
+    audit.Report(ResourceKind::Win32Handle, ResourceEvent::Acquired, handle);
 
     cudaExternalMemoryHandleDesc extMemDesc = {};
     extMemDesc.type = cudaExternalMemoryHandleTypeOpaqueWin32;
@@ -341,6 +370,7 @@ void VkCUDAInterop::Resources::ExportToCUDA(VkDeviceSize size, VkDeviceSize allo
     CloseExportedHandle(handle);
     CheckCUDAExternalImport(importResult, "cudaImportExternalMemory");
     imported = externalMemory;
+    audit.Report(ResourceKind::CudaMemory, ResourceEvent::Acquired, imported);
 
     cudaExternalMemoryBufferDesc bufDesc = {};
     bufDesc.size = size;
@@ -349,6 +379,7 @@ void VkCUDAInterop::Resources::ExportToCUDA(VkDeviceSize size, VkDeviceSize allo
     CheckCUDAExternalImport(cudaExternalMemoryGetMappedBuffer(&mappedBuffer, imported, &bufDesc),
                             "cudaExternalMemoryGetMappedBuffer");
     mapped = mappedBuffer;
+    audit.Report(ResourceKind::Mapping, ResourceEvent::Acquired, mapped);
 }
 
 void VkCUDAInterop::Resources::CreateSharedSemaphores()
@@ -371,6 +402,7 @@ void VkCUDAInterop::Resources::CreateSharedSemaphores()
         VkSemaphore vkSemaphore = VK_NULL_HANDLE;
         CheckVulkan(vkCreateSemaphore(device, &info, nullptr, &vkSemaphore), "vkCreateSemaphore");
         semaphore.vulkan = vkSemaphore;
+        audit.Report(ResourceKind::VulkanSemaphore, ResourceEvent::Acquired, semaphore.vulkan);
 
         VkSemaphoreGetWin32HandleInfoKHR handleInfo = {};
         handleInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR;
@@ -378,6 +410,7 @@ void VkCUDAInterop::Resources::CreateSharedSemaphores()
         handleInfo.handleType = kSemaphoreHandleType;
         HANDLE handle = nullptr;
         CheckVulkan(getHandle(device, &handleInfo, &handle), "vkGetSemaphoreWin32HandleKHR");
+        audit.Report(ResourceKind::Win32Handle, ResourceEvent::Acquired, handle);
 
         cudaExternalSemaphoreHandleDesc desc = {};
         desc.type = cudaExternalSemaphoreHandleTypeOpaqueWin32;
@@ -387,6 +420,7 @@ void VkCUDAInterop::Resources::CreateSharedSemaphores()
         CloseExportedHandle(handle);
         CheckCUDAExternalImport(importResult, "cudaImportExternalSemaphore");
         semaphore.cuda = cudaSemaphore;
+        audit.Report(ResourceKind::CudaSemaphore, ResourceEvent::Acquired, semaphore.cuda);
     };
     create(free);
     create(ready);
@@ -401,6 +435,7 @@ void VkCUDAInterop::CreateSubmissionResources()
     VkCommandPool pool = VK_NULL_HANDLE;
     CheckVulkan(vkCreateCommandPool(device, &poolInfo, nullptr, &pool), "vkCreateCommandPool");
     m_Resources.pool = pool;
+    m_Resources.audit.Report(ResourceKind::CommandPool, ResourceEvent::Acquired, pool);
 
     VkCommandBufferAllocateInfo allocInfo = {};
     allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -414,6 +449,7 @@ void VkCUDAInterop::CreateSubmissionResources()
     VkFence fence = VK_NULL_HANDLE;
     CheckVulkan(vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence");
     m_Resources.fence = fence;
+    m_Resources.audit.Report(ResourceKind::Fence, ResourceEvent::Acquired, fence);
 }
 
 VkResult VkCUDAInterop::WaitForSubmission() noexcept
