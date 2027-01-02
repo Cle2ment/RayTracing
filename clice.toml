@@ -1,0 +1,12 @@
+# Xmake writes the editor database at the root; build/.gens is staging.
+[[rules]]
+patterns = ["src/rtx/Probe.cu", "src/rtx/*.cuh"]
+append = ["--cuda-gpu-arch=sm_75"]
+
+# Standalone headers have no NVCC flags. Use one of the CUDA target's architectures.
+[[rules]]
+patterns = ["examples/spheres/src/*.cuh"]
+append = ["-std=c++20", "--cuda-gpu-arch=sm_86"]
+
+[[rules]]
+compile_commands = ["compile_commands.json"]
