@@ -1,0 +1,4 @@
+std = "xmake"
+
+# LuaLS declarations, not an Xmake script.
+exclude = ["**/xmake/api.d.lua"]

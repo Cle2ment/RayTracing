@@ -1,0 +1,183 @@
+# Selene definitions for the Xmake APIs used by this project.
+base: lua51
+
+globals:
+  # Project, option, target, and rule description APIs.
+  set_project:
+    args: [{ type: string }]
+  set_version:
+    args: [{ type: string }, { type: table, required: false }]
+  set_xmakever:
+    args: [{ type: string }]
+  set_defaultmode:
+    args: [{ type: string }]
+  includes:
+    args: [{ type: string }, { type: "...", required: false }]
+  option:
+    args: [{ type: string }]
+  option_end:
+    args: []
+  target:
+    args: [{ type: string }]
+  target_end:
+    args: []
+  rule:
+    args: [{ type: string }]
+  rule_end:
+    args: []
+  set_default:
+    args: [{ type: any }]
+  set_description:
+    args: [{ type: string }, { type: "...", required: false }]
+  set_showmenu:
+    args: [{ type: bool }]
+  set_basename:
+    args: [{ type: string }]
+  set_kind:
+    args: [{ type: string }]
+  set_languages:
+    args: [{ type: string }, { type: "...", required: false }]
+  set_policy:
+    args: [{ type: string }, { type: any }]
+  set_values:
+    args: [{ type: any }, { type: "...", required: false }]
+  set_config:
+    args: [{ type: string }, { type: any }]
+  get_config:
+    args: [{ type: string }]
+  is_config:
+    args: [{ type: string }, { type: "..." }]
+  is_arch:
+    args: [{ type: string }, { type: "...", required: false }]
+  is_mode:
+    args: [{ type: string }, { type: "...", required: false }]
+  is_plat:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_requires:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_rules:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_packages:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_deps:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_files:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_includedirs:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_linkdirs:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_links:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_syslinks:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_defines:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_cxflags:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_cuflags:
+    args: [{ type: string }, { type: "...", required: false }]
+  add_cugencodes:
+    args: [{ type: string }, { type: "...", required: false }]
+  on_load:
+    args: [{ type: function }]
+  on_build:
+    args: [{ type: function }]
+  on_run:
+    args: [{ type: function }]
+  before_build:
+    args: [{ type: function }]
+  after_build:
+    args: [{ type: function }]
+
+  # Built-in sandbox extensions.
+  raise:
+    args: [{ type: string }, { type: "...", required: false }]
+  import:
+    args: [{ type: string }, { type: table, required: false }]
+  io.readfile:
+    args: [{ type: string }, { type: table, required: false }]
+  os.cp:
+    args: [{ type: string }, { type: string }, { type: table, required: false }]
+  os.dirs:
+    args: [{ type: string }, { type: table, required: false }]
+  os.execv:
+    args: [{ type: string }, { type: table }, { type: table, required: false }]
+  os.files:
+    args: [{ type: string }, { type: table, required: false }]
+  os.iorunv:
+    args: [{ type: string }, { type: table }, { type: table, required: false }]
+  os.isfile:
+    args: [{ type: string }]
+  os.mkdir:
+    args: [{ type: string }]
+  os.mtime:
+    args: [{ type: string }]
+  os.projectdir:
+    args: []
+  os.scriptdir:
+    args: []
+  os.tryrm:
+    args: [{ type: string }, { type: table, required: false }]
+  os.vrunv:
+    args: [{ type: string }, { type: table }, { type: table, required: false }]
+  path.absolute:
+    args: [{ type: string }, { type: string, required: false }]
+  path.directory:
+    args: [{ type: string }]
+  path.extension:
+    args: [{ type: string }, { type: number, required: false }]
+  path.join:
+    args: [{ type: string }, { type: "...", required: false }]
+  path.splitenv:
+    args: [{ type: string }]
+  table.contains:
+    args: [{ type: table }, { type: any }, { type: "...", required: false }]
+  table.join:
+    args: [{ type: "...", required: false }]
+  table.join2:
+    args: [{ type: table }, { type: "...", required: false }]
+
+  # Default aliases bound by import() in the build callbacks.
+  config.builddir:
+    args: []
+  config.filepath:
+    args: []
+  depend.is_changed:
+    args: [{ type: table }, { type: table, required: false }]
+  depend.load:
+    args: [{ type: string }]
+  depend.on_changed:
+    args: [{ type: function }, { type: table, required: false }]
+  depend.save:
+    args: [{ type: table }, { type: string }]
+  find_tool:
+    args: [{ type: string }, { type: table, required: false }]
+  json.loadfile:
+    args: [{ type: string }, { type: table, required: false }]
+  json.savefile:
+    args: [{ type: string }, { type: table }, { type: table, required: false }]
+  project.allfiles:
+    args: []
+  project.targets:
+    args: []
+  task.run:
+    args: [{ type: string }, { type: table, required: false }]
+
+  # Defined by xmake/toolchain.lua and shared through includes().
+  peanut_build:
+    property: override-fields
+  peanut_build.add_cuda_archs:
+    args: []
+  peanut_build.cuda:
+    property: read-only
+  peanut_build.cuda_mode:
+    property: read-only
+  peanut_build.optix:
+    property: read-only
+  peanut_build.peanut_ready:
+    property: read-only
+  peanut_build.sphere_simd:
+    property: read-only
+  peanut_build.vulkan_sdk:
+    property: read-only
