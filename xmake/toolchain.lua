@@ -1,5 +1,5 @@
 -- SDK and compiler discovery runs in the included script's directory.
-local root = os.projectdir()
+local project_root = os.projectdir()
 
 -- Use one SDK for both the host includes and Xmake's NVCC toolchain.
 local function cuda_sdk()
@@ -10,12 +10,12 @@ local function cuda_sdk()
             and os.isfile(path.join(root, "lib", "x64", "cudart.lib"))
     end
     local sdk = get_config("cuda") or os.getenv("CUDA_PATH")
-    sdk = sdk and path.absolute(sdk, root)
+    sdk = sdk and path.absolute(sdk, project_root)
     if installed(sdk) then
         return sdk
     end
     for _, dir in ipairs(path.splitenv(os.getenv("PATH") or "")) do
-        dir = path.absolute(dir, root)
+        dir = path.absolute(dir, project_root)
         if os.isfile(path.join(dir, "nvcc.exe")) and installed(path.directory(dir)) then
             return path.directory(dir)
         end
@@ -27,10 +27,10 @@ local cuda = mode ~= "off" and cuda_sdk()
 
 local function optix_headers()
     local sdk = os.getenv("OptiX_ROOT") or os.getenv("OPTIX_PATH")
-    local roots = sdk and { path.absolute(sdk, root) }
+    local roots = sdk and { path.absolute(sdk, project_root) }
         or os.dirs(
             path.join(
-                path.absolute(os.getenv("ProgramData") or "C:/ProgramData", root),
+                path.absolute(os.getenv("ProgramData") or "C:/ProgramData", project_root),
                 "NVIDIA Corporation",
                 "OptiX SDK*"
             )
@@ -48,7 +48,7 @@ local function sphere_simd()
     end
     if is_plat("windows") and is_arch("x64") and not is_config("rt_sphere_simd", "cpp") then
         for _, dir in ipairs(path.splitenv(os.getenv("PATH") or "")) do
-            if os.isfile(path.join(path.absolute(dir, root), "zig.exe")) then
+            if os.isfile(path.join(path.absolute(dir, project_root), "zig.exe")) then
                 return true
             end
         end
@@ -61,9 +61,9 @@ peanut_build = {
     cuda_mode = mode,
     cuda = cuda,
     optix = cuda and optix_headers(),
-    vulkan_sdk = path.absolute(os.getenv("VULKAN_SDK") or ".", root),
-    peanut_ready = os.isfile(path.join(root, "Peanut/Peanut/src/Peanut/Application.cpp"))
-        and os.isfile(path.join(root, "Peanut/xmake/compositor.lua")),
+    vulkan_sdk = path.absolute(os.getenv("VULKAN_SDK") or ".", project_root),
+    peanut_ready = os.isfile(path.join(project_root, "Peanut/Peanut/src/Peanut/Application.cpp"))
+        and os.isfile(path.join(project_root, "Peanut/xmake/compositor.lua")),
     sphere_simd = sphere_simd(),
 }
 
